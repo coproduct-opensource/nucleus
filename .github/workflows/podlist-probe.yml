@@ -52,6 +52,9 @@ jobs:
     # does not, so this job is deliberately NOT behind vars.CI_RUNNER.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
+    permissions:
+      contents: read
+      id-token: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -85,6 +88,57 @@ jobs:
         with:
           toolchain: stable
           targets: x86_64-unknown-linux-musl
+      - name: Log in to the compile cache (keyless; skipped for forks)
+        id: gcp
+        if: steps.scope.outputs.relevant == 'true' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository)
+        continue-on-error: true
+        uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
+        with:
+          workload_identity_provider: projects/672742645362/locations/global/workloadIdentityPools/github-actions/providers/nucleus
+          service_account: nucleus-ci-sccache-reader@gatehouse-510101.iam.gserviceaccount.com
+          create_credentials_file: true
+          # The credential reaches the sccache server through the next step's
+          # env alone, not every later step's: the steps after the build boot
+          # pods and plant canaries, and have no use for a cloud credential.
+          export_environment_variables: false
+
+      - name: Install sccache 0.17.0 (pinned by checksum)
+        id: sccache-install
+        if: steps.gcp.outcome == 'success'
+        run: |
+          set -euo pipefail
+          curl -fsSL -o "$RUNNER_TEMP/sccache.tar.gz" \
+            https://github.com/mozilla/sccache/releases/download/v0.17.0/sccache-v0.17.0-x86_64-unknown-linux-musl.tar.gz
+          echo "67c4a96dd237c1f518f6b36083f270f9976d516f1e57fce891755ea782e50006  $RUNNER_TEMP/sccache.tar.gz" | sha256sum -c -
+          tar xzf "$RUNNER_TEMP/sccache.tar.gz" -C "$RUNNER_TEMP"
+          sudo install -m 0755 "$RUNNER_TEMP/sccache-v0.17.0-x86_64-unknown-linux-musl/sccache" /usr/local/bin/sccache
+
+      - name: Start the compile cache and route rustc through it
+        id: sccache
+        if: steps.sccache-install.outcome == 'success'
+        continue-on-error: true
+        env:
+          SCCACHE_GCS_BUCKET: gatehouse-510101-nucleus-sccache
+          SCCACHE_GCS_KEY_PREFIX: gha/quickstart-boot/x86_64
+          SCCACHE_GCS_KEY_PATH: ${{ steps.gcp.outputs.credentials_file_path }}
+          SCCACHE_GCS_RW_MODE: READ_ONLY
+          # The server outlives this step and serves every later cargo call.
+          SCCACHE_IDLE_TIMEOUT: "0"
+        run: |
+          set -euo pipefail
+          # Starting the server checks the bucket; an unreachable or forbidden
+          # bucket fails here, before RUSTC_WRAPPER is set, so the build runs
+          # uncached instead of failing.
+          sccache --start-server
+          sccache --show-stats
+          {
+            echo "RUSTC_WRAPPER=sccache"
+            # sccache cannot cache incremental compilations.
+            echo "CARGO_INCREMENTAL=0"
+            # If the server is lost mid-build, compile locally rather than fail.
+            echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1"
+          } >> "$GITHUB_ENV"
+
       - name: This runner must actually have KVM and vsock (refuse, never skip)
         if: steps.scope.outputs.relevant == 'true'
         run: |

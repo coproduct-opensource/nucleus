@@ -328,8 +328,8 @@ jobs:
       # Every cache step may fail without failing the job, and none of them can
       # change what the job asserts: with no cache, rustc runs directly and the
       # build is merely slow. A fork's pull request gets no OIDC token, so it
-      # skips the login and builds cold. Pull requests READ the cache; only
-      # main, the merge queue, the weekly run and manual dispatches WRITE it, so
+      # skips the login and builds cold. Pull requests and merge groups READ the cache; only
+      # main pushes, scheduled runs on main and manual dispatches on main WRITE it, so
       # an in-progress branch never fills the bucket.
       - name: Log in to the compile cache (keyless; skipped for forks)
         id: gcp
@@ -338,7 +338,7 @@ jobs:
         uses: google-github-actions/auth@7c6bc770dae815cd3e89ee6cdf493a5fab2cc093 # v3.0.0
         with:
           workload_identity_provider: projects/672742645362/locations/global/workloadIdentityPools/github-actions/providers/nucleus
-          service_account: nucleus-ci-sccache@gatehouse-510101.iam.gserviceaccount.com
+          service_account: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'nucleus-ci-sccache@gatehouse-510101.iam.gserviceaccount.com' || 'nucleus-ci-sccache-reader@gatehouse-510101.iam.gserviceaccount.com' }}
           create_credentials_file: true
           # The credential reaches the sccache server through the next step's
           # env alone, not every later step's: the steps after the build boot
@@ -364,7 +364,7 @@ jobs:
           SCCACHE_GCS_BUCKET: gatehouse-510101-nucleus-sccache
           SCCACHE_GCS_KEY_PREFIX: gha/quickstart-boot/x86_64
           SCCACHE_GCS_KEY_PATH: ${{ steps.gcp.outputs.credentials_file_path }}
-          SCCACHE_GCS_RW_MODE: ${{ github.event_name == 'pull_request' && 'READ_ONLY' || 'READ_WRITE' }}
+          SCCACHE_GCS_RW_MODE: ${{ github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && 'READ_WRITE' || 'READ_ONLY' }}
           # The server outlives this step and serves every later cargo call.
           SCCACHE_IDLE_TIMEOUT: "0"
         run: |
