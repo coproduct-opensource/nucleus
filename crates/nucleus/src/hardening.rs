@@ -216,6 +216,7 @@ use crate::error::{NucleusError, Result};
 
 // The parent half of a pinned exec (#2907). No `unsafe`: the descriptor is
 // placed through `rustix`, and the child's `execveat` is in `imp`'s block.
+mod bind;
 #[cfg(target_os = "linux")]
 mod exec_pin;
 mod landlock;
@@ -225,6 +226,7 @@ mod rlimit;
 mod seccomp;
 mod workspace;
 
+pub use bind::{BindRefused, WorkspaceBind};
 pub use landlock::{LandlockSupport, MIN_LANDLOCK_ABI};
 pub use pidns::PidNamespace;
 pub use rlimit::{AppliedRlimits, RlimitPolicy, RlimitVector};
@@ -275,6 +277,9 @@ enum Posture {
         filesystem: FilesystemConfinement,
         inner_uid: u32,
         loopback: bool,
+        /// The read-only workspace bind the init makes before it forks the
+        /// workload ([`ChildConfinement::bound`]); `None` until one is asked.
+        bind: Option<WorkspaceBind>,
     },
     /// A host service the runtime starts for one pod (the egress proxy, ADR
     /// 0015 §7): enter a fresh, empty network namespace, THEN drop to `uid`
@@ -305,10 +310,30 @@ enum Isolation {
         gid: u32,
         inner_uid: u32,
         loopback: bool,
+        /// The read-only bind the init makes in its private mount namespace
+        /// before it forks the workload (`bind.rs`).
+        bind: Option<WorkspaceBind>,
     },
 }
 
 impl Isolation {
+    /// The read-only bind the hook makes: the launch receipt's `bind=`, read
+    /// off the value the hook runs (ADR 0007 G-1).
+    fn workspace_bind(self) -> Option<WorkspaceBind> {
+        match self {
+            Self::PidnsThenUserNetwork {
+                uid: _,
+                gid: _,
+                inner_uid: _,
+                loopback: _,
+                bind,
+            } => bind,
+            Self::None
+            | Self::NetnsThenDrop { uid: _, gid: _ }
+            | Self::PidnsThenDrop { uid: _, gid: _ } => None,
+        }
+    }
+
     /// What the hook does to the child's PID namespace: the launch receipt's
     /// `pids=`.
     fn pids(self) -> PidNamespace {
@@ -319,6 +344,7 @@ impl Isolation {
                 gid: _,
                 inner_uid: _,
                 loopback: _,
+                bind: _,
             } => PidNamespace::Own,
             Self::None | Self::NetnsThenDrop { uid: _, gid: _ } => PidNamespace::Shared,
         }
@@ -337,6 +363,7 @@ impl Isolation {
                 gid: _,
                 inner_uid,
                 loopback,
+                bind: _,
             } => NamespaceSetup::PrivateUserNetwork {
                 outer_uid: uid,
                 inner_uid,
@@ -839,6 +866,7 @@ impl ChildConfinement {
                         filesystem,
                         inner_uid,
                         loopback,
+                        bind: None,
                     },
                     kernel: self.kernel,
                 })
@@ -846,6 +874,83 @@ impl ChildConfinement {
             NamespaceSetup::Unrecorded {} | NamespaceSetup::PrivateNetwork {} => {
                 Err(NucleusError::WorkloadNamespaceUnavailable {
                     reason: format!("{setup:?} is not a workload placement"),
+                })
+            }
+        }
+    }
+
+    /// Whether this confinement takes a workspace bind, asked before anything
+    /// is compiled or read: only a workload already [`placed`](Self::placed) in
+    /// a private user and network namespace does. That placement is the one
+    /// whose spawn makes the workload's own PID and mount namespaces with the
+    /// init still root; a bind under runtime placement is refused by name
+    /// (owner decision, 2026-12-02), never made in a namespace the receipt
+    /// does not describe. The one rule [`Self::bound`] applies too.
+    ///
+    /// # Errors
+    /// [`NucleusError::WorkloadNamespaceUnavailable`] for any other posture,
+    /// or when a bind is already set.
+    pub fn accepts_bind(&self) -> Result<()> {
+        let refused = |reason: &str| NucleusError::WorkloadNamespaceUnavailable {
+            reason: reason.to_owned(),
+        };
+        match self.posture {
+            Posture::DropToUserNetwork {
+                uid: _,
+                filesystem: _,
+                inner_uid: _,
+                loopback: _,
+                bind: None,
+            } => Ok(()),
+            Posture::DropToUserNetwork {
+                uid: _,
+                filesystem: _,
+                inner_uid: _,
+                loopback: _,
+                bind: Some(_),
+            } => Err(refused("the workload already has a workspace bind")),
+            Posture::Unsandboxed
+            | Posture::Restricted(_)
+            | Posture::DropTo(..)
+            | Posture::Isolated { uid: _, gid: _ } => Err(refused(
+                "a workspace bind is made only for a workload placed in a private user and \
+                 network namespace (its own PID and mount namespaces, with a root init); \
+                 runtime placement takes none",
+            )),
+        }
+    }
+
+    /// Add the read-only workspace bind the init makes before it forks the
+    /// workload (`bind.rs`), where [`Self::accepts_bind`] says one is taken.
+    ///
+    /// # Errors
+    /// What [`Self::accepts_bind`] refuses.
+    pub fn bound(self, bind: WorkspaceBind) -> Result<Self> {
+        self.accepts_bind()?;
+        match self.posture {
+            Posture::DropToUserNetwork {
+                uid,
+                filesystem,
+                inner_uid,
+                loopback,
+                bind: _,
+            } => Ok(Self {
+                posture: Posture::DropToUserNetwork {
+                    uid,
+                    filesystem,
+                    inner_uid,
+                    loopback,
+                    bind: Some(bind),
+                },
+                kernel: self.kernel,
+            }),
+            Posture::Unsandboxed
+            | Posture::Restricted(_)
+            | Posture::DropTo(..)
+            | Posture::Isolated { uid: _, gid: _ } => {
+                Err(NucleusError::WorkloadNamespaceUnavailable {
+                    reason: "a workspace bind needs a private user and network placement"
+                        .to_owned(),
                 })
             }
         }
@@ -885,6 +990,7 @@ impl ChildConfinement {
                 filesystem: _,
                 inner_uid: _,
                 loopback: _,
+                bind: _,
             } => return Err(refused("the workload is already placed")),
         };
         match (pids, userns) {
@@ -908,6 +1014,7 @@ impl ChildConfinement {
                 filesystem: _,
                 inner_uid: _,
                 loopback: _,
+                bind: _,
             } => ChildUid::Distinct(uid),
             Posture::Unsandboxed | Posture::Restricted(_) => ChildUid::SharedWithRuntime,
         }
@@ -925,6 +1032,7 @@ impl ChildConfinement {
                 filesystem: _,
                 inner_uid: _,
                 loopback: _,
+                bind: _,
             } => SyscallFilter::WorkloadDenylist,
         }
     }
@@ -939,6 +1047,7 @@ impl ChildConfinement {
                 filesystem: fs,
                 inner_uid: _,
                 loopback: _,
+                bind: _,
             } => fs,
             Posture::Unsandboxed
             | Posture::Restricted(_)
@@ -1198,6 +1307,7 @@ impl ChildConfinement {
                 filesystem,
                 inner_uid,
                 loopback,
+                bind,
             } => match pids {
                 PidNamespace::Own => Self::restrict(
                     cmd,
@@ -1206,6 +1316,7 @@ impl ChildConfinement {
                         gid: uid,
                         inner_uid,
                         loopback,
+                        bind,
                     },
                     SyscallFilter::WorkloadDenylist,
                     filesystem,
@@ -1248,6 +1359,7 @@ impl ChildConfinement {
         // Both read off the `isolation` the hook runs (ADR 0007 G-1).
         let pids = isolation.pids();
         let namespace = isolation.namespace();
+        let workspace_bind = isolation.workspace_bind();
         match imp::install(cmd, isolation, filter, filesystem, layer, rlimits, syscalls) {
             Hook::Installed => SpawnHardening::Hardened(Hardened {
                 rlimits,
@@ -1255,6 +1367,7 @@ impl ChildConfinement {
                 workspace,
                 pids,
                 namespace,
+                workspace_bind,
             }),
             Hook::NoneOnThisPlatform => {
                 SpawnHardening::Unhardened(Unhardened::NoHookOnThisPlatform)
@@ -1341,6 +1454,16 @@ impl SpawnHardening {
             ) => NamespaceSetup::Runtime {},
         }
     }
+
+    /// The read-only workspace bind the init made before it forked the
+    /// workload (the launch receipt's `bind=`). Without a hook nothing binds.
+    #[must_use]
+    pub fn workspace_bind(&self) -> Option<WorkspaceBind> {
+        match self {
+            Self::Hardened(h) => h.workspace_bind,
+            Self::Unhardened(_) => None,
+        }
+    }
 }
 
 /// The evidence that the confinement hook was installed, with which limits
@@ -1356,6 +1479,9 @@ pub struct Hardened {
     pids: PidNamespace,
     /// What the hook did to the child's user and network namespaces (#3528).
     namespace: NamespaceSetup,
+    /// The read-only workspace bind the init made before the workload, if
+    /// the spawn asked for one: the launch receipt's `bind=`.
+    workspace_bind: Option<WorkspaceBind>,
 }
 
 impl Hardened {
@@ -1669,6 +1795,7 @@ mod imp {
                 gid: _,
                 inner_uid: _,
                 loopback: _,
+                bind: _,
             } => true,
         };
         match (filter, landlock_required || isolated) {
