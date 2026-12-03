@@ -107,6 +107,9 @@ enum Restrict<'a> {
 /// The isolation as the hook runs it: decided in the parent, with any map
 /// line formatted there (`pidns::Mapping::new`), so the child neither
 /// decides nor allocates.
+// Large on purpose: boxing the bind would put an allocation behind a value the
+// forked child reads, and the child must not touch the allocator.
+#[allow(clippy::large_enum_variant)]
 enum Entry {
     None,
     NetnsThenDrop {

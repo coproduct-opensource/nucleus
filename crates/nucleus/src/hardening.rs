@@ -256,6 +256,10 @@ pub struct ChildConfinement {
     kernel: LandlockSupport,
 }
 
+// The bind's two fixed path buffers (`bind::PATH_CAP`) make one variant large on
+// purpose: the forked init reads them with no allocation, so the posture is a
+// `Copy` value and cannot box them.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Posture {
     /// The child is a plain host process at the runtime's uid, and can read
@@ -293,6 +297,8 @@ enum Posture {
 /// What the hook does before it restricts: nothing, or enter a fresh network
 /// namespace and drop to a uid/gid. Two named cases, not an `Option` (ADR
 /// 0007 B-2).
+// Large on purpose, as `Posture`: the bind's buffers are read after the fork.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Isolation {
     /// The uid, if it changes, was dropped by std before the hook.
@@ -1400,6 +1406,8 @@ impl ChildConfinement {
 /// minted only by [`ChildConfinement::apply`] when it installed the hook, so
 /// the bare tier — or a platform with no hook — cannot claim it. Before this,
 /// the receipt carried a `bool` the caller computed beside the spawn.
+// Large on purpose, as `Posture`: `Hardened` carries the posture by value.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpawnHardening {
