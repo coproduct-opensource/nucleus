@@ -7,7 +7,7 @@
 #   kind         lean-extracted | lean-mirror | kani | parity | typestate-fault-injection | missing
 #   artifact     `<file>::<name>`: a Kani harness, a Lean theorem, or a #[test].
 #   status       proved | allowlisted (allowlisted is for `missing` rows, with `tracking`)
-#   source_hash  optional: SHA-256 of the function's signature + body tokens; a code edit
+#   source_hash  required for lean-mirror, optional otherwise: SHA-256 of signature + body tokens; a code edit
 #                without re-pinning is red.
 #   constant     lean-mirror only: the hand-written Lean constant the theorem is about.
 #   tracking     on a missing row, the issue that will discharge it; on an artifact row, the gap

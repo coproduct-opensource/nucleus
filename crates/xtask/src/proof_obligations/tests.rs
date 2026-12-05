@@ -234,6 +234,19 @@ fn changing_a_mirrored_leaf_names_its_theorem() {
     let errors = violations(dir.path(), PASSING).unwrap().2;
     assert!(errors.iter().any(|e| e.contains("mirror_admit_nine") && e.contains("changed since its source_hash")), "{errors:#?}");
 }
+#[test]
+fn lean_mirror_requires_a_source_pin() {
+    let registry = PASSING
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("source_hash"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        violations_of(&registry)
+            .iter()
+            .any(|diag| diag.contains("a lean-mirror row requires source_hash"))
+    );
+}
 /// Red, exactly once, and for the reason named — not for some other refusal.
 fn red_for(row: &str, reason: &str) {
     let errors = violations_of(row);
@@ -573,4 +586,43 @@ fn the_committed_registry_holds() {
         "the ratchet counted no missing row: {gaps:?}"
     );
     assert_eq!(errors, Vec::<String>::new());
+}
+
+#[test]
+#[ignore = "requires rustc-dev; run explicitly by the Proof Obligations CI job"]
+fn cli_checks_the_resolved_mirror_in_its_cargo_target() {
+    let dir = fixture();
+    let root = dir.path();
+    write(root, REGISTRY, PASSING);
+    write(root, RATCHET, "MISSING_CEILING=1\n");
+    write(
+        root,
+        "crates/demo/Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    let source = lib().replace("mod proofs {", "#[cfg(kani)]\nmod proofs {");
+    write(root, "crates/demo/src/lib.rs", &source);
+    assert!(
+        std::process::Command::new("cargo")
+            .current_dir(root)
+            .args(["generate-lockfile", "--offline"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    run(root, false).unwrap();
+    // Both versions compile. The signature and body tokens remain identical,
+    // but numeric comparisons now have a different domain than the reviewed pin.
+    write(
+        root,
+        "crates/demo/src/lib.rs",
+        &format!("type u8 = u16;\n{source}"),
+    );
+    let errors = check(root).unwrap().3;
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("compiler could not establish") && e.contains("mirror_admit_nine")),
+        "{errors:#?}"
+    );
 }

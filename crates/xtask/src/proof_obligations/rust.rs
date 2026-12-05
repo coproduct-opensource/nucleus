@@ -133,7 +133,7 @@ fn path_attr(attrs: &[syn::Attribute]) -> Option<String> {
     })
 }
 
-fn hash_and_leaf(sig: &syn::Signature, block: &syn::Block) -> (String, bool) {
+pub(super) fn hash_and_leaf(sig: &syn::Signature, block: &syn::Block) -> (String, bool) {
     let mut h = Sha256::new();
     h.update(sig.to_token_stream().to_string());
     h.update(block.to_token_stream().to_string());
