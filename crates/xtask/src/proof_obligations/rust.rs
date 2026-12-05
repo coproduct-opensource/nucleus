@@ -19,6 +19,8 @@ pub struct FnSite {
     /// SHA-256 of the signature and body tokens (comments and attributes are not tokens of
     /// either, so a doc edit does not move it; any edit to the code does).
     pub hash: String,
+    /// Whether the function qualifies for a leaf mirror drift check.
+    pub mirror_leaf: bool,
 }
 
 /// Every workspace crate, by its Rust name (`portcullis-core` → `portcullis_core`), with the
@@ -131,13 +133,81 @@ fn path_attr(attrs: &[syn::Attribute]) -> Option<String> {
     })
 }
 
-fn digest(sig: &syn::Signature, block: &syn::Block) -> String {
+fn hash_and_leaf(sig: &syn::Signature, block: &syn::Block) -> (String, bool) {
     let mut h = Sha256::new();
     h.update(sig.to_token_stream().to_string());
     h.update(block.to_token_stream().to_string());
-    hex::encode(h.finalize())
+    (hex::encode(h.finalize()), mirror_leaf(sig, block))
 }
 
+fn scalar_expr(e: &syn::Expr, names: &BTreeSet<String>) -> bool {
+    match e {
+        syn::Expr::Lit(lit) => matches!(lit.lit, syn::Lit::Int(_) | syn::Lit::Bool(_)),
+        syn::Expr::Path(p) => {
+            p.qself.is_none()
+                && p.path
+                    .get_ident()
+                    .is_some_and(|id| names.contains(&id.to_string()))
+        }
+        syn::Expr::Paren(paren) => scalar_expr(&paren.expr, names),
+        syn::Expr::Binary(bin) => scalar_expr(&bin.left, names) && scalar_expr(&bin.right, names),
+        _ => false,
+    }
+}
+fn scalar_argument(arg: &syn::FnArg) -> Option<String> {
+    let syn::FnArg::Typed(a) = arg else {
+        return None;
+    };
+    let syn::Pat::Ident(p) = a.pat.as_ref() else {
+        return None;
+    };
+    let syn::Type::Path(t) = a.ty.as_ref() else {
+        return None;
+    };
+    if p.subpat.is_some() || p.by_ref.is_some() || t.qself.is_some() {
+        return None;
+    }
+    let ty = t.path.get_ident()?;
+    if matches!(
+        ty.to_string().as_str(),
+        "u8" | "u16"
+            | "u32"
+            | "u64"
+            | "u128"
+            | "usize"
+            | "i8"
+            | "i16"
+            | "i32"
+            | "i64"
+            | "i128"
+            | "isize"
+            | "bool"
+    ) {
+        Some(p.ident.to_string())
+    } else {
+        None
+    }
+}
+fn mirror_leaf(sig: &syn::Signature, block: &syn::Block) -> bool {
+    if !sig.generics.params.is_empty()
+        || sig.generics.where_clause.is_some()
+        || sig.variadic.is_some()
+    {
+        return false;
+    }
+    let Some(names) = sig
+        .inputs
+        .iter()
+        .map(scalar_argument)
+        .collect::<Option<BTreeSet<String>>>()
+    else {
+        return false;
+    };
+    match block.stmts.as_slice() {
+        [syn::Stmt::Expr(expr, None)] => scalar_expr(expr, &names),
+        _ => false,
+    }
+}
 /// The last identifier of a type path: `crate::m::Ledger<T>` → `Ledger`.
 fn type_name(ty: &syn::Type) -> Option<String> {
     match ty {
@@ -152,12 +222,19 @@ struct Walker<'a> {
 }
 
 impl Walker<'_> {
-    fn insert(&mut self, key: String, file: &Path, test_only: bool, hash: String) {
+    fn insert(
+        &mut self,
+        key: String,
+        file: &Path,
+        test_only: bool,
+        (hash, mirror_leaf): (String, bool),
+    ) {
         self.out.insert(
             key,
             FnSite {
                 file: file.to_path_buf(),
                 test_only,
+                mirror_leaf,
                 hash,
             },
         );
@@ -184,7 +261,7 @@ impl Walker<'_> {
                         format!("{module}::{}", f.sig.ident),
                         file,
                         t,
-                        digest(&f.sig, &f.block),
+                        hash_and_leaf(&f.sig, &f.block),
                     );
                 }
                 syn::Item::Impl(i) => {
@@ -198,7 +275,7 @@ impl Walker<'_> {
                                 format!("{module}::{ty}::{}", m.sig.ident),
                                 file,
                                 t || test_cfg(&m.attrs),
-                                digest(&m.sig, &m.block),
+                                hash_and_leaf(&m.sig, &m.block),
                             );
                         }
                     }
@@ -212,7 +289,7 @@ impl Walker<'_> {
                                 format!("{module}::{}::{}", tr.ident, m.sig.ident),
                                 file,
                                 test_only || test_cfg(&tr.attrs),
-                                digest(&m.sig, body),
+                                hash_and_leaf(&m.sig, body),
                             );
                         }
                     }

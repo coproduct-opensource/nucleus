@@ -181,6 +181,7 @@ status = "proved"
 [[obligation]]
 function = "demo::admit"
 kind = "lean-mirror"
+source_hash = "c9fbd12883316ece78f387549be872c3ac7216fd7da96d6e12e5f9c4b90ef49c"
 artifact = "crates/demo/lean/Proofs.lean::mirror_admit_nine"
 constant = "mirrorAdmit"
 status = "proved"
@@ -205,6 +206,34 @@ fn violations_of(row: &str) -> Vec<String> {
     errors
 }
 
+#[test]
+fn lean_mirror_refuses_a_non_leaf() {
+    let row = r#"[[obligation]]
+function = "demo::Gate::open"
+kind = "lean-mirror"
+artifact = "crates/demo/lean/Proofs.lean::mirror_admit_nine"
+constant = "mirrorAdmit"
+status = "proved"
+source_hash = "4a810d48934f54bf703bb039a88fc97e8bc09a83286ae452fd206d0840a625af"
+"#;
+    let errors = violations_of(row);
+    assert!(
+        errors.iter().any(|e| e.contains("non-leaf")),
+        "Expected at least one error containing 'non-leaf', found: {:?}",
+        errors
+    );
+}
+#[test]
+fn changing_a_mirrored_leaf_names_its_theorem() {
+    let dir = fixture();
+    write(
+        dir.path(),
+        "crates/demo/src/lib.rs",
+        &lib().replace("x < 10", "x < 11"),
+    );
+    let errors = violations(dir.path(), PASSING).unwrap().2;
+    assert!(errors.iter().any(|e| e.contains("mirror_admit_nine") && e.contains("changed since its source_hash")), "{errors:#?}");
+}
 /// Red, exactly once, and for the reason named — not for some other refusal.
 fn red_for(row: &str, reason: &str) {
     let errors = violations_of(row);

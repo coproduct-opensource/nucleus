@@ -384,6 +384,14 @@ fn check_row(tree: &mut Tree, row: &Row, covered: &BTreeSet<String>) -> Result<V
             site.file.display()
         )),
         Some(site) => {
+            if row.kind == Kind::LeanMirror {
+                if row.source_hash.is_none() {
+                    errors.push("a lean-mirror row requires source_hash".into());
+                }
+                if !site.mirror_leaf {
+                    errors.push("non-leaf functions require Aeneas regen-diff".into());
+                }
+            }
             if let Some(pin) = &row.source_hash
                 && pin != &site.hash
             {
