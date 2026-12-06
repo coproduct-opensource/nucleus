@@ -278,7 +278,10 @@ workspace=$(field ci_workspace)
 registry=$(field ci_registry)
 test -n "$workspace" && test -n "$registry"
 mkdir -p /work/.cache /work/cargo-js
-cp -a "$tools/cache/." /work/.cache/
+# No owner kept: a cache copy needs none, and on the arm64 Mac lane the microVM's /work refuses the
+# chown (`failed to preserve ownership … Invalid argument`), so `cp -a` exited 1 before cargo ran and
+# clippy-libs/test-libs failed there on every commit with identical logs (2026-12-02, leaves 21607-21615).
+cp -a --no-preserve=ownership "$tools/cache/." /work/.cache/
 sed "s#^directory = .*#directory = \"$registry\"#" /opt/nucleus-build/cargo-js/config.toml > /work/cargo-js/config.toml
 src=$(pwd -P)
 # The SDK's target dir: a subdir of the caller's, when it names one (see SDK_TARGET above).

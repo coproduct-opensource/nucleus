@@ -324,6 +324,7 @@ async fn a_workload_child_cannot_read_or_append_the_journal() {
             ),
         ],
         namespace: nucleus_spec::WorkloadNamespace::Runtime {},
+        workspace_bind: None,
         uid: None,
         env: Default::default(),
         companion: None,
