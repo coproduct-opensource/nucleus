@@ -107,6 +107,9 @@ enum Restrict<'a> {
 /// The isolation as the hook runs it: decided in the parent, with any map
 /// line formatted there (`pidns::Mapping::new`), so the child neither
 /// decides nor allocates.
+// Large on purpose: boxing the bind would put an allocation behind a value the
+// forked child reads, and the child must not touch the allocator.
+#[allow(clippy::large_enum_variant)]
 enum Entry {
     None,
     NetnsThenDrop {
@@ -121,6 +124,7 @@ enum Entry {
         uid: u32,
         gid: u32,
         mapping: Mapping,
+        bind: Option<super::WorkspaceBind>,
     },
 }
 
@@ -135,10 +139,12 @@ impl Entry {
                 gid,
                 inner_uid,
                 loopback,
+                bind,
             } => Self::PidnsThenUserNetwork {
                 uid,
                 gid,
                 mapping: Mapping::new(uid, inner_uid, loopback),
+                bind,
             },
         }
     }
@@ -189,14 +195,19 @@ fn harden_child(
             }
             // Returns only in the workload, dropped (`pidns.rs`).
             Entry::PidnsThenDrop { uid, gid } => {
-                super::pidns::enter(uid, gid, super::pidns::Runtime)?;
+                super::pidns::enter(uid, gid, super::pidns::Runtime, None)?;
             }
             // The same, then the workload's own user and network
             // namespace: unshared, mapped by the init and read back, and
             // every capability shed, each step consuming the one before
             // (`pidns/user_network.rs`, ADR 0007 D-1).
-            Entry::PidnsThenUserNetwork { uid, gid, mapping } => {
-                let _placed: super::pidns::Placed = super::pidns::enter(uid, gid, mapping)?
+            Entry::PidnsThenUserNetwork {
+                uid,
+                gid,
+                mapping,
+                bind,
+            } => {
+                let _placed: super::pidns::Placed = super::pidns::enter(uid, gid, mapping, bind)?
                     .map()?
                     .shed_capabilities()?;
             }
@@ -289,6 +300,7 @@ fn harden_child(
                     uid: _,
                     gid: _,
                     mapping: _,
+                    bind: _,
                 },
             ) => {
                 ruleset.grant_own_proc()?;
