@@ -775,7 +775,7 @@ where
     {
         Ok(charge) => charge,
         Err(reason) => {
-            return refuse(
+            let record = refuse(
                 &Refusal::Named(reason.to_string()),
                 0,
                 Remaining::Ended,
@@ -783,6 +783,10 @@ where
                 writer,
             )
             .await;
+            if record.outcome == "refused" {
+                ctx.egress.observe_ceiling_refusal(reason, &req.operation);
+            }
+            return record;
         }
     };
     let upload_deadline = tokio::time::Instant::now() + UPSTREAM_IDLE_TIMEOUT;
@@ -1842,6 +1846,7 @@ mod tests {
         let (base, seen) = upstream().await;
         let ceiling = 200 * 1024;
         let pod = Pod::new(&base, ceiling, StreamLimits::DEFAULT);
+        pod.egress.sample_eval_refusals();
         let heard = drive(&pod, &open("model-api", "n-1"), &mebibyte()).await;
 
         assert!(!heard.head.granted);
@@ -1860,6 +1865,14 @@ mod tests {
         assert!(seen.lock().expect("log").is_empty(), "no upstream call");
         assert_eq!(pod.egress.counted(), 0, "unsent bytes are not charged");
         assert!(pod.audit().contains("egress_budget_exhausted"));
+        let sample = std::fs::read(
+            pod.dir
+                .path()
+                .join(nucleus_spec::live_boot::EVAL_CELL_HOST_DECISIONS),
+        )
+        .unwrap();
+        let record: serde_json::Value = serde_json::from_slice(&sample).unwrap();
+        assert_eq!(record["decision"]["enforced"], "denied");
     }
 
     #[tokio::test]

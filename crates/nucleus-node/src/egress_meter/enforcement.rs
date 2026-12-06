@@ -9,6 +9,14 @@ impl EgressMeter {
         self.eval_sample.get_or_init(Default::default);
     }
 
+    pub(crate) fn observe_ceiling_refusal(&self, refusal: portcullis::EgressRefusal, label: &str) {
+        if matches!(refusal, portcullis::EgressRefusal::CeilingExhausted { .. })
+            && let Some(operation) = crate::broker::parse_operation(label)
+        {
+            self.observe_eval_refusal(operation);
+        }
+    }
+
     pub(crate) fn observe_eval_refusal(&self, operation: Operation) {
         let Some(sample) = self.eval_sample.get() else {
             return;

@@ -869,6 +869,7 @@ where
         Ok(charge) => charge,
         Err(refusal) => {
             ctx.ledger.release(&req.idempotency_key);
+            ctx.egress.observe_ceiling_refusal(refusal, &req.operation);
             return refused(&refusal.to_string());
         }
     };

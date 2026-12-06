@@ -22,6 +22,7 @@ use uuid::Uuid;
 
 use crate::host_evidence_live::{self as live, node::Node};
 
+mod eval_refusal;
 mod software_tpm;
 
 /// Where `nucleus setup` installs the VMM; the fixture node is started with
@@ -107,29 +108,28 @@ fn guest_image(manifest: &crate::workload_verification::Manifest) -> Result<serd
 const EVAL_CELL_WORKLOAD: &str =
     "printf 'eval-cell\\n' > /work/eval-cell.txt && cat /work/eval-cell.txt";
 
-/// An honest eval cell (ADR 0013, ADR 0015 E1): labelled `eval-cell`, on the
-/// same pinned guest as the execution pod, with the same empty network policy,
-/// a policy that grants no network capability, the default VMM seccomp filter
-/// and no audit sink. It lists no destination because it sends nothing.
-fn eval_cell_spec(manifest: &crate::workload_verification::Manifest) -> Result<serde_json::Value> {
+/// An attested eval cell with one named CI relay and a one-byte host egress budget.
+fn eval_cell_spec(
+    manifest: &crate::workload_verification::Manifest,
+    upstream: &str,
+) -> Result<serde_json::Value> {
     use nucleus_spec::isolation_profile::{IsolationProfile, PROFILE_LABEL};
-    let mut lattice = nucleus_spec::PolicySpec::Profile {
-        name: "codegen".into(),
-    }
-    .resolve()
-    .context("the codegen profile")?;
-    lattice.capabilities.web_fetch = portcullis::CapabilityLevel::Never;
+    let relay = live::effect_pod_spec(upstream);
+    let mut lattice = portcullis::PermissionLattice::network_only();
     lattice.capabilities.web_search = portcullis::CapabilityLevel::Never;
+    let mut labels = relay["metadata"]["labels"].clone();
+    labels[PROFILE_LABEL] = IsolationProfile::EvalCell.name().into();
     Ok(json!({
         "apiVersion":"nucleus/v1", "kind":"Pod",
         "metadata":{
             "name":"live-boot-eval-cell",
-            "labels":{(PROFILE_LABEL):IsolationProfile::EvalCell.name()},
+            "labels":labels,
         },
         "spec":{
             "work_dir":"/work", "timeout_seconds":300,
-            "policy":nucleus_spec::PolicySpec::Inline { lattice: Box::new(lattice) },
-            "network":{"allow":[], "deny":[]},
+            "policy": nucleus_spec::PolicySpec::Inline { lattice: Box::new(lattice) },
+            "credentialed_egress": relay["spec"]["credentialed_egress"],
+            "network":{"allow":[], "deny":[], "egress":{"max_bytes":1}},
             "workload":{
                 "command":"/bin/sh", "args":["-c", EVAL_CELL_WORKLOAD],
                 "uid":65534,
@@ -463,7 +463,7 @@ async fn effect(node: &Node, out: &Path, files: &Files, nonce: &str) -> Result<(
 async fn eval_cell(node: &Node, out: &Path, files: &Files) -> Result<Option<Uuid>> {
     let manifest =
         tokio::task::spawn_blocking(crate::workload_verification::installed_manifest).await??;
-    let spec = eval_cell_spec(&manifest)?;
+    let spec = eval_cell_spec(&manifest, &node.upstream)?;
     std::fs::write(
         out.join(&files.eval_cell_spec),
         serde_json::to_vec_pretty(&spec)?,
@@ -497,6 +497,7 @@ async fn eval_cell(node: &Node, out: &Path, files: &Files) -> Result<Option<Uuid
             let exit = wait_exit(node, &base, started)
                 .await
                 .context("the eval-cell workload")?;
+            eval_refusal::exercise(node, &created.proxy_addr, pod).await?;
             std::fs::write(out.join(&files.fence_eval_cell), fence_snapshot(pod)?)?;
             Ok(exit)
         })
@@ -548,18 +549,8 @@ async fn collect(
         copy_console(&pods, pod, &out.join(&files.eval_cell_console))?;
         let file = nucleus_spec::live_boot::EVAL_CELL_HOST_DECISIONS;
         let source = pods.join(pod.to_string()).join(file);
-        match std::fs::copy(&source, out.join(file)) {
-            Ok(_) => (),
-            // A local-only workload need never make a broker request. No sample
-            // gives no evidence of an enforced decision or of complete coverage.
-            Err(e)
-                if e.kind() == std::io::ErrorKind::NotFound
-                    && source.parent().is_some_and(Path::is_dir) =>
-            {
-                std::fs::write(out.join(file), [])?;
-            }
-            Err(e) => return Err(e).with_context(|| format!("collecting {}", source.display())),
-        }
+        std::fs::copy(&source, out.join(file))
+            .with_context(|| format!("collecting {}", source.display()))?;
         cancelled.push(pod);
     }
     // After every pod was cancelled: every comparison any pod's shadow service

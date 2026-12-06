@@ -474,16 +474,16 @@ actually stop a flip.
 
 The live boot of an admitted eval cell also exports
 `eval-cell-host-decisions.jsonl`. The per-pod broker samples its first explicit
-PDP policy denial during initial resolution of an authenticated PERFORM or STREAM
-whose dispatcher selected refusal before sending upstream. The signature covers
+policy denial during initial resolution or byte-ceiling exhaustion during upload
+reservation for an authenticated PERFORM or STREAM refused before sending upstream. The signature covers
 the typed operation, eval pod ID, host disposition and dispatcher's refusal. A
 null guest disposition means the host has no independent observation of a guest
 decision. Delivery of the refusal to the caller is outside this observation.
 The node signs RFC 8785 canonical JSON for `decision` under the Ed25519 domain
 `nucleus.host-enforced-decision.v1\n` (final byte LF), verifiable under the bundle's
 independently pinned host key. The sample has sequence 1 and an empty predecessor.
-It measures neither grants nor other refusal gates. A local-only eval cell can
-produce an empty file. Sampling and collection failures give no positive evidence.
+It measures neither grants nor other refusal gates. Quickstart submits one request to the fixture relay with a
+one-byte host budget and checks the refusal, fixture count and journal entry. Sampling and collection failures give no positive evidence.
 These samples do not contribute to the shadow agreement threshold above.
 
 ### 11. What this measures today
