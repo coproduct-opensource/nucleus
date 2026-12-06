@@ -1866,7 +1866,8 @@ async fn spawn_container_pod(
                     None
                 }
             };
-        container_transport::admit_image(&state.container_image, version.as_deref())?;
+        let version = version.as_deref();
+        container_transport::admit_image(&state.container_image, version)?;
         container_broker::admit_image(&state.container_image, version, spec)?;
         decision_provisioning::admit_image(&state.container_image, version, spec)?;
     }
