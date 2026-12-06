@@ -433,7 +433,9 @@ impl Run<'_> {
                 if let (Some(s), Some(d), Some(port)) =
                     (r["src"].as_str(), r["dst"].as_str(), r["port"].as_u64())
                 {
-                    if let (Ok(s), Ok(d), Ok(port)) = (Uuid::parse_str(s), Uuid::parse_str(d), u32::try_from(port)) {
+                    if let (Ok(s), Ok(d), Ok(port)) =
+                        (Uuid::parse_str(s), Uuid::parse_str(d), u32::try_from(port))
+                    {
                         let _ = self.unlink(s, d, port).await;
                     }
                 }
@@ -1258,7 +1260,9 @@ async fn gauntlet(node: &mut Node, bins: &Path, art: &mut Artifacts) -> Result<R
                 if let (Some(s), Some(d), Some(port)) =
                     (r["src"].as_str(), r["dst"].as_str(), r["port"].as_u64())
                 {
-                    if let (Ok(s), Ok(d), Ok(port)) = (Uuid::parse_str(s), Uuid::parse_str(d), u32::try_from(port)) {
+                    if let (Ok(s), Ok(d), Ok(port)) =
+                        (Uuid::parse_str(s), Uuid::parse_str(d), u32::try_from(port))
+                    {
                         let _ = run.unlink(s, d, port).await;
                     }
                 }

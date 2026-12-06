@@ -1592,16 +1592,14 @@ mod tests {
     fn the_admission_record_names_everything_the_runtime_injects() {
         for upstreams in [vec![], vec![egress_spec()]] {
             let declared = BTreeMap::from([("MODE".to_string(), "ci".to_string())]);
-            let mut env = workload_env(
-                &spec_with(&[("MODE", "ci")]),
-                DOOR,
-                &upstreams,
-            );
+            let mut env = workload_env(&spec_with(&[("MODE", "ci")]), DOOR, &upstreams);
             for binding in nucleus_spec::workload_result::MEDIATOR_BINDINGS {
                 env.remove(binding);
             }
             let mut expected = declared;
-            expected.extend(nucleus_spec::workload_egress::injected_env(&upstreams, DOOR));
+            expected.extend(nucleus_spec::workload_egress::injected_env(
+                &upstreams, DOOR,
+            ));
             assert_eq!(env, expected);
         }
     }
