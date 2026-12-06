@@ -105,6 +105,11 @@
 //! # `value_prefix + credential`. `value_prefix` is refused beside `basic`; a
 //! # username that is empty or contains ':' refuses the registry.
 //! value_encoding = { basic = { username = "token-user" } }
+//! # Optional: the refs a push may create, update or delete. The host reads
+//! # each push's command list and refuses the whole push, before any byte
+//! # goes upstream, when one ref matches none of these. `*` is one segment,
+//! # a final `**` one or more. Default: a push is unrestricted by ref.
+//! push_refs = ["refs/heads/studio/**"]
 //!
 //! [upstream.credential.env]
 //! var = "GIT_REMOTE_TOKEN"
@@ -177,6 +182,8 @@
 //! `credential_env` would be one source spelled differently from the other,
 //! and nothing outside this branch ever wrote one.
 
+pub(crate) mod metering;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -203,6 +210,10 @@ struct RegistryFile {
     /// credential" on the type the broker injects from (ADR 0007 B-2).
     #[serde(default)]
     egress: Vec<crate::egress_proxy::EgressFile>,
+    /// Named compartments (`federation_ingress::CompartmentFile`): operator-defined ceilings a
+    /// `[[caller]]` may name, carried into every certificate the binding mints.
+    #[serde(default)]
+    compartment: Vec<crate::federation_ingress::CompartmentFile>,
 }
 
 #[derive(Deserialize)]
@@ -245,7 +256,13 @@ struct EntryFile {
     /// Operator per-token prices and where the upstream reports usage and
     /// refusal reasons. Absent: only the flat `call_charge_micro_usd` is debited.
     #[serde(default)]
-    metering: Option<crate::metering::MeteringFile>,
+    metering: Option<metering::MeteringFile>,
+    /// The refs a push to this upstream may create, update or delete, as
+    /// ref patterns (`refs/heads/studio/**`). Empty (the default) leaves a
+    /// push unrestricted by ref, as before this field existed. Host-only: a
+    /// guest never sees or chooses it (`nucleus_cred_protocol::egress::push_refs`).
+    #[serde(default)]
+    push_refs: Vec<String>,
 }
 
 /// `value_encoding = "raw"` or `value_encoding = { basic = { username = "…" } }`.
@@ -416,7 +433,10 @@ pub(crate) struct RegistryEntry {
     /// Exact paths the guest may call; empty is any path under the base. Validated at load.
     paths: BTreeSet<String>,
     /// Post-call pricing from reported usage; `None` keeps the flat tariff only.
-    metering: Option<crate::metering::Metering>,
+    metering: Option<metering::Metering>,
+    /// The refs a push may name; empty is any. Validated at load. See
+    /// [`RegistryEntry::push_refs`].
+    push_refs: Vec<nucleus_cred_protocol::egress::push_refs::RefPattern>,
 }
 
 /// What the operator fixed about an upstream's request headers beyond the
@@ -528,7 +548,7 @@ impl RegistryEntry {
         self.metering = Some(metering);
         self
     }
-    pub(crate) fn metering(&self) -> Option<&crate::metering::Metering> {
+    pub(crate) fn metering(&self) -> Option<&metering::Metering> {
         self.metering.as_ref()
     }
     pub(crate) fn call_charge(&self) -> Result<CallCharge, &'static str> {
@@ -567,11 +587,6 @@ impl RegistryEntry {
         matches!(self.credential, CredentialSource::Federated(_))
     }
 
-    /// Whether a guest-proposed request header `name` is forwarded to this
-    /// upstream: the operator listed it, the shared rule lets a guest propose
-    /// it at all, and it is not the header this entry injects the credential
-    /// in. All three, every call: the load-time check is not relied on alone,
-    /// so a rule tightened later applies to a registry loaded earlier.
     /// Whether the guest may call `path` on this upstream: any path when the operator listed
     /// none, otherwise exactly a listed one (a leading `/` is not significant).
     pub fn admits_path(&self, path: &str) -> bool {
@@ -581,12 +596,60 @@ impl RegistryEntry {
                 .contains(&format!("/{}", path.trim_start_matches('/')))
     }
 
+    /// The refs a push to this upstream may name, or `None` when the operator
+    /// declared none and a push is unrestricted by ref. With `Some`, the host
+    /// reads every push's command list and refuses the whole push when one
+    /// ref matches no pattern, before any upstream byte
+    /// (`nucleus_cred_protocol::egress::push_refs::check`).
+    pub fn push_refs(&self) -> Option<&[nucleus_cred_protocol::egress::push_refs::RefPattern]> {
+        (!self.push_refs.is_empty()).then_some(self.push_refs.as_slice())
+    }
+
+    /// This entry with `patterns` as its push ref patterns: for tests.
+    #[cfg(test)]
+    pub(crate) fn with_push_refs(mut self, patterns: &[&str]) -> Self {
+        self.push_refs = nucleus_cred_protocol::egress::push_refs::parse_patterns(
+            patterns.iter().map(|p| (*p).to_string()).collect(),
+        )
+        .expect("valid patterns");
+        self
+    }
+
+    /// Whether a guest-proposed request header `name` is forwarded to this
+    /// upstream: the operator listed it, the shared rule lets a guest propose
+    /// it at all, and it is not the header this entry injects the credential
+    /// in. All three, every call: the load-time check is not relied on alone,
+    /// so a rule tightened later applies to a registry loaded earlier.
+    /// Nor is it withheld (`secret_headers`) or fixed.
+    ///
+    /// Decided by
+    /// `nucleus_cred_protocol::extracted::headers::forwards_header`
+    /// over [`Self::header_entry`]. A call reaches that decider through
+    /// `broker_stream::forwarded_headers`; this is the same question for one
+    /// name, for the tests that ask it on its own.
+    #[cfg(test)]
     pub fn forwards_header(&self, name: &str) -> bool {
-        self.request_headers.contains(name)
-            && nucleus_spec::workload_egress::guest_may_propose_header(name)
-            && !name.eq_ignore_ascii_case(&self.spec.header)
-            && !self.header_policy.secret.contains(name)
-            && !self.header_policy.fixed.contains_key(name)
+        nucleus_cred_protocol::extracted::headers::forwards_header(
+            &self.header_entry(),
+            name.as_bytes(),
+        )
+    }
+
+    /// What this entry says about a call's headers, as the deciders
+    /// (`nucleus_cred_protocol::extracted::headers`) read it.
+    pub fn header_entry(&self) -> nucleus_cred_protocol::extracted::headers::HeaderEntry {
+        let bytes = |s: &String| s.as_bytes().to_vec();
+        nucleus_cred_protocol::extracted::headers::HeaderEntry {
+            listed: self.request_headers.iter().map(bytes).collect(),
+            credential_header: self.spec.header.as_bytes().to_vec(),
+            withheld: self.header_policy.secret.iter().map(bytes).collect(),
+            fixed: self
+                .header_policy
+                .fixed
+                .iter()
+                .map(|(n, v)| (bytes(n), bytes(v)))
+                .collect(),
+        }
     }
 
     /// The headers the host adds to every call to this upstream, lower-case
@@ -634,6 +697,7 @@ impl RegistryEntry {
             header_policy: HeaderPolicy::none(),
             paths: BTreeSet::new(),
             metering: None,
+            push_refs: Vec::new(),
         }
     }
 }
@@ -649,6 +713,8 @@ pub(crate) struct UpstreamRegistry {
     callers: Vec<crate::federation_ingress::CallerFile>,
     /// The `[[egress]]` routes, validated.
     egress: Arc<crate::egress_proxy::EgressRoutes>,
+    /// The file's `[[compartment]]` tables, validated with the callers.
+    compartments: Vec<crate::federation_ingress::CompartmentFile>,
 }
 
 impl UpstreamRegistry {
@@ -712,12 +778,15 @@ impl UpstreamRegistry {
             let paths = paths(&up.name, up.paths)?;
             let metering = up
                 .metering
-                .map(|m| crate::metering::Metering::from_file(&up.name, m))
+                .map(|m| metering::Metering::from_file(&up.name, m))
                 .transpose()?;
+            let push_refs = nucleus_cred_protocol::egress::push_refs::parse_patterns(up.push_refs)
+                .map_err(|e| format!("upstream {:?}: push_refs: {e}", up.name))?;
             entries.push(RegistryEntry {
                 value_encoding,
                 paths,
                 metering,
+                push_refs,
                 request_headers,
                 header_policy,
                 call_charge: up.call_charge_micro_usd.map(CallCharge::tariff),
@@ -739,6 +808,7 @@ impl UpstreamRegistry {
             specs,
             callers: file.caller,
             egress: Arc::new(egress),
+            compartments: file.compartment,
         })
     }
 
@@ -750,6 +820,11 @@ impl UpstreamRegistry {
     /// The `[[caller]]` tables of this file, unvalidated.
     pub fn callers(&self) -> &[crate::federation_ingress::CallerFile] {
         &self.callers
+    }
+
+    /// The `[[compartment]]` tables of this file, unvalidated.
+    pub fn compartments(&self) -> &[crate::federation_ingress::CompartmentFile] {
+        &self.compartments
     }
 
     /// Every entry's projection, for admission to clamp against.
@@ -863,62 +938,71 @@ fn request_headers(
 /// client. It may not be the credential header or a secret name, and its value
 /// must be a non-empty admissible header value. The node refuses to START on a
 /// violation, naming it.
+///
+/// Decided by `nucleus_cred_protocol::extracted::headers::header_policy`
+/// (ADR 0007 G-1); this converts the entry's map and list to bytes, in their
+/// iteration order, and words the refusal it returns.
 fn header_policy(
     name: &str,
     credential_header: &str,
     fixed: BTreeMap<String, String>,
     secret: Vec<String>,
 ) -> Result<HeaderPolicy, String> {
-    let mut secret_names = BTreeSet::new();
-    for header in secret {
-        let lower = header.to_ascii_lowercase();
-        if lower.is_empty()
-            || lower.len() > 64
-            || !lower
-                .bytes()
-                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
-        {
-            return Err(format!(
+    use nucleus_cred_protocol::extracted::headers::{self as rules, PolicyRefusal};
+    let fixed: Vec<(String, String)> = fixed.into_iter().collect();
+    let fixed_bytes: Vec<(Vec<u8>, Vec<u8>)> = fixed
+        .iter()
+        .map(|(h, v)| (h.as_bytes().to_vec(), v.as_bytes().to_vec()))
+        .collect();
+    let withheld: Vec<Vec<u8>> = secret.iter().map(|h| h.as_bytes().to_vec()).collect();
+    let fixed_name = |i: usize| fixed.get(i).map_or("", |(h, _)| h.as_str());
+    match rules::header_policy(credential_header.as_bytes(), &fixed_bytes, &withheld) {
+        Ok(rules) => Ok(HeaderPolicy {
+            fixed: rules
+                .fixed
+                .iter()
+                .map(|(h, v)| (text(h), text(v)))
+                .collect(),
+            secret: rules.withheld.iter().map(|h| text(h)).collect(),
+        }),
+        Err(PolicyRefusal::WithheldNotAName(i)) => {
+            let header = secret.get(i).map_or("", String::as_str);
+            Err(format!(
                 "upstream {name:?}: secret_headers lists {header:?}, which is not a header name"
-            ));
+            ))
         }
-        secret_names.insert(lower);
-    }
-    let mut fixed_headers = BTreeMap::new();
-    for (header, value) in fixed {
-        let lower = header.to_ascii_lowercase();
-        if lower.eq_ignore_ascii_case(credential_header)
-            || secret_names.contains(&lower)
-            || !nucleus_spec::workload_egress::guest_may_propose_header(&lower)
-        {
-            return Err(format!(
+        Err(PolicyRefusal::FixedForbidden(i)) => {
+            let header = fixed_name(i);
+            Err(format!(
                 "upstream {name:?}: fixed_headers may not set {header:?}: a fixed header is \
                  not secret, so it may not be a credential, secret, framing or forwarding header"
-            ));
+            ))
         }
-        if value.is_empty() || !nucleus_spec::workload_egress::header_value_admissible(&value) {
-            return Err(format!(
+        Err(PolicyRefusal::FixedValue(i)) => {
+            let header = fixed_name(i);
+            Err(format!(
                 "upstream {name:?}: fixed_headers sets {header:?} to a value that is not a \
                  non-empty visible-ASCII header value"
-            ));
+            ))
         }
-        if fixed_headers.insert(lower, value).is_some() {
-            return Err(format!(
+        Err(PolicyRefusal::FixedTwice(i)) => {
+            let header = fixed_name(i);
+            Err(format!(
                 "upstream {name:?}: fixed_headers sets {header:?} twice, in different cases"
-            ));
+            ))
         }
-    }
-    if fixed_headers.len() > nucleus_spec::workload_egress::MAX_PROPOSED_HEADERS {
-        return Err(format!(
-            "upstream {name:?}: fixed_headers sets {} headers, above the {} a call may carry",
-            fixed_headers.len(),
+        Err(PolicyRefusal::TooManyFixed(count)) => Err(format!(
+            "upstream {name:?}: fixed_headers sets {count} headers, above the {} a call may carry",
             nucleus_spec::workload_egress::MAX_PROPOSED_HEADERS
-        ));
+        )),
     }
-    Ok(HeaderPolicy {
-        fixed: fixed_headers,
-        secret: secret_names,
-    })
+}
+
+/// Bytes the deciders returned, as text. Every name and value they return
+/// is a validated header token or visible-ASCII value, so this is the text
+/// they were made from; the lossy conversion is only so it cannot fail.
+fn text(bytes: &[u8]) -> String {
+    String::from_utf8_lossy(bytes).into_owned()
 }
 
 /// Validate one `federated` table.
@@ -1081,6 +1165,10 @@ fn paths(name: &str, listed: Vec<String>) -> Result<BTreeSet<String>, String> {
 }
 
 #[cfg(test)]
+#[path = "upstreams_parity_tests.rs"]
+mod parity_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
@@ -1167,6 +1255,52 @@ policy_id = "example-policy-0001"
     /// forwarded. The per-call check also stands on its own: an entry whose
     /// list was never validated still forwards neither `authorization` nor
     /// its own credential header.
+    /// `push_refs` loads as validated patterns, stays out of the projection a
+    /// pod spec selects by (the guest neither sees nor chooses it), and a
+    /// pattern that is not one refuses the registry by the entry's name.
+    #[test]
+    fn push_refs_load_as_patterns_and_stay_host_only() {
+        let with = |list: &str| {
+            format!(
+                "[[upstream]]\nname = \"git-remote\"\nbase_url = \"https://forge.invalid/\"\n\
+                 header = \"authorization\"\npush_refs = {list}\n\
+                 [upstream.credential.env]\nvar = \"GIT_REMOTE_KEY\"\n"
+            )
+        };
+        let reg = UpstreamRegistry::from_toml_str(&with(r#"["refs/heads/studio/**"]"#))
+            .expect("a pattern loads");
+        let entry = &reg.resolve(reg.entries())[0];
+        let patterns: Vec<&str> = entry
+            .push_refs()
+            .expect("declared")
+            .iter()
+            .map(|p| p.as_str())
+            .collect();
+        assert_eq!(patterns, ["refs/heads/studio/**"]);
+        assert!(
+            !serde_json::to_string(&reg.entries()[0])
+                .unwrap()
+                .contains("studio")
+        );
+        let unscoped = UpstreamRegistry::from_toml_str(&with("[]")).unwrap();
+        assert!(
+            unscoped.resolve(unscoped.entries())[0]
+                .push_refs()
+                .is_none()
+        );
+        for bad in [
+            r#"["heads/studio/*"]"#,
+            r#"["refs/heads/studio*"]"#,
+            r#"["refs/**/x"]"#,
+        ] {
+            let err = UpstreamRegistry::from_toml_str(&with(bad)).unwrap_err();
+            assert!(
+                err.contains("git-remote") && err.contains("push_refs"),
+                "{bad}: {err}"
+            );
+        }
+    }
+
     #[test]
     fn request_headers_admit_protocol_headers_and_never_a_credential() {
         let with = |list: &str| {
