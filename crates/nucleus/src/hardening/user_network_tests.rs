@@ -184,6 +184,7 @@ fn the_receipt_reads_both_namespaces_off_the_isolation_the_hook_runs() {
                 gid: 65534,
                 inner_uid: 1001,
                 loopback: false,
+                bind: None,
             },
             PidNamespace::Own,
             private(65534, 1001, false),
@@ -262,4 +263,85 @@ fn a_placed_workload_is_refused_without_its_own_pid_namespace() {
         cmd.status().map_err(|e| e.raw_os_error()),
         Err(Some(libc::EOPNOTSUPP))
     );
+}
+
+/// A checked bind over a temp "image" root, so it compiles on any host.
+fn a_bind() -> (tempfile::TempDir, WorkspaceBind) {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let base = std::fs::canonicalize(dir.path()).expect("canonical");
+    let work = base.join("work");
+    std::fs::create_dir_all(work.join("src")).expect("src");
+    let root = base.join("data-work");
+    let target = root.join("owner/ws");
+    std::fs::create_dir_all(&target).expect("target");
+    let bind =
+        WorkspaceBind::compile_under(&work, "src", target.to_str().expect("utf-8"), &root, |_| {
+            Ok(true)
+        })
+        .expect("a relative source onto an empty read-only image directory compiles");
+    (dir, bind)
+}
+
+/// Owner decision, 2026-12-02 (default 2): a workspace bind is attached only
+/// to a workload placed in a private user and network namespace. Runtime
+/// placement takes none, by name, and a second bind is refused.
+#[test]
+fn a_workspace_bind_is_attached_only_to_a_private_placement() {
+    let (_dir, bind) = a_bind();
+    let base = guest_workload();
+    let refused = base
+        .bound(bind)
+        .expect_err("runtime placement takes no bind");
+    assert!(
+        refused.to_string().contains("runtime placement takes none"),
+        "{refused}"
+    );
+    let placed = base
+        .place(private(DEFAULT_CHILD_UID, 0, false), OWN, KERNEL_HAS_USERNS)
+        .expect("placed");
+    let bound = placed
+        .bound(bind)
+        .expect("a private placement takes a bind");
+    assert_ne!(bound, placed);
+    assert_eq!(bound.child_uid(), placed.child_uid());
+    assert_eq!(bound.syscall_filter(), placed.syscall_filter());
+    assert_eq!(bound.filesystem(), placed.filesystem());
+    let again = bound.bound(bind).expect_err("one bind per workload");
+    assert!(
+        again.to_string().contains("already has a workspace bind"),
+        "{again}"
+    );
+}
+
+/// Owner decision, 2026-12-02 (default 3): the hook value records the bind it
+/// makes, so the launch receipt's `bind=` (and, through `launch_hash`, the
+/// execution claim) shows what was mounted; every other isolation records none.
+#[test]
+fn the_hook_records_the_bind_it_makes() {
+    let (_dir, bind) = a_bind();
+    let with = Isolation::PidnsThenUserNetwork {
+        uid: DEFAULT_CHILD_UID,
+        gid: DEFAULT_CHILD_UID,
+        inner_uid: 0,
+        loopback: false,
+        bind: Some(bind),
+    };
+    assert_eq!(with.workspace_bind(), Some(bind));
+    assert_eq!(with.pids(), PidNamespace::Own);
+    assert_eq!(with.namespace(), private(DEFAULT_CHILD_UID, 0, false));
+    assert!(bind.canonical().ends_with(":ro"), "{}", bind.canonical());
+    for none in [
+        Isolation::None,
+        Isolation::NetnsThenDrop { uid: 7, gid: 7 },
+        Isolation::PidnsThenDrop { uid: 7, gid: 7 },
+        Isolation::PidnsThenUserNetwork {
+            uid: DEFAULT_CHILD_UID,
+            gid: DEFAULT_CHILD_UID,
+            inner_uid: 0,
+            loopback: false,
+            bind: None,
+        },
+    ] {
+        assert_eq!(none.workspace_bind(), None, "{none:?}");
+    }
 }

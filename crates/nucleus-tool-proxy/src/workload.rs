@@ -316,6 +316,9 @@ pub(crate) struct WorkloadLaunch {
     /// The requested placement, decided by `admit` against what this
     /// runtime's confinement can make true.
     namespace: nucleus_spec::WorkloadNamespace,
+    /// The requested read-only workspace bind, compiled and attached by
+    /// `admit` only onto a private user and network placement.
+    workspace_bind: Option<nucleus_spec::WorkspaceBind>,
     env: BTreeMap<String, String>,
     classified: Vec<ClassifiedEntry>,
     /// The child's default `HOME`, created and handed to its uid at spawn.
@@ -370,6 +373,7 @@ impl WorkloadLaunch {
             work_dir: work_dir.to_path_buf(),
             uid: spec.uid,
             namespace: spec.namespace,
+            workspace_bind: spec.workspace_bind.clone(),
             env,
             classified,
             home: workload_home(work_dir),
@@ -412,6 +416,7 @@ impl WorkloadLaunch {
             uid: Some(spec.uid),
             // A companion has no namespace request; it runs where the runtime does.
             namespace: nucleus_spec::WorkloadNamespace::Runtime {},
+            workspace_bind: None,
             env,
             classified,
             home,
@@ -471,6 +476,30 @@ impl WorkloadLaunch {
         let confinement = confinement
             .placed(namespace, pids)
             .map_err(|e| Refused(e.to_string()))?;
+        // The workspace bind (owner decision, 2026-12-02): MicroVM only, checked
+        // here so the forked init only mounts (`bind.rs`), and attached by
+        // `bound`, which refuses it on anything but a private user and network
+        // placement. The receipt records the bind the hook made (`bind=`).
+        let confinement = match &self.workspace_bind {
+            None => confinement,
+            Some(b) => {
+                if containment != nucleus::ContainmentMode::MicroVM {
+                    return Err(Refused(
+                        "a workspace bind requires MicroVM containment".into(),
+                    ));
+                }
+                // The placement first, so a bind no placement here takes is refused
+                // for that, before a path is read.
+                confinement
+                    .accepts_bind()
+                    .map_err(|e| Refused(e.to_string()))?;
+                let bind = nucleus::WorkspaceBind::compile(&self.work_dir, &b.source, &b.target)
+                    .map_err(|e| Refused(e.to_string()))?;
+                confinement
+                    .bound(bind)
+                    .map_err(|e| Refused(e.to_string()))?
+            }
+        };
 
         // Reserved-namespace fail-safe — closes the `_ => OrdinaryData`
         // fallthrough in `env_classifier`. A `NUCLEUS_*` key the classifier does
@@ -877,7 +906,9 @@ impl LaunchReceipt {
     /// 5: the preimage gained `pids=`, the child's own PID namespace (#3344).
     /// 6: the preimage gained `ns=`, the child's user and network namespaces
     /// (#3528).
-    const SCHEMA_VERSION: u32 = 6;
+    /// 7: the preimage gained `bind=`, the launcher's read-only workspace bind,
+    /// `none` when the spawn asked for none.
+    const SCHEMA_VERSION: u32 = 7;
 
     fn from_admitted(
         plan: &AdmittedWorkloadPlan,
@@ -919,11 +950,15 @@ impl LaunchReceipt {
         // Read off `hardening` too (#3528): `runtime` unless the hook moved
         // the child.
         let namespace = hardening.namespace();
+        // Read off `hardening` too: the bind the init made, not the one asked.
+        let bind = hardening
+            .workspace_bind()
+            .map_or_else(|| "none".to_owned(), |b| b.canonical());
         // Canonical preimage: field-ordered, `|`-joined, values excluded.
         // Reconstructed from the record's own fields, not serialized, so key
         // order and escaping cannot drift the hash.
         let mut preimage = format!(
-            "v{}|cmd={}|argv={argv_len}|stdio={}|uid={}|hardened={hardened}|fs={}|seccomp={seccomp}|ws={workspace}|pids={pids}|ns={}",
+            "v{}|cmd={}|argv={argv_len}|stdio={}|uid={}|hardened={hardened}|fs={}|seccomp={seccomp}|ws={workspace}|pids={pids}|ns={}|bind={bind}",
             Self::SCHEMA_VERSION,
             plan.command,
             stdio.join(","),
@@ -1373,6 +1408,7 @@ mod tests {
             uid: None,
             companion: None,
             namespace: nucleus_spec::WorkloadNamespace::Runtime {},
+            workspace_bind: None,
             env: env
                 .iter()
                 .map(|(k, v)| ((*k).to_string(), (*v).to_string()))
@@ -1416,6 +1452,59 @@ mod tests {
                 );
             }
         }
+    }
+
+    fn a_bind_spec() -> WorkloadSpec {
+        let mut spec = spec_with(&[]);
+        spec.workspace_bind = Some(nucleus_spec::WorkspaceBind {
+            source: "src".into(),
+            target: "/data/work/owner/repo".into(),
+        });
+        spec
+    }
+
+    /// A workspace bind is the launcher's, made in the guest's mount namespace:
+    /// off MicroVM it is refused by name, before anything is compiled.
+    #[test]
+    fn a_workspace_bind_is_refused_off_microvm() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let refused = WorkloadLaunch::build(&a_bind_spec(), "u", dir.path(), &[])
+            .admit(HARNESS, OPTED_IN, NO_WAIVER)
+            .expect_err("a bind off MicroVM");
+        assert!(refused.0.contains("MicroVM"), "refused by name: {refused}");
+    }
+
+    /// Owner decision, 2026-12-02: a bind with runtime placement is refused
+    /// under MicroVM too. A root runtime drops and then refuses the bind; a
+    /// non-root one refuses the drop first. Either way nothing is admitted.
+    #[test]
+    fn a_workspace_bind_the_launcher_must_not_make_is_refused_at_admission() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let mut spec = a_bind_spec();
+        spec.uid = Some(nucleus::DEFAULT_CHILD_UID);
+        let refused = WorkloadLaunch::build(&spec, "u", dir.path(), &[])
+            .admit(nucleus::ContainmentMode::MicroVM, OPTED_IN, NO_WAIVER)
+            .expect_err("a bind with runtime placement");
+        assert!(
+            refused.0.contains("runtime placement takes none")
+                || refused.0.contains("child separation unavailable"),
+            "refused by name: {refused}"
+        );
+    }
+
+    /// A spec that asks for no bind neither serializes one nor reads one, so
+    /// every existing spec, and its program identity, is unchanged.
+    #[test]
+    fn legacy_workloads_do_not_request_or_serialize_a_workspace_bind() {
+        let spec = spec_with(&[]);
+        let json = serde_json::to_value(&spec).expect("serialize");
+        assert!(json.get("workspace_bind").is_none(), "{json}");
+        let back: WorkloadSpec = serde_json::from_value(json).expect("deserialize");
+        assert_eq!(back.workspace_bind, None);
+        let bound: WorkloadSpec =
+            serde_json::from_value(serde_json::to_value(a_bind_spec()).expect("serialize"))
+                .expect("a bind round-trips");
+        assert_eq!(bound.workspace_bind, a_bind_spec().workspace_bind);
     }
 
     /// `HOME` is the workload's own directory on its scratch, not the runtime's
@@ -1924,6 +2013,7 @@ mod tests {
             artifacts: Default::default(),
             args: vec!["-c".into(), script],
             namespace: nucleus_spec::WorkloadNamespace::Runtime {},
+            workspace_bind: None,
             uid: None,
             env: std::collections::BTreeMap::new(),
             companion: None,
@@ -2341,143 +2431,5 @@ mod tests {
 mod pidns_tests;
 
 #[cfg(test)]
-mod companion_tests {
-    use super::*;
-
-    const WORKLOAD_UID: u32 = 65534;
-    const COMPANION_UID: u32 = 65533;
-
-    fn companion(uid: u32) -> nucleus_spec::CompanionSpec {
-        nucleus_spec::CompanionSpec {
-            command: "/bin/sh".into(),
-            args: vec!["-c".into(), "id -u".into()],
-            env: BTreeMap::from([("MODE".to_string(), "exec".to_string())]),
-            uid,
-        }
-    }
-
-    fn workload() -> WorkloadSpec {
-        WorkloadSpec {
-            command: "/bin/true".into(),
-            args: vec![],
-            env: BTreeMap::new(),
-            artifacts: BTreeMap::new(),
-            namespace: nucleus_spec::WorkloadNamespace::Runtime {},
-            uid: Some(WORKLOAD_UID),
-            companion: Some(companion(COMPANION_UID)),
-        }
-    }
-
-    /// Its own HOME beside the workload's, its spec's env, and nothing of the runtime's:
-    /// no door URL, no egress URL, no inherited variable. Never handed the work dir.
-    #[test]
-    fn a_companion_gets_its_own_home_and_none_of_the_runtimes_variables() {
-        let dir = tempfile::tempdir().unwrap();
-        let launch = WorkloadLaunch::companion(&companion(COMPANION_UID), dir.path());
-        assert_eq!(
-            launch.env.get("HOME").map(std::path::PathBuf::from),
-            Some(
-                dir.path()
-                    .join(nucleus_spec::guest_layout::COMPANION_HOME_NAME)
-            )
-        );
-        assert_eq!(launch.env.get("MODE").map(String::as_str), Some("exec"));
-        assert_eq!(
-            launch.env.len(),
-            2,
-            "{:?}",
-            launch.env.keys().collect::<Vec<_>>()
-        );
-        assert!(!launch.owns_work_dir);
-        assert!(WorkloadLaunch::build(&workload(), "u", dir.path(), &[]).owns_work_dir);
-    }
-
-    /// Root, the workload's uid (which the door admits), and a uid this runtime cannot
-    /// drop to are refused; a distinct uid on a root runtime is admitted.
-    #[test]
-    fn a_companion_uid_must_be_a_distinct_drop() {
-        let dir = tempfile::tempdir().unwrap();
-        let mode = nucleus::ContainmentMode::MicroVM;
-        let opt_in = nucleus::UnsandboxedOptIn::Explicit;
-        let waiver = nucleus::LandlockWaiver::Absent;
-        let Ok(plan) =
-            WorkloadLaunch::build(&workload(), "u", dir.path(), &[]).admit(mode, opt_in, waiver)
-        else {
-            // A non-root runtime cannot drop to the workload's uid either: nothing to compare.
-            assert_ne!(nix_getuid(), 0);
-            return;
-        };
-        for uid in [0, WORKLOAD_UID] {
-            assert!(
-                admit_companion(&companion(uid), dir.path(), &plan, mode, opt_in, waiver).is_err(),
-                "{uid}"
-            );
-        }
-        let admitted = admit_companion(
-            &companion(COMPANION_UID),
-            dir.path(),
-            &plan,
-            mode,
-            opt_in,
-            waiver,
-        )
-        .expect("a distinct uid on a root runtime");
-        assert!(matches!(admitted.runs_as(), RunsAs::Dropped(COMPANION_UID)));
-    }
-
-    /// Spawned through the one spawn, the companion runs as its uid and leaves the work
-    /// dir's owner alone. Root only: dropping to another uid needs it.
-    #[cfg(target_os = "linux")]
-    #[tokio::test]
-    async fn a_spawned_companion_runs_as_its_uid_and_never_owns_the_work_dir() {
-        if nix_getuid() != 0 {
-            return;
-        }
-        use std::os::unix::fs::MetadataExt;
-        let dir = tempfile::tempdir().unwrap();
-        let owner = std::fs::metadata(dir.path()).unwrap().uid();
-        let mode = nucleus::ContainmentMode::MicroVM;
-        let (opt_in, waiver) = (
-            nucleus::UnsandboxedOptIn::Explicit,
-            nucleus::LandlockWaiver::Absent,
-        );
-        let plan = WorkloadLaunch::build(&workload(), "u", dir.path(), &[])
-            .admit(mode, opt_in, waiver)
-            .unwrap();
-        let admitted = admit_companion(
-            &companion(COMPANION_UID),
-            dir.path(),
-            &plan,
-            mode,
-            opt_in,
-            waiver,
-        )
-        .unwrap();
-        let rlimits = nucleus::RlimitPolicy::node_ceiling().at_ceiling();
-        let syscalls = portcullis::SeccompPolicy::derive(
-            &portcullis::PermissionLattice::permissive(),
-            portcullis::NetworkEgress::Declared,
-        );
-        let (child, _) = spawn_admitted(
-            admitted,
-            rlimits,
-            syscalls,
-            &nucleus::WorkspaceWrites::Writable,
-        )
-        .unwrap();
-        let out = child.wait_with_output().await.unwrap();
-        assert_eq!(
-            String::from_utf8_lossy(&out.stdout).trim(),
-            COMPANION_UID.to_string()
-        );
-        assert_eq!(
-            std::fs::metadata(dir.path()).unwrap().uid(),
-            owner,
-            "the work dir stays the workload's"
-        );
-        let home = dir
-            .path()
-            .join(nucleus_spec::guest_layout::COMPANION_HOME_NAME);
-        assert_eq!(std::fs::metadata(home).unwrap().uid(), COMPANION_UID);
-    }
-}
+#[path = "workload_companion_tests.rs"]
+mod companion_tests;
