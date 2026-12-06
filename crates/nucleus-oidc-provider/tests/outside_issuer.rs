@@ -188,7 +188,10 @@ struct Op {
 }
 
 fn op(idp: &OutsideIdp) -> Op {
-    let keys = tempfile::tempdir().unwrap();
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    let keys = builder.tempdir().unwrap();
     let store: Arc<dyn JwtKeyStore> = Arc::new(
         KeyringKeyStore::open_or_create(keys.path(), FILE, RotationPolicy::default()).unwrap(),
     );
