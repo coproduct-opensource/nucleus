@@ -20,7 +20,9 @@ and nucleus (`ν`) properties, while keeping the spec small and auditable.
 
 ## What Kani Covers (and doesn’t)
 - Kani is used for bounded model checking on Rust implementations.
-- Kani runs as a nightly CI job; merge gating is planned once proofs stabilize.
+- Kani gates merges: `Kani` and `Kani (constitutional kernel)` are required contexts in
+  `ci/required-checks.txt`. (Until 2026-11-29 this line said Kani ran nightly with merge
+  gating planned; both contexts were already required.)
 - Kani **does not** replace theorem proving; it complements the proof layer.
 
 ## Non-goals (initial)
