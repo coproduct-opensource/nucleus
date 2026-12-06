@@ -1857,16 +1857,16 @@ async fn spawn_container_pod(
     // name (#2446). An image that cannot be inspected is "cannot tell" (`admit_image`), said so
     // here; create then reports a missing image itself.
     if state.container_mediation.runs_tool_proxy() {
-        let labels = match docker.inspect_image(&state.container_image).await {
-            Ok(inspected) => inspected.config.and_then(|c| c.labels),
-            Err(error) => {
-                tracing::info!(image = %state.container_image, %error,
+        let version =
+            match container_transport::inspect_version(docker, &state.container_image).await {
+                Ok(version) => version,
+                Err(error) => {
+                    tracing::info!(image = %state.container_image, %error,
                     "could not inspect the container image; its tool-proxy release is unknown");
-                None
-            }
-        };
-        let version = container_transport::image_version(labels.as_ref());
-        container_transport::admit_image(&state.container_image, version)?;
+                    None
+                }
+            };
+        container_transport::admit_image(&state.container_image, version.as_deref())?;
         container_broker::admit_image(&state.container_image, version, spec)?;
         decision_provisioning::admit_image(&state.container_image, version, spec)?;
     }

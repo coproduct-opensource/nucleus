@@ -131,10 +131,9 @@ pub(crate) fn writer_of(driver: &DriverKind, image_release: Option<&str>) -> Mem
 pub(crate) async fn writer_for(state: &crate::NodeState, requested: bool) -> MemoryWriter {
     let release = match (&state.driver, requested, state.docker.as_ref()) {
         (DriverKind::Container, true, Some(docker)) => {
-            match docker.inspect_image(&state.container_image).await {
-                Ok(inspected) => inspected.config.and_then(|c| c.labels).and_then(|labels| {
-                    crate::container_transport::image_version(Some(&labels)).map(str::to_owned)
-                }),
+            match crate::container_transport::inspect_version(docker, &state.container_image).await
+            {
+                Ok(version) => version,
                 Err(error) => {
                     tracing::info!(image = %state.container_image, %error,
                         "could not inspect the container image; its memory writes are judged unstamped");
