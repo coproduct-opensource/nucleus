@@ -97,7 +97,7 @@
 # routes add 11 bounded sites; 209/209.
 floor_bp = 10000
 floor_set = "measurement"
-population_floor = 209
+population_floor = 211
 
 [family.alg]
 # 110 of 278 (type, law) obligations are discharged by a `lattice_laws!`
@@ -715,6 +715,8 @@ population_floor = 153
 # FlowGraph::apply_verified, so its OWN_AUTHORITY row names verify_declassification. 22/25.
 # 2026-10-13 (signed owner decisions): /v1/decision/{read,list} each spend a
 # (ReadFiles, AuditLogAppend) Authority before reading. 24/27.
-floor_bp = 8888
+# Verify the dedicated by-value handoffs for approve and declassify. An escalation
+# reply now consumes its own policy-approved request. Same population, 27/27.
+floor_bp = 10000
 floor_set = "measurement"
 population_floor = 27
