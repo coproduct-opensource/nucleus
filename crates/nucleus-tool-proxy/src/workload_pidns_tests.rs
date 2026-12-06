@@ -27,6 +27,7 @@ fn admitted_with(
         artifacts: Default::default(),
         args: vec!["-c".into(), script.into()],
         namespace: nucleus_spec::WorkloadNamespace::Runtime {},
+        workspace_bind: None,
         uid: None,
         companion: None,
         // The shell's own error text is matched below.
@@ -262,6 +263,7 @@ fn admitted_private(
         },
         uid: Some(nucleus::DEFAULT_CHILD_UID),
         companion: None,
+        workspace_bind: None,
         env: [("LC_ALL".to_string(), "C".to_string())].into(),
     };
     let admission = WorkloadLaunch::build(&spec, "http://127.0.0.1:8080", dir, &[]).admit(
@@ -313,7 +315,7 @@ async fn a_guest_workload_in_a_private_namespace_is_mapped_and_recorded() {
     let Some((_, _, runtime_receipt)) = run(&script).await else {
         return;
     };
-    assert_eq!(runtime_receipt.schema_version, 6);
+    assert_eq!(runtime_receipt.schema_version, 7);
     assert_eq!(
         runtime_receipt.namespace,
         nucleus_spec::NamespaceSetup::Runtime {}
@@ -369,7 +371,7 @@ async fn a_guest_workload_in_a_private_namespace_is_mapped_and_recorded() {
             inner_uid: inner,
             loopback,
         };
-        assert_eq!(receipt.schema_version, 6, "{what}");
+        assert_eq!(receipt.schema_version, 7, "{what}");
         assert_eq!(receipt.namespace, expected, "{what}");
         match receipt.hardening {
             nucleus::SpawnHardening::Hardened(h) => {
