@@ -236,7 +236,7 @@ ring = "0.17"
 redb = "5"
 
 # TLS
-rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
+rustls = { version = "0.23.48", default-features = false, features = ["std", "tls12", "ring"] }
 x509-parser = { version = "0.18", features = ["verify"] }
 
 # HTTP
