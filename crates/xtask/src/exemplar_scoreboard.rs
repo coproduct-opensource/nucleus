@@ -1129,10 +1129,7 @@ mod tests {
         assert_eq!(b.rust_craft.permissive_verify, 0);
         assert_eq!(b.rust_craft.verify_calls_guard, 1);
         for source in [
-            p256.replace(
-                "::p256::ecdsa::VerifyingKey",
-                "::ed25519_dalek::VerifyingKey",
-            ),
+            include_str!("../tests/fixtures/scoreboard-ed25519-verify.rs.txt").to_owned(),
             p256.replace("pk: ", "mut pk: "),
             p256.replace("    pk.verify", "    let pk = other;\n    pk.verify"),
             p256.replace("    pk.verify", "    opaque!();\n    pk.verify"),

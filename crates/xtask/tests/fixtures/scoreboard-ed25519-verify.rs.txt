@@ -1,0 +1,3 @@
+fn f(pk: ::ed25519_dalek::VerifyingKey) {
+    pk.verify(m, signature);
+}
