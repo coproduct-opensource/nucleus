@@ -478,34 +478,32 @@ mod tests {
     // value and/or different nonce produce distinct commitments, and the
     // digest embeds no literal plaintext-value bytes (it is a hash, not an
     // encoding). The load-bearing secret for actual hiding is the nonce.
-    #[test]
-    fn commitment_is_distinct_and_leaks_no_plaintext_bytes() {
-        let shared_nonce = rand::random::<u8>();
-        let c_lo = compute_commitment(1, &opening(100_000, shared_nonce));
-        let c_hi = compute_commitment(1, &opening(900_000, shared_nonce));
-        // Different values → different commitments (no value leak you
-        // could read off directly; you'd have to brute-force value AND
-        // 256-bit nonce).
-        assert_ne!(c_lo, c_hi);
+    proptest::proptest! {
+        #[test]
+        fn commitment_is_distinct_and_leaks_no_plaintext_bytes(shared_nonce in proptest::prelude::any::<u8>()) {
+            let c_lo = compute_commitment(1, &opening(100_000, shared_nonce));
+            let c_hi = compute_commitment(1, &opening(900_000, shared_nonce));
+            // Different values → different commitments (no value leak you
+            // could read off directly; you'd have to brute-force value AND
+            // 256-bit nonce).
+            assert_ne!(c_lo, c_hi);
 
-        // Same value, different nonce → different commitment (hiding
-        // across the random coin).
-        let nonce_a = rand::random::<u8>();
-        let mut nonce_b = rand::random::<u8>();
-        while nonce_b == nonce_a {
-            nonce_b = rand::random::<u8>();
+            // Same value, different nonce → different commitment (hiding
+            // across the random coin).
+            let nonce_a = shared_nonce;
+            let nonce_b = nonce_a.wrapping_add(1);
+            let c_a = compute_commitment(1, &opening(500_000, nonce_a));
+            let c_b = compute_commitment(1, &opening(500_000, nonce_b));
+            assert_ne!(c_a, c_b);
+
+            // The commitment bytes contain no plaintext substring of the
+            // value's LE encoding (sanity: it is a hash, not an encoding).
+            let v: u64 = 500_000;
+            assert!(
+                !c_a.0.windows(8).any(|w| w == v.to_le_bytes()),
+                "commitment must not embed the plaintext value bytes"
+            );
         }
-        let c_a = compute_commitment(1, &opening(500_000, nonce_a));
-        let c_b = compute_commitment(1, &opening(500_000, nonce_b));
-        assert_ne!(c_a, c_b);
-
-        // The commitment bytes contain no plaintext substring of the
-        // value's LE encoding (sanity: it is a hash, not an encoding).
-        let v: u64 = 500_000;
-        assert!(
-            !c_a.0.windows(8).any(|w| w == v.to_le_bytes()),
-            "commitment must not embed the plaintext value bytes"
-        );
     }
 
     // Commit/reveal round-trips: a faithful opening verifies and yields
