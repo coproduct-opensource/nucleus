@@ -210,6 +210,10 @@
 # /home/runner/_work/nucleus/nucleus gives `55ec10a7…`, byte for byte. Both are built from this
 # tree's source, so neither is a superseded artifact. The second digest goes when the lane moves
 # to CI's path: the gate image's CI_WORKSPACE plus `checkout_at`, in the gatehouse repository.
-55ec10a781572a9c0d75379dc1c4491063ac3a84b05e8da1677be522d051f825  sdks/verifier-js/pkg/nucleus_verifier_wasm_bg.wasm
-17b4e15cfcceef894dd5eaa61034409309e95069c5842477855e0d71300349e4  sdks/verifier-js/pkg/nucleus_verifier_wasm_bg.wasm
+# #3549 updates serde_json_canonicalizer in the verifier dependency graph. The
+# first digest reproduces CI job 141541639837 at /home/runner/_work/nucleus/nucleus.
+# The second comes from building the same tree at /data/work/nucleus/nucleus
+# with gate-tools-arm64:7b426459. Both builds produced the JS digest below.
+ee39bee5d17fffc561409c30cd60c59aa7d89fb07a7c79499d09851d1f8b183f  sdks/verifier-js/pkg/nucleus_verifier_wasm_bg.wasm
+b2aa75395d64f4c855ceb58706d9052823eaf668be82904bd449495375d9f204  sdks/verifier-js/pkg/nucleus_verifier_wasm_bg.wasm
 8d29fea6bd0827ae40c6d058f5a1a76397eaf57cfe5a4d43d8df5f4119ad81ad  sdks/verifier-js/pkg/nucleus_verifier_wasm.js
