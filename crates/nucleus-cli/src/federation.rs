@@ -775,15 +775,11 @@ var = "SEARCH_API_TOKEN"
     /// A node state directory, owner-only as the node creates one. A bare
     /// `tempfile::tempdir()` takes the runner's umask, and `KeyDir` refuses
     /// the 0775 one umask 002 gives it (#3190).
-    fn empty_node_dir() -> tempfile::TempDir {
+    fn node_dir() -> tempfile::TempDir {
         let mut builder = tempfile::Builder::new();
         #[cfg(unix)]
         builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
-        builder.tempdir().unwrap()
-    }
-
-    fn node_dir() -> tempfile::TempDir {
-        let dir = empty_node_dir();
+        let dir = builder.tempdir().unwrap();
         KeyDir::new(dir.path())
             .create_current(&nucleus_federation::KeyCustody::File(
                 nucleus_federation::FileCustody::NoTpmConfigured,
@@ -1024,7 +1020,12 @@ var = "SEARCH_API_TOKEN"
     /// carries exactly it.
     #[test]
     fn init_creates_the_first_key_and_the_jwks_publishes_it() {
-        let node = empty_node_dir();
+        let node = tempfile::tempdir().unwrap();
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt as _;
+            std::fs::set_permissions(node.path(), std::fs::Permissions::from_mode(0o700)).unwrap();
+        }
         let state = node.path().to_str().unwrap();
         let (r, _, _) = cli(&["issuer", "--state-dir", state, "--jwks"], T0);
         assert!(format!("{:#}", r.unwrap_err()).contains("rotate --init"));
@@ -1042,6 +1043,26 @@ var = "SEARCH_API_TOKEN"
 
         let (out, _) = ok(&["issuer", "--state-dir", state, "--jwks"], T0);
         assert_eq!(kids(&json(&out)), vec![kid]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn init_refuses_group_writable_key_directory() {
+        use std::os::unix::fs::PermissionsExt as _;
+        let node = tempfile::tempdir().unwrap();
+        std::fs::set_permissions(node.path(), std::fs::Permissions::from_mode(0o775)).unwrap();
+        let state = node.path().to_str().unwrap();
+        let (r, out, _) = cli(&["rotate", "--state-dir", state, "--init"], T0);
+        let msg = format!("{:#}", r.unwrap_err());
+        assert!(
+            msg.contains(state),
+            "expected refusal to name key directory {state:?}, got: {msg}"
+        );
+        assert!(
+            msg.contains("must not be writable by group or others"),
+            "expected group/other writable error, got: {msg}"
+        );
+        assert!(out.is_empty());
     }
 
     /// `rotate --init` on a directory with a key is refused, says so by name,
