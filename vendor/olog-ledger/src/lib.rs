@@ -219,7 +219,7 @@ impl CommitHook for Hook {
             seq: chain.next_seq,
             parent: chain.head.clone(),
             actor,
-            ts_ms: now_ms(),
+            ts_ms: now_ms()?,
             ops,
             hash: String::new(),
         };
@@ -478,9 +478,9 @@ fn show(k: &[u8]) -> String {
     String::from_utf8_lossy(k).replace('\0', "\\0")
 }
 
-fn now_ms() -> u64 {
-    std::time::SystemTime::now()
+fn now_ms() -> Result<u64, String> {
+    let elapsed = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
-        .map(|d| d.as_millis() as u64)
-        .unwrap_or(0)
+        .unwrap_or_default();
+    u64::try_from(elapsed.as_millis()).map_err(|_| "timestamp exceeds ledger format".into())
 }
