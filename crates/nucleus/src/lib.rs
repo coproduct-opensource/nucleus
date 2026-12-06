@@ -79,12 +79,12 @@ pub use budget::AtomicBudget;
 pub use command::{BudgetModel, ContainmentMode, Executor};
 pub use error::{NucleusError, Result};
 pub use hardening::{
-    AppliedRlimits, ChildConfinement, ChildUid, DEFAULT_CHILD_UID, EnvironmentReach,
+    AppliedRlimits, BindRefused, ChildConfinement, ChildUid, DEFAULT_CHILD_UID, EnvironmentReach,
     FilesystemConfinement, Hardened, InstalledFilter, LandlockSupport, LandlockWaiver,
-    LocalRealization, MIN_LANDLOCK_ABI, PidNamespace, RlimitPolicy, RlimitVector, RuntimeSeal,
-    SeparationUnmet, SpawnHardening, SubordinateIds, SubordinateRange, SyscallFilter, Unhardened,
-    UnsandboxedOptIn, WorkspaceHold, WorkspaceWrites, grant_workspace, map_is_exactly, runtime_uid,
-    seal_runtime,
+    LocalRealization, MIN_LANDLOCK_ABI, NamespaceSetup, PidNamespace, RlimitPolicy, RlimitVector,
+    RuntimeSeal, SeparationUnmet, SpawnHardening, SubordinateIds, SubordinateRange, SyscallFilter,
+    Unhardened, UnsandboxedOptIn, UserNamespaces, WorkspaceBind, WorkspaceHold, WorkspaceWrites,
+    grant_workspace, map_is_exactly, runtime_uid, seal_runtime,
 };
 pub use hardening::{FIRST_POD_OFFSET, PROBE_OFFSET};
 pub use pod::{PodRuntime, PodSpec};

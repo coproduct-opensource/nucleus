@@ -3,7 +3,7 @@
 
 use portcullis::SeccompPolicy;
 
-use super::{AppliedRlimits, PidNamespace, WorkspaceHold};
+use super::{AppliedRlimits, NamespaceSetup, PidNamespace, WorkspaceBind, WorkspaceHold};
 
 /// What a spawn's confinement hook does to the child, as its launch receipt
 /// states it (#2572).
@@ -49,6 +49,32 @@ impl SpawnHardening {
             Self::Unhardened(Unhardened::Refused) => "refused".to_string(),
         }
     }
+    /// What the spawn does to the child's user and network namespaces, read
+    /// off what [`ChildConfinement::apply`] installed (#3528). Without a hook
+    /// nothing moves the child, so it keeps the runtime's; `Refused` never
+    /// starts a child, so never reaches a receipt.
+    #[must_use]
+    pub fn namespace(&self) -> NamespaceSetup {
+        match self {
+            Self::Hardened(h) => h.namespace,
+            Self::Unhardened(
+                Unhardened::DeclaredBareTier
+                | Unhardened::NoHookOnThisPlatform
+                | Unhardened::BareTierWorkspaceReadOnly { abi: _ }
+                | Unhardened::Refused,
+            ) => NamespaceSetup::Runtime {},
+        }
+    }
+
+    /// The read-only workspace bind the init made before it forked the
+    /// workload (the launch receipt's `bind=`). Without a hook nothing binds.
+    #[must_use]
+    pub fn workspace_bind(&self) -> Option<WorkspaceBind> {
+        match self {
+            Self::Hardened(h) => h.workspace_bind,
+            Self::Unhardened(_) => None,
+        }
+    }
 }
 
 /// The evidence that the confinement hook was installed, with which limits
@@ -62,9 +88,16 @@ pub struct Hardened {
     pub(super) workspace: WorkspaceHold,
     /// Whether the hook made the child a PID namespace (#3344).
     pub(super) pids: PidNamespace,
+    pub(super) namespace: NamespaceSetup,
+    pub(super) workspace_bind: Option<WorkspaceBind>,
 }
 
 impl Hardened {
+    /// The user and network namespace placement installed by this hook.
+    #[must_use]
+    pub fn namespace(&self) -> NamespaceSetup {
+        self.namespace
+    }
     /// How the hook holds the child's workspace (#2907).
     #[must_use]
     pub fn workspace(&self) -> WorkspaceHold {

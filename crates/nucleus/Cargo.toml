@@ -40,7 +40,7 @@ nucleus-ifc-kernel = { path = "../nucleus-ifc-kernel", version = "1.0.0" }
 nucleus-spec = { path = "../nucleus-spec" }
 
 # Atomic budget tracking
-parking_lot = "0.12"
+parking_lot = "0.13"
 
 # Approval token signing and nonces
 hmac = { workspace = true }
@@ -89,11 +89,9 @@ landlock = "0.4.7"
 # The exec pin (#2907) raises the runtime's own RLIMIT_NOFILE and places a
 # descriptor at a floor (`F_DUPFD_CLOEXEC`) without `unsafe`. Already in the
 # lockfile (1.1.4, through tempfile). `fs` opens a guest workload's own
-# `/proc` for its Landlock rule (#3344), in the forked child, and reads and
-# writes the separated bare tier's POSIX ACL xattrs (Program C, C2); `pipe`
-# and `thread`: that tier's child hook makes its pipe, ids and map reads
-# through rustix's safe wrappers.
-rustix = { version = "1.1.4", features = ["process", "fs", "pipe", "thread"] }
+# `/proc` for its Landlock rule and accesses bare-tier POSIX ACLs. The child
+# hooks use pipes, network namespace map exchange and thread capability APIs.
+rustix = { version = "1.1.4", features = ["fs", "net", "pipe", "process", "thread"] }
 
 [dev-dependencies]
 proptest = { workspace = true }
