@@ -55,6 +55,8 @@ fn reads(canary: &Path) -> WorkloadSpec {
         artifacts: BTreeMap::new(),
         uid: None,
         companion: None,
+        namespace: nucleus_spec::WorkloadNamespace::Runtime {},
+        workspace_bind: None,
     }
 }
 
