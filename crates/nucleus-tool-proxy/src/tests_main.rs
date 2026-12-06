@@ -9,6 +9,13 @@ use nucleus::portcullis::kernel::DenyReason;
 #[tokio::test]
 async fn policy_inspection_uses_only_the_pods_rules() {
     let mut policy = PermissionLattice::read_only();
+    let digest = "ab".repeat(32);
+    portcullis::cert_compartment::set_named(&mut policy.capabilities, "review", &digest);
+    let revoked = portcullis::cert_compartment::named_key("revoked", &digest);
+    policy
+        .capabilities
+        .extensions
+        .insert(revoked, CapabilityLevel::Never);
     policy.commands.allowed.insert("example-command".into());
     policy.commands.blocked.insert("denied-command".into());
     for (body, expected) in [
@@ -25,6 +32,10 @@ async fn policy_inspection_uses_only_the_pods_rules() {
     ] {
         let Json(view) = pod_policy(State(PodPolicyView(policy.clone())), body.map(Json)).await;
         assert_eq!(view["allowed"], expected);
+        assert_eq!(
+            view["compartments"],
+            serde_json::json!([format!("compartment@review:{digest}")])
+        );
         assert_eq!(view["paths"], serde_json::json!(policy.paths));
         assert_eq!(view["commands"], serde_json::json!(policy.commands));
     }
