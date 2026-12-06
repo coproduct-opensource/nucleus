@@ -775,11 +775,15 @@ var = "SEARCH_API_TOKEN"
     /// A node state directory, owner-only as the node creates one. A bare
     /// `tempfile::tempdir()` takes the runner's umask, and `KeyDir` refuses
     /// the 0775 one umask 002 gives it (#3190).
-    fn node_dir() -> tempfile::TempDir {
+    fn empty_node_dir() -> tempfile::TempDir {
         let mut builder = tempfile::Builder::new();
         #[cfg(unix)]
         builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
-        let dir = builder.tempdir().unwrap();
+        builder.tempdir().unwrap()
+    }
+
+    fn node_dir() -> tempfile::TempDir {
+        let dir = empty_node_dir();
         KeyDir::new(dir.path())
             .create_current(&nucleus_federation::KeyCustody::File(
                 nucleus_federation::FileCustody::NoTpmConfigured,
@@ -1020,7 +1024,7 @@ var = "SEARCH_API_TOKEN"
     /// carries exactly it.
     #[test]
     fn init_creates_the_first_key_and_the_jwks_publishes_it() {
-        let node = tempfile::tempdir().unwrap();
+        let node = empty_node_dir();
         let state = node.path().to_str().unwrap();
         let (r, _, _) = cli(&["issuer", "--state-dir", state, "--jwks"], T0);
         assert!(format!("{:#}", r.unwrap_err()).contains("rotate --init"));
