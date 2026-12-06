@@ -181,6 +181,7 @@ status = "proved"
 [[obligation]]
 function = "demo::admit"
 kind = "lean-mirror"
+source_hash = "c9fbd12883316ece78f387549be872c3ac7216fd7da96d6e12e5f9c4b90ef49c"
 artifact = "crates/demo/lean/Proofs.lean::mirror_admit_nine"
 constant = "mirrorAdmit"
 status = "proved"
@@ -205,6 +206,47 @@ fn violations_of(row: &str) -> Vec<String> {
     errors
 }
 
+#[test]
+fn lean_mirror_refuses_a_non_leaf() {
+    let row = r#"[[obligation]]
+function = "demo::Gate::open"
+kind = "lean-mirror"
+artifact = "crates/demo/lean/Proofs.lean::mirror_admit_nine"
+constant = "mirrorAdmit"
+status = "proved"
+source_hash = "4a810d48934f54bf703bb039a88fc97e8bc09a83286ae452fd206d0840a625af"
+"#;
+    let errors = violations_of(row);
+    assert!(
+        errors.iter().any(|e| e.contains("non-leaf")),
+        "Expected at least one error containing 'non-leaf', found: {:?}",
+        errors
+    );
+}
+#[test]
+fn changing_a_mirrored_leaf_names_its_theorem() {
+    let dir = fixture();
+    write(
+        dir.path(),
+        "crates/demo/src/lib.rs",
+        &lib().replace("x < 10", "x < 11"),
+    );
+    let errors = violations(dir.path(), PASSING).unwrap().2;
+    assert!(errors.iter().any(|e| e.contains("mirror_admit_nine") && e.contains("changed since its source_hash")), "{errors:#?}");
+}
+#[test]
+fn lean_mirror_requires_a_source_pin() {
+    let registry = PASSING
+        .lines()
+        .filter(|line| !line.trim_start().starts_with("source_hash"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    assert!(
+        violations_of(&registry)
+            .iter()
+            .any(|diag| diag.contains("a lean-mirror row requires source_hash"))
+    );
+}
 /// Red, exactly once, and for the reason named — not for some other refusal.
 fn red_for(row: &str, reason: &str) {
     let errors = violations_of(row);
@@ -544,4 +586,43 @@ fn the_committed_registry_holds() {
         "the ratchet counted no missing row: {gaps:?}"
     );
     assert_eq!(errors, Vec::<String>::new());
+}
+
+#[test]
+#[ignore = "requires rustc-dev; run explicitly by the Proof Obligations CI job"]
+fn cli_checks_the_resolved_mirror_in_its_cargo_target() {
+    let dir = fixture();
+    let root = dir.path();
+    write(root, REGISTRY, PASSING);
+    write(root, RATCHET, "MISSING_CEILING=1\n");
+    write(
+        root,
+        "crates/demo/Cargo.toml",
+        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+    );
+    let source = lib().replace("mod proofs {", "#[cfg(kani)]\nmod proofs {");
+    write(root, "crates/demo/src/lib.rs", &source);
+    assert!(
+        std::process::Command::new("cargo")
+            .current_dir(root)
+            .args(["generate-lockfile", "--offline"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    run(root, false).unwrap();
+    // Both versions compile. The signature and body tokens remain identical,
+    // but numeric comparisons now have a different domain than the reviewed pin.
+    write(
+        root,
+        "crates/demo/src/lib.rs",
+        &format!("type u8 = u16;\n{source}"),
+    );
+    let errors = check(root).unwrap().3;
+    assert!(
+        errors
+            .iter()
+            .any(|e| e.contains("compiler could not establish") && e.contains("mirror_admit_nine")),
+        "{errors:#?}"
+    );
 }
