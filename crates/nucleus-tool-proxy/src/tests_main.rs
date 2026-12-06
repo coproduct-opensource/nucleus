@@ -6,6 +6,30 @@ use crate::mediation::kernel_denial_to_api_error;
 use nucleus::portcullis::FlowTracker;
 use nucleus::portcullis::kernel::DenyReason;
 
+#[tokio::test]
+async fn policy_inspection_uses_only_the_pods_rules() {
+    let mut policy = PermissionLattice::read_only();
+    policy.commands.allowed.insert("example-command".into());
+    policy.commands.blocked.insert("denied-command".into());
+    for (body, expected) in [
+        (None, serde_json::Value::Null),
+        (
+            Some(serde_json::json!({"argv": ["example-command"]})),
+            true.into(),
+        ),
+        (
+            Some(serde_json::json!({"argv": ["denied-command"]})),
+            false.into(),
+        ),
+        (Some(serde_json::json!({"argv": [3]})), false.into()),
+    ] {
+        let Json(view) = pod_policy(State(PodPolicyView(policy.clone())), body.map(Json)).await;
+        assert_eq!(view["allowed"], expected);
+        assert_eq!(view["paths"], serde_json::json!(policy.paths));
+        assert_eq!(view["commands"], serde_json::json!(policy.commands));
+    }
+}
+
 #[test]
 fn test_run_request_array_form() {
     let json = r#"{"args": ["ls", "-la", "/tmp"]}"#;

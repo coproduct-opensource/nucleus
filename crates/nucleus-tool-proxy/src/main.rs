@@ -2623,15 +2623,23 @@ pub(crate) fn ingest_content_hash(bytes: &[u8]) -> nucleus_ifc_kernel::ContentHa
     nucleus_ifc_kernel::ContentHash::from_bytes(digest)
 }
 
+// Project only the certified policy into the inspection handler.
+pub(crate) struct PodPolicyView(PermissionLattice);
+
+impl axum::extract::FromRef<AppState> for PodPolicyView {
+    fn from_ref(state: &AppState) -> Self {
+        Self(state.runtime.policy().clone())
+    }
+}
+
 /// The pod's effective command and path rules and the named compartments it is confined to,
 /// as its certificate grants them (`runtime.policy()` is checked equal to the certificate at
 /// start). Read-only, for an in-pod executor to apply before it spawns; every effect is still
 /// decided here and by the node.
 pub(crate) async fn pod_policy(
-    State(state): State<AppState>,
+    State(PodPolicyView(policy)): State<PodPolicyView>,
     body: Option<Json<serde_json::Value>>,
 ) -> Json<serde_json::Value> {
-    let policy = state.runtime.policy();
     // `{"argv": [..]}` asks whether that command may run, decided by the certified
     // `CommandLattice` itself (`can_execute`), so an in-pod executor applies exactly this
     // proxy's rule rather than a copy of it. An argv that is not a list of strings is refused.
