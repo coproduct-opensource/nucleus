@@ -11,6 +11,9 @@ mod credentialed_egress_fixity;
 pub mod decision_gate;
 pub mod dlc_admission;
 pub mod egress_budget;
+#[cfg(test)]
+#[path = "egress_decisions_parity_tests.rs"]
+mod egress_decisions_parity;
 pub mod egress_fence;
 pub mod exit_report_auth;
 pub mod guest_layout;
@@ -428,6 +431,17 @@ pub struct ResourceSpec {
     /// program identity minted to date unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub huge_pages: Option<HugePages>,
+    /// Accelerator devices the pod asks for. Absent means none: a pod is never
+    /// given a device it did not name, and zero cannot be written.
+    ///
+    /// A node offers none unless its operator says otherwise, and only a
+    /// driver that can attach one honours the request; every other driver
+    /// refuses the spec at create. A pod that asked for a device is never run
+    /// without it.
+    ///
+    /// Skipped when absent, for the reason `huge_pages` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accelerators: Option<std::num::NonZeroU32>,
 }
 
 /// Network hints for the pod.
@@ -1289,9 +1303,12 @@ impl CredentialedEgressSpec {
     /// would let a field added later (another header, a prefix, a credential
     /// source) silently widen what may be inherited. The derived `PartialEq`
     /// covers every field, including ones not yet written.
+    ///
+    /// Decided by `nucleus_cred_protocol::extracted::admission::admitted_by`,
+    /// generic over the entry, which is the definition extracted to Lean.
     #[must_use]
     pub fn admitted_by(&self, ceiling: &[Self]) -> bool {
-        ceiling.iter().any(|granted| granted == self)
+        nucleus_cred_protocol::extracted::admission::admitted_by(self, ceiling)
     }
 
     /// Split `requested` into what the `ceiling` grants and what it does not.
@@ -1299,13 +1316,19 @@ impl CredentialedEgressSpec {
     /// Dropping rather than refusing is the caller's policy, not this
     /// function's: it returns both halves so each caller can log what it
     /// removed (by `name`, never by `credential_env`) and keep what survived.
+    ///
+    /// Decided by `nucleus_cred_protocol::extracted::admission::clamp`, which
+    /// copies each entry into its half; `requested` is dropped after.
     #[must_use]
     pub fn clamp(requested: Vec<Self>, ceiling: &[Self]) -> (Vec<Self>, Vec<Self>) {
-        requested
-            .into_iter()
-            .partition(|up| up.admitted_by(ceiling))
+        nucleus_cred_protocol::extracted::admission::clamp(&requested, ceiling)
     }
 }
+
+mod workload_namespace;
+pub use workload_namespace::{
+    AdmittedNamespace, NamespaceEnforcement, NamespaceRefused, NamespaceSetup, WorkloadNamespace,
+};
 
 /// A process the pod runs under its own mediation.
 ///
@@ -1366,6 +1389,50 @@ pub struct WorkloadSpec {
     /// uid. See [`CompanionSpec`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub companion: Option<CompanionSpec>,
+    /// Namespace placement requested for the workload. Absent means
+    /// [`WorkloadNamespace::Runtime`], and the wire shape of such a spec is
+    /// unchanged. A private placement is admitted only where the runtime sets
+    /// it up, and needs `uid` stated (see [`WorkloadNamespace::admit`]).
+    #[serde(
+        default = "WorkloadNamespace::runtime",
+        skip_serializing_if = "WorkloadNamespace::is_runtime"
+    )]
+    pub namespace: WorkloadNamespace,
+    /// Show a directory of the work dir, read-only, at an existing empty
+    /// directory of the image, in the workload's private mount namespace.
+    /// MicroVM-only, and only with [`WorkloadNamespace::PrivateUserNetwork`]
+    /// placement; see [`WorkspaceBind`] for what is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_bind: Option<WorkspaceBind>,
+}
+
+/// A read-only bind the trusted launcher performs for the workload
+/// ([`WorkloadSpec::workspace_bind`]).
+///
+/// Some builds embed the absolute path of their sources, so their bytes match
+/// a pinned digest only when the sources sit at the canonical builder's path.
+/// That path is a directory of the read-only image, and a confined workload
+/// may not mount. The launcher's init, still root inside the workload's own
+/// mount namespace, binds `source` over `target` before it forks the workload.
+/// Only the workload's namespace sees the bind.
+///
+/// Refused at admission: off MicroVM; with [`WorkloadNamespace::Runtime`]
+/// placement (a bind is made only where the workload also has its own user and
+/// network namespaces); a `source` that is not a relative path to a directory
+/// inside the work dir (no `..`, no symlink on the way); a `target` that is not
+/// an existing, empty, non-symlink directory strictly under
+/// [`guest_layout::WORKSPACE_BIND_ROOT`], on a read-only filesystem. The bind
+/// is always read-only, `nosuid`, `nodev` and `noexec`: it adds a second name
+/// for bytes the workload can already read, and no new write or exec path. The
+/// launch receipt records it (`bind=`), and the execution claim commits to that
+/// receipt.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceBind {
+    /// Directory to show, relative to the work dir.
+    pub source: String,
+    /// Absolute path of the empty image directory to show it at.
+    pub target: String,
 }
 
 /// Errors resolving policies.
