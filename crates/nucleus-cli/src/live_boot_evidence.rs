@@ -546,6 +546,20 @@ async fn collect(
     let mut cancelled = vec![run.pod, effect_pod, coverage_pod];
     if let Some(pod) = eval_cell {
         copy_console(&pods, pod, &out.join(&files.eval_cell_console))?;
+        let file = nucleus_spec::live_boot::EVAL_CELL_HOST_DECISIONS;
+        let source = pods.join(pod.to_string()).join(file);
+        match std::fs::copy(&source, out.join(file)) {
+            Ok(_) => (),
+            // A local-only workload need never make a broker request. No sample
+            // gives no evidence of an enforced decision or of complete coverage.
+            Err(e)
+                if e.kind() == std::io::ErrorKind::NotFound
+                    && source.parent().is_some_and(Path::is_dir) =>
+            {
+                std::fs::write(out.join(file), [])?;
+            }
+            Err(e) => return Err(e).with_context(|| format!("collecting {}", source.display())),
+        }
         cancelled.push(pod);
     }
     // After every pod was cancelled: every comparison any pod's shadow service

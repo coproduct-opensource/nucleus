@@ -758,6 +758,8 @@ pub(crate) enum SignedRecord {
     /// A memory-space flow decision: a space, policy or revocation, a migration, a snapshot
     /// delivered to a run's binding, or a publish it authorized (`memory_flow::FlowClaim`).
     MemoryFlow,
+    /// A host broker denial observed before dispatch, distinct from authorizing an effect.
+    EnforcedDecision,
 }
 
 impl SignedRecord {
@@ -766,6 +768,7 @@ impl SignedRecord {
             Self::PodReceipt => b"nucleus/pod-receipt/v1\0",
             Self::EgressExhaustion => b"nucleus/egress-exhaustion/v1\0",
             Self::EgressLink => b"nucleus/egress-link/v1\0",
+            Self::EnforcedDecision => b"nucleus.host-enforced-decision.v1\n",
             Self::MemoryFlow => b"nucleus/memory-flow/v1\0",
         }
     }
@@ -853,6 +856,11 @@ pub(crate) fn verify_record(
 pub(crate) struct EgressRecordSigner(std::sync::Arc<PodAuthority>);
 
 impl EgressRecordSigner {
+    pub(crate) fn sign_enforced_decision(&self, canonical: &[u8]) -> String {
+        self.0
+            .sign_record(SignedRecord::EnforcedDecision, canonical)
+    }
+
     /// The signature over `preimage`, and the hex public key that verifies it.
     pub(crate) fn sign(&self, preimage: &[u8]) -> (String, String) {
         (

@@ -608,17 +608,26 @@ where
         path: &req.path,
         query: req.query.as_deref(),
     };
-    let Some(resolved) =
-        crate::broker_perform::resolve(&asked, ctx.identity, ctx.policy, ctx.upstreams, now)
-    else {
-        return refuse(
-            &Refusal::NotPermitted,
-            0,
-            Remaining::MayFollow,
-            reader,
-            writer,
-        )
-        .await;
+    let resolved = match crate::broker_perform::resolve(
+        &asked,
+        ctx.identity,
+        ctx.policy,
+        ctx.upstreams,
+        now,
+    ) {
+        Ok(resolved) => resolved,
+        Err(denial) => {
+            let record = refuse(
+                &Refusal::NotPermitted,
+                0,
+                Remaining::MayFollow,
+                reader,
+                writer,
+            )
+            .await;
+            denial.observe_refusal(ctx.egress, record.outcome == "refused");
+            return record;
+        }
     };
     if !header_safe(&req.content_type) {
         return refuse(&Refusal::Malformed, 0, Remaining::MayFollow, reader, writer).await;
@@ -799,7 +808,7 @@ where
     // Re-run its checker (ADR 0007 C-1), never extend a stale grant's expiry.
     // These immutable inputs resolve the same effect; the shared host policy
     // was checked above and is checked again when committing below.
-    let Some(resolved) = crate::broker_perform::resolve(
+    let Ok(resolved) = crate::broker_perform::resolve(
         &asked,
         ctx.identity,
         ctx.policy,
