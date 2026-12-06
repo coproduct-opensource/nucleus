@@ -12,7 +12,7 @@ use rust_decimal::Decimal;
 const CEILING: u64 = 245_772;
 
 fn metered() -> RegistryEntry {
-    upstream().with_metering(crate::metering::Metering::live_rates())
+    upstream().with_metering(crate::upstreams::metering::Metering::live_rates())
 }
 
 fn usd(micro: u64) -> Decimal {
