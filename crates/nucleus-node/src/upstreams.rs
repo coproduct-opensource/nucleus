@@ -544,7 +544,7 @@ impl RegistryEntry {
         self
     }
     #[cfg(test)]
-    pub(crate) fn with_metering(mut self, metering: crate::metering::Metering) -> Self {
+    pub(crate) fn with_metering(mut self, metering: metering::Metering) -> Self {
         self.metering = Some(metering);
         self
     }

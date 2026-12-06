@@ -1462,7 +1462,7 @@ mod tests {
         pod.upstreams = pod
             .upstreams
             .into_iter()
-            .map(|entry| entry.with_metering(crate::metering::Metering::live_rates()))
+            .map(|entry| entry.with_metering(crate::upstreams::metering::Metering::live_rates()))
             .collect();
         let refused = drive(&pod, &open("model-api", "short"), b"request").await;
         assert!(!refused.head.granted);
