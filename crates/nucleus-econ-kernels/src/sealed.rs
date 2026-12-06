@@ -480,8 +480,9 @@ mod tests {
     // encoding). The load-bearing secret for actual hiding is the nonce.
     #[test]
     fn commitment_is_distinct_and_leaks_no_plaintext_bytes() {
-        let c_lo = compute_commitment(1, &opening(100_000, 1));
-        let c_hi = compute_commitment(1, &opening(900_000, 1));
+        let shared_nonce = rand::random::<u8>();
+        let c_lo = compute_commitment(1, &opening(100_000, shared_nonce));
+        let c_hi = compute_commitment(1, &opening(900_000, shared_nonce));
         // Different values → different commitments (no value leak you
         // could read off directly; you'd have to brute-force value AND
         // 256-bit nonce).
@@ -489,8 +490,13 @@ mod tests {
 
         // Same value, different nonce → different commitment (hiding
         // across the random coin).
-        let c_a = compute_commitment(1, &opening(500_000, 1));
-        let c_b = compute_commitment(1, &opening(500_000, 2));
+        let nonce_a = rand::random::<u8>();
+        let mut nonce_b = rand::random::<u8>();
+        while nonce_b == nonce_a {
+            nonce_b = rand::random::<u8>();
+        }
+        let c_a = compute_commitment(1, &opening(500_000, nonce_a));
+        let c_b = compute_commitment(1, &opening(500_000, nonce_b));
         assert_ne!(c_a, c_b);
 
         // The commitment bytes contain no plaintext substring of the
