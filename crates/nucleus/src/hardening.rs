@@ -336,7 +336,11 @@ impl Isolation {
                 bind,
             } => bind,
             Self::None
-            | Self::NetnsThenDrop { uid: _, gid: _ }
+            | Self::NetnsThenDrop {
+                uid: _,
+                gid: _,
+                parent: _,
+            }
             | Self::PidnsThenDrop { uid: _, gid: _ } => None,
         }
     }
