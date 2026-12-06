@@ -893,7 +893,7 @@ audience = "https://auth.model-api.invalid"
 "#;
 
 fn federated_args(dir: &Path, issuer: Option<&str>) -> AuthorityArgs {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
     let path = dir.join("upstreams.toml");
     std::fs::write(&path, FEDERATED_REGISTRY).unwrap();
     let mut a = args();

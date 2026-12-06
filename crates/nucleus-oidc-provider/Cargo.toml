@@ -28,7 +28,7 @@ nucleus-oidc-core = { path = "../nucleus-oidc-core" }
 nucleus-federation = { path = "../nucleus-federation" }
 # The validator's JWKS fetches go through reqwest with `rustls-no-provider`
 # (workspace convention); `main` installs ring's provider first thing.
-rustls = { workspace = true }
+nucleus-tls-provider = { path = "../nucleus-tls-provider" }
 # Certificate verification + the effect dimension, so a federated token can be
 # bounded by the authority a person actually delegated rather than only by the
 # operator's rule. Lean on purpose: `serde` + `crypto` gives `verify_certificate`

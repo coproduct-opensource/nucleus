@@ -1535,6 +1535,7 @@ dependencies = [
  "hex",
  "nucleus-node-evidence",
  "nucleus-proto",
+ "nucleus-tls-provider",
  "pem 4.0.0",
  "portcullis-core",
  "prost",
@@ -1631,6 +1632,13 @@ dependencies = [
  "serde_json",
  "serde_json_canonicalizer",
  "thiserror",
+]
+
+[[package]]
+name = "nucleus-tls-provider"
+version = "1.0.0"
+dependencies = [
+ "rustls",
 ]
 
 [[package]]

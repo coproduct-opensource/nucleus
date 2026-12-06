@@ -758,7 +758,7 @@ async fn main() -> Result<(), ApiError> {
     // open /proc/<node>/environ, mem or fd, or ptrace the node.
     let _seal = nucleus::seal_runtime().map_err(insecure_mode::seal_failed)?;
     // Install the ring crypto provider for rustls (must be done before any TLS operations)
-    rustls::crypto::ring::default_provider()
+    nucleus_tls_provider::ring_provider()
         .install_default()
         .map_err(|_| ApiError::Driver("failed to install rustls crypto provider".to_string()))?;
 

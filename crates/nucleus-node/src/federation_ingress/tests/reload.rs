@@ -108,7 +108,7 @@ ceiling = {{ profile = "read_only" }}
 
 impl Live {
     pub(super) fn new(a_ceiling: &PermissionLattice, per_day: Option<&str>) -> Self {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let (a, b) = (Issuer::new(ISS_A, "key-a"), Issuer::new(ISS_B, "key-b"));
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("upstreams.toml");

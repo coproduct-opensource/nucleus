@@ -1214,7 +1214,7 @@ pub(crate) mod handler_tests {
         // `main()` installs this before building any client; this crate takes
         // reqwest with `rustls-no-provider`, so `Client::new()` PANICS without
         // it. Idempotent, so every test may call it.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let a = args(dir.path());
         let authority =
             Arc::new(crate::pod_authority::PodAuthority::from_args(&a).expect("authority"));

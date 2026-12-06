@@ -99,6 +99,7 @@ rand = "0.10"
 chrono = { workspace = true, features = ["serde"] }
 hex = { workspace = true }
 sha2 = { workspace = true }
+nucleus-tls-provider = { path = "../nucleus-tls-provider" }
 rustls = { workspace = true }
 # `provision`: the identity files are checked block by block before they are
 # installed (#3158) — the same parser `nucleus_identity::node_tls` reads them with.

@@ -136,7 +136,7 @@ mod tests {
     };
 
     async fn read(body: Body, status: StatusCode, digest: &str) -> Result<Vec<u8>, ApiError> {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let body = std::sync::Arc::new(tokio::sync::Mutex::new(Some(body)));

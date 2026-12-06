@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/nucleus-tls-provider", # The shared rustls provider selection
     "crates/nucleus-request-proof",
     "crates/nucleus-escape-canary", # In-guest Gatehouse confinement evidence
     "crates/nucleus-perf",  # Dev-only: pod concurrency + start-latency measurement

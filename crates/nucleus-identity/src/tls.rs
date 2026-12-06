@@ -32,8 +32,8 @@
 
 use crate::certificate::{TrustBundle, WorkloadCertificate};
 use crate::{Error, Result};
+use nucleus_tls_provider::ring_provider;
 use rustls::client::danger::{HandshakeSignatureValid, ServerCertVerified, ServerCertVerifier};
-use rustls::crypto::ring::default_provider;
 use rustls::pki_types::{CertificateDer, PrivateKeyDer, ServerName, UnixTime};
 use rustls::server::WebPkiClientVerifier;
 use rustls::{ClientConfig, DigitallySignedStruct, RootCertStore, ServerConfig, SignatureScheme};
@@ -89,7 +89,7 @@ impl TlsServerConfig {
     /// - Uses the server's workload certificate
     pub fn build(self) -> Result<ServerConfig> {
         // Install ring as the crypto provider
-        let _ = default_provider().install_default();
+        let _ = ring_provider().install_default();
 
         // Require client certs, and admit each one's launch at the handshake.
         let client_verifier = LaunchCheckingClientVerifier::new(&self.trust_bundle)?;
@@ -127,7 +127,7 @@ impl TlsServerConfig {
         self,
         resolver: Arc<dyn rustls::server::ResolvesServerCert>,
     ) -> Result<ServerConfig> {
-        let _ = default_provider().install_default();
+        let _ = ring_provider().install_default();
         let client_verifier = LaunchCheckingClientVerifier::new(&self.trust_bundle)?;
         Ok(ServerConfig::builder()
             .with_client_cert_verifier(client_verifier)
@@ -328,7 +328,7 @@ impl TlsClientConfig {
     /// - Validates server certs against the trust bundle
     pub fn build(self) -> Result<ClientConfig> {
         // Install ring as the crypto provider
-        let _ = default_provider().install_default();
+        let _ = ring_provider().install_default();
 
         let roots = root_store_from_trust_bundle(&self.trust_bundle)?;
 
@@ -521,7 +521,7 @@ impl ServerCertVerifier for SpiffeServerCertVerifier {
             message,
             cert,
             dss,
-            &default_provider().signature_verification_algorithms,
+            &ring_provider().signature_verification_algorithms,
         )
     }
 
@@ -535,12 +535,12 @@ impl ServerCertVerifier for SpiffeServerCertVerifier {
             message,
             cert,
             dss,
-            &default_provider().signature_verification_algorithms,
+            &ring_provider().signature_verification_algorithms,
         )
     }
 
     fn supported_verify_schemes(&self) -> Vec<SignatureScheme> {
-        default_provider()
+        ring_provider()
             .signature_verification_algorithms
             .supported_schemes()
     }

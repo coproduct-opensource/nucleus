@@ -60,7 +60,7 @@ impl NodeServerVerifier {
     pub fn new(roots: Arc<RootCertStore>, expected: &Identity) -> Result<Self> {
         let inner = WebPkiServerVerifier::builder_with_provider(
             roots,
-            Arc::new(rustls::crypto::ring::default_provider()),
+            Arc::new(nucleus_tls_provider::ring_provider()),
         )
         .build()
         .map_err(|e| Error::Certificate(format!("failed to build server verifier: {e}")))?;
@@ -185,7 +185,7 @@ fn client_config_for(
     )?;
     let roots = Arc::new(root_store_from_trust_bundle(&bundle)?);
     let verifier = NodeServerVerifier::new(roots, node)?;
-    ClientConfig::builder_with_provider(Arc::new(rustls::crypto::ring::default_provider()))
+    ClientConfig::builder_with_provider(Arc::new(nucleus_tls_provider::ring_provider()))
         .with_safe_default_protocol_versions()
         .map_err(|e| Error::Certificate(format!("failed to select TLS versions: {e}")))?
         .dangerous()
@@ -395,7 +395,7 @@ mod tests {
         ] {
             let (leaf, key) = ca.leaf(vec![uri(&server_id)]);
             let server = rustls::ServerConfig::builder_with_provider(Arc::new(
-                rustls::crypto::ring::default_provider(),
+                nucleus_tls_provider::ring_provider(),
             ))
             .with_safe_default_protocol_versions()
             .unwrap()

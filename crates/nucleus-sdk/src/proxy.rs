@@ -132,7 +132,7 @@ impl ProxyClient {
         mtls: Option<&MtlsConfig>,
     ) -> Result<Self, Error> {
         // Ensure ring crypto provider is installed for rustls (idempotent)
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
 
         let mut builder = reqwest::Client::builder().redirect(reqwest::redirect::Policy::none());
         let endpoint = ProxyEndpoint::parse(base_url).map_err(|e| Error::Config(e.to_string()))?;

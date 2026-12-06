@@ -59,6 +59,7 @@ serde_json_canonicalizer = "0.4"
 ipnet = "2.12"
 
 reqwest = { workspace = true, features = ["json", "rustls-no-provider", "stream"] }
+nucleus-tls-provider = { path = "../nucleus-tls-provider" }
 rustls = { workspace = true }
 # The federation exchange listener's server-auth-only TLS (`federation_ingress.rs`).
 tokio-rustls = { workspace = true }

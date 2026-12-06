@@ -20,7 +20,7 @@ tokio = { workspace = true }
 [dev-dependencies]
 ed25519-dalek = { workspace = true }
 rcgen = "0.14"
-rustls = { workspace = true }
+nucleus-tls-provider = { path = "../nucleus-tls-provider" }
 tokio = { workspace = true, features = ["macros", "rt-multi-thread"] }
 
 [lints]

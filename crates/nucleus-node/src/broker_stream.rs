@@ -1277,7 +1277,7 @@ mod tests {
         fn holding(base: &str, ceiling: u64, limits: StreamLimits, held: &[&str]) -> Self {
             // `main` installs this before any client exists; reqwest is built
             // with `rustls-no-provider`, so `Client::new()` panics without it.
-            let _ = rustls::crypto::ring::default_provider().install_default();
+            let _ = nucleus_tls_provider::ring_provider().install_default();
             let mut store = CredentialStore::new();
             for name in held {
                 store.insert(*name, Credential::new(TOKEN));
@@ -1559,7 +1559,7 @@ mod tests {
     #[tokio::test]
     async fn a_staged_body_is_sent_with_its_length_not_chunked() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let payload = br#"{"model":"m","messages":[]}"#.to_vec();
@@ -1645,7 +1645,7 @@ mod tests {
     #[tokio::test]
     async fn dropping_a_stream_response_closes_the_real_upstream_reader() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let upstream = tokio::spawn(async move {
