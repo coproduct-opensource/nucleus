@@ -413,6 +413,51 @@ fn a_spec_cannot_choose_its_own_mediation() {
         .expect("network label is admitted here");
 }
 
+/// #3528: a private user+network namespace is admitted at create only where the node's backend
+/// runs the workload under a guest runtime that makes it (Firecracker), and only with
+/// `workload.uid` stated and mappable. Everywhere else it is refused, naming the field, rather than
+/// admitted and run in the runtime's namespaces. Omission and an explicit `runtime` are admitted on
+/// every backend.
+#[test]
+fn a_workload_namespace_is_admitted_only_where_the_backend_makes_it() {
+    let workload = |rest: &str| {
+        spec(&format!(
+            r#"{{"workload":{{"command":"/bin/true"{rest}}}}}"#
+        ))
+    };
+    let named = |e: PostureRefused, what: &str| {
+        assert!(
+            matches!(e, PostureRefused::WorkloadNamespace(_)),
+            "{what}: {e:?}"
+        );
+        let msg = ApiError::from(e).to_string();
+        assert!(
+            msg.contains("workload.namespace"),
+            "{what}: names the field: {msg}"
+        );
+    };
+    for request in [
+        r#","namespace":{"kind":"private_user_network","inner_uid":0,"loopback":false}"#,
+        r#","namespace":{"kind":"private_user_network","inner_uid":1001,"loopback":true}"#,
+    ] {
+        let stated = workload(&format!(r#","uid":65534{request}"#));
+        admitted(&stated).expect("Firecracker makes it, at the stated uid");
+        named(
+            on_container(&stated).expect_err("the container driver does not"),
+            "container",
+        );
+        named(refused(&workload(request)), "uid unstated");
+        named(
+            refused(&workload(&format!(r#","uid":0{request}"#))),
+            "mapped onto root",
+        );
+    }
+    for placement in ["", r#","namespace":{"kind":"runtime"}"#] {
+        admitted(&workload(placement)).expect("runtime placement on Firecracker");
+        on_container(&workload(placement)).expect("runtime placement on the container driver");
+    }
+}
+
 /// A spec with none of these fields is admitted unchanged: the default is not a refusal.
 #[test]
 fn a_minimal_spec_is_admitted() {
@@ -456,6 +501,23 @@ async fn create_refuses_a_hostile_posture_before_anything_is_spawned() {
     };
     assert!(msg.contains("resources.memory_mib 1048576"), "{msg}");
     assert!(st.pods.lock().await.is_empty(), "nothing was registered");
+
+    // A namespace placement this (local) driver cannot make, through the same create path.
+    let private = spec(
+        r#"{"workload":{"command":"/bin/true","uid":65534,"namespace":{"kind":"private_user_network","inner_uid":1000,"loopback":true}}}"#,
+    );
+    let root = crate::pod_authority::Admission {
+        caller_spiffe_id: st.authority.root_minter().to_string(),
+        caller_pod: None,
+        header_cert: None,
+    };
+    let Err(ApiError::InvalidSpec(msg)) =
+        crate::create_pod_internal(&st, private, None, None, root).await
+    else {
+        panic!("a private namespace request must be refused at create");
+    };
+    assert!(msg.contains("workload.namespace"), "{msg}");
+    assert!(st.pods.lock().await.is_empty(), "nothing was registered");
 }
 
 /// #3130: the size is decided at create by the same one decider, and the refusal reaches the
@@ -498,4 +560,48 @@ async fn create_refuses_a_spec_choosing_its_mediation() {
     };
     assert!(msg.contains("nucleus.io/proxy-mode"), "{msg}");
     assert!(st.pods.lock().await.is_empty(), "nothing was registered");
+}
+
+/// The create-time decider is where the driver is known, so it is where a pod asking for an
+/// accelerator is refused on a driver that cannot attach one. A node that offers accelerators
+/// still refuses them to a microVM pod: it is never run without the device it asked for.
+#[test]
+fn an_accelerator_pod_is_admitted_on_the_container_driver_alone() {
+    let asking = spec(r#"{"resources":{"accelerators":1}}"#);
+    let offering = PodCeilings::defaults().offering_accelerators(1);
+    let on = |driver: &crate::driver::DriverKind, ceilings: &PodCeilings| {
+        super::admit(&asking, &sinks(), ceilings, driver)
+    };
+
+    on(&crate::driver::DriverKind::Container, &offering).expect("offered, and attachable");
+    for driver in [
+        crate::driver::DriverKind::Firecracker,
+        crate::driver::DriverKind::AppleVz,
+    ] {
+        let e = on(&driver, &offering).expect_err("no passthrough");
+        assert!(
+            matches!(
+                e,
+                PostureRefused::Resources(
+                    crate::pod_resources::ResourceRefused::AcceleratorsOnDriver { asked: 1, .. }
+                )
+            ),
+            "{e}"
+        );
+    }
+    let e = on(
+        &crate::driver::DriverKind::Container,
+        &PodCeilings::defaults(),
+    )
+    .expect_err("the default node offers none");
+    assert!(
+        matches!(
+            e,
+            PostureRefused::Resources(crate::pod_resources::ResourceRefused::Accelerators {
+                asked: 1,
+                ceiling: 0
+            })
+        ),
+        "{e}"
+    );
 }

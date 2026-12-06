@@ -269,6 +269,8 @@ fn a_workload_companion_is_one_of_the_children() {
         command: "/bin/true".into(),
         artifacts: Default::default(),
         args: vec![],
+        namespace: nucleus_spec::WorkloadNamespace::Runtime {},
+        workspace_bind: None,
         uid: None,
         env: Default::default(),
         companion: Some(nucleus_spec::CompanionSpec {
@@ -369,9 +371,9 @@ fn the_census_holds_what_is_read_where_clap_found_it() {
             ])
             .is_err()
     );
-    let flag = parse(&["--approval-secret", "s3cret"]);
+    let flag = parse(&["--audit-secret", "s3cret"]);
     assert!(flag.contains(&Held {
-        name: "NUCLEUS_TOOL_PROXY_APPROVAL_SECRET",
+        name: "NUCLEUS_TOOL_PROXY_AUDIT_SECRET",
         exposure: Exposure::Secret,
         at: At::Argv,
     }));
@@ -413,6 +415,8 @@ async fn run_probe(script: String, work_dir: &Path) -> String {
         command: "/bin/sh".into(),
         artifacts: Default::default(),
         args: vec!["-c".into(), script],
+        namespace: nucleus_spec::WorkloadNamespace::Runtime {},
+        workspace_bind: None,
         uid: None,
         env: Default::default(),
         companion: None,
@@ -450,6 +454,8 @@ fn harness_reach() -> ChildReach {
             command: "/bin/sh".into(),
             artifacts: Default::default(),
             args: vec![],
+            namespace: nucleus_spec::WorkloadNamespace::Runtime {},
+            workspace_bind: None,
             uid: None,
             env: Default::default(),
             companion: None,
