@@ -1492,7 +1492,10 @@ mod tests {
         let probes = table::probes();
         assert_eq!(
             probes.len(),
-            66,
+            // 66: `xtask clippy-config` (ADR 0007 G-2), 2026-11-22.
+            // 67: `xtask lockfiles` (Goal 2, derived drift), 2026-11-23.
+            // 68: `xtask egress-proofs --check`.
+            68,
             "the probe count is part of the accounting line"
         );
         let shell = probes
