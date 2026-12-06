@@ -228,7 +228,10 @@ mod tests {
     const FILE: KeyCustody = KeyCustody::File(FileCustody::NoTpmConfigured);
 
     fn store() -> (tempfile::TempDir, KeyringKeyStore) {
-        let dir = tempfile::tempdir().unwrap();
+        let mut builder = tempfile::Builder::new();
+        #[cfg(unix)]
+        builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+        let dir = builder.tempdir().unwrap();
         let s =
             KeyringKeyStore::open_or_create(dir.path(), FILE, RotationPolicy::default()).unwrap();
         (dir, s)
