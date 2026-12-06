@@ -121,7 +121,7 @@ pub(crate) struct Pending {
     started: Instant,
     /// Set only for a metered upstream: its metering, the tariff already debited,
     /// and the request's size in bytes (which bounds its input tokens).
-    metering: Option<(crate::metering::Metering, u64, u64)>,
+    metering: Option<(crate::upstreams::metering::Metering, u64, u64)>,
     /// The body, kept only when metered, up to `metering::CAPTURE_MAX`.
     captured: Vec<u8>,
     overflow: bool,
@@ -163,7 +163,7 @@ impl Pending {
     /// `request_bytes` is the size of what was sent.
     pub(crate) fn meter(
         &mut self,
-        metering: &crate::metering::Metering,
+        metering: &crate::upstreams::metering::Metering,
         tariff: u64,
         request_bytes: u64,
     ) {
@@ -173,7 +173,9 @@ impl Pending {
         self.body.update(bytes);
         self.bytes = self.bytes.saturating_add(bytes.len() as u64);
         if self.metering.is_some() && !self.overflow {
-            if self.captured.len().saturating_add(bytes.len()) <= crate::metering::CAPTURE_MAX {
+            if self.captured.len().saturating_add(bytes.len())
+                <= crate::upstreams::metering::CAPTURE_MAX
+            {
                 self.captured.extend_from_slice(bytes);
             } else {
                 self.overflow = true;
@@ -357,8 +359,8 @@ mod tests {
         );
     }
 
-    fn metering() -> crate::metering::Metering {
-        crate::metering::Metering::from_file(
+    fn metering() -> crate::upstreams::metering::Metering {
+        crate::upstreams::metering::Metering::from_file(
             "model",
             toml::from_str(
                 r#"

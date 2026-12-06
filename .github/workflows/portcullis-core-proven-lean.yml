@@ -154,6 +154,7 @@ jobs:
             PortcullisCoreBridge
             PortcullisCoreIFC
             IntegrityNoninterferenceExtracted
+            PortcullisCoreDecide
             ExposureProofs
             FlowProofs
             FlowGraphProofs
@@ -219,12 +220,14 @@ jobs:
             UniversalDetection
             PodMachineSpike
             PodCrossView
+            StaticSecrets
             PodCrossViewIdentity
             MemoryContext
             IdentityOracleMirror
             ConfidentialityOracleMirror
             IntegrityOracleMirror
             ChannelOracleMirror
+            Statements
 
       # Only reached when the build above succeeded, so a failed build never
       # becomes the next run's starting point.

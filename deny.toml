@@ -18,7 +18,36 @@ targets = [
 [advisories]
 version = 2
 # See https://github.com/RustSec/advisory-db
-ignore = []
+ignore = [
+    # EXPIRES 2027-01-31 (re-check then; drop as soon as age ships on p256 0.14).
+    # crypto-bigint 0.5.5 timing variability; patched only in 0.7.6+. It survives
+    # in the lockfile solely via age 0.12.1 (latest) -> p256 0.13 / hpke 0.12,
+    # used by age for its p256tag recipient. Every nucleus crate that signs or
+    # verifies P-256/P-384 was moved to p256/p384 0.14 (crypto-bigint 0.7) in
+    # this change. nucleus-oidc-provider, the only age user, decrypts with
+    # age::scrypt::Identity only (keystore/file.rs), so no secret ever reaches
+    # crypto-bigint 0.5.
+    { id = "RUSTSEC-2026-0387", reason = "only via age 0.12 p256tag recipients, unused by nucleus (scrypt only); expires 2027-01-31" },
+    # EXPIRES 2027-01-31. chrono unmaintained (RUSTSEC-2026-0543), published
+    # 2026-11-17: an informational advisory, no vulnerability. chrono 0.4.45 is a
+    # direct dependency of the workspace (Cargo.toml [workspace.dependencies],
+    # ck-kernel, ck-types, and more than a dozen nucleus-* crates), so leaving it
+    # needs a migration (to `jiff` or `time`), not a lockfile bump. Mirrors
+    # .cargo/audit.toml.
+    { id = "RUSTSEC-2026-0543", reason = "chrono unmaintained, no vulnerability; direct workspace dependency, migration needed; expires 2027-01-31" },
+    # EXPIRES 2026-12-30 (owner decision 2026-11-30; re-check then). curve25519-dalek
+    # AVX-512 scalar multiplication bug, published 2026-11-29, fixed only in >= 5.1.0.
+    # The 5.x copy is on 5.1.0 (#3580), so this id matches only the 4.1.3 copy, reached
+    # through x25519-dalek 2.0.1 <- age 0.12.1 (latest; nucleus-oidc-provider) and
+    # ed25519-dalek 2.2.0 <- dlc-crypto (delegation_calc; being moved to ed25519-dalek 3).
+    # In 4.1.3 the AVX-512 (IFMA) code is compiled only under cfg(nightly), which its
+    # build.rs sets only when rustc is a nightly (src/backend/mod.rs, vector/mod.rs).
+    # Shipped binaries build on the pinned stable toolchain (rust-toolchain.toml 1.96.1).
+    # Nightly CI jobs (fuzz, kani, aeneas) are not shipped. Weakness: while this stands,
+    # a regression to a vulnerable 5.x would not be caught by this id. Mirrors
+    # .cargo/audit.toml.
+    { id = "RUSTSEC-2026-0620", reason = "only curve25519-dalek 4.1.3 via age 0.12.1 / dlc-crypto; AVX-512 code compiled only on nightly, shipped builds are stable 1.96.1; expires 2026-12-30" },
+]
 # These are informational; scope to workspace dependencies.
 unmaintained = "workspace"
 unsound = "workspace"
