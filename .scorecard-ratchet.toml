@@ -95,9 +95,10 @@
 # scanner: 198/198 = 100.00%, the population and the floor both pinned to it.
 # 2026-10-13 (signed owner decisions): nucleus-signed-decision and the tool-proxy decision
 # routes add 11 bounded sites; 209/209.
+# Tool response labelling preserves both witness-accepting sites added by the lift; 211/211.
 floor_bp = 10000
 floor_set = "measurement"
-population_floor = 209
+population_floor = 211
 
 [family.alg]
 # 110 of 278 (type, law) obligations are discharged by a `lattice_laws!`
@@ -490,10 +491,9 @@ population_floor = 30
 # exists and carries a `Labeled<` field, and refuses a row naming a NodeKind that
 # is not a variant. Both halves are tested.
 #
-# 2026-09-11: seeded at the measurement. The next lifts are the ones with an
-# obvious tag pair -- McpToolResult and ToolResponse are adversarial, EnvVar and
-# Secret are confidential -- and each is a struct plus a registry row.
-floor_bp = 869
+# 2026-12-06: bounded artifact reads lift ToolResponse as Untrusted/Internal,
+# matching its intrinsic label. Three of 23 non-custom kinds are now lifted.
+floor_bp = 1304
 floor_set = "measurement"
 population_floor = 23
 
