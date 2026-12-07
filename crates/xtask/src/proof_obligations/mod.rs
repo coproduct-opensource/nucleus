@@ -29,7 +29,10 @@
 //!   generated doc comment and not from a list; and the theorem's STATEMENT names that
 //!   constant. A theorem about `True` names nothing.
 //! * `lean-mirror` — as `lean-extracted`, but the constant is a hand-written mirror named by
-//!   the row's `constant`, which must be declared in the tier.
+//!   the row's `constant`, which must be declared in the tier. A mirror requires a source pin
+//!   and a compiled scalar leaf. On the host with default Cargo features, the compiler must
+//!   resolve its operands and return to the spelled primitive types, without a call, coercion
+//!   or dependency on an external constant. Use Aeneas regen-diff for non-leaf functions.
 //! * `parity`, `typestate-fault-injection` — the artifact is a `#[test]` function
 //!   (`<file>::<name>`) whose body names the function.
 //! * `missing` — no artifact; the row must be `allowlisted` with a `tracking` issue, and no
@@ -64,6 +67,7 @@
 
 mod lean;
 mod rust;
+mod semantic;
 #[cfg(test)]
 mod tests;
 
@@ -384,6 +388,14 @@ fn check_row(tree: &mut Tree, row: &Row, covered: &BTreeSet<String>) -> Result<V
             site.file.display()
         )),
         Some(site) => {
+            if row.kind == Kind::LeanMirror {
+                if row.source_hash.is_none() {
+                    errors.push("a lean-mirror row requires source_hash".into());
+                }
+                if !site.mirror_leaf {
+                    errors.push("non-leaf functions require Aeneas regen-diff".into());
+                }
+            }
             if let Some(pin) = &row.source_hash
                 && pin != &site.hash
             {
@@ -532,6 +544,9 @@ pub fn check(root: &Path) -> Result<(usize, BTreeMap<Kind, usize>, Gaps, Vec<Str
     let (total, counts, mut errors) = violations(root, &text)?;
     let (gaps, ratchet_errors) = ratchet(&text, missing_ceiling(root)?)?;
     errors.extend(ratchet_errors);
+    if errors.is_empty() {
+        errors.extend(semantic::check(root, parse(&text)?.values())?);
+    }
     Ok((total, counts, gaps, errors))
 }
 
