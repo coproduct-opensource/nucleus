@@ -111,6 +111,7 @@ enum Restrict<'a> {
 // forked child reads, and the child must not touch the allocator.
 #[allow(clippy::large_enum_variant)]
 enum Entry {
+    Subordinate(super::userns::UserNsMap),
     None,
     NetnsThenDrop {
         uid: u32,
@@ -131,6 +132,9 @@ enum Entry {
 impl Entry {
     fn of(isolation: Isolation) -> Self {
         match isolation {
+            Isolation::UserNamespace(ids) => {
+                Self::Subordinate(super::userns::UserNsMap::prepare(ids))
+            }
             Isolation::None => Self::None,
             Isolation::NetnsThenDrop { uid, gid } => Self::NetnsThenDrop { uid, gid },
             Isolation::PidnsThenDrop { uid, gid } => Self::PidnsThenDrop { uid, gid },
@@ -183,7 +187,7 @@ fn harden_child(
         // root to a non-root uid clears every capability set, ambient
         // included, because the hook never sets `SECBIT_KEEP_CAPS`.
         match *entry {
-            Entry::None => {}
+            Entry::None | Entry::Subordinate(_) => {}
             Entry::NetnsThenDrop { uid, gid } => {
                 if libc::unshare(libc::CLONE_NEWNET) != 0
                     || libc::setgroups(0, std::ptr::null()) != 0
@@ -252,6 +256,53 @@ fn harden_child(
                 _ => return Err(err),
             }
         }
+        if let Entry::Subordinate(map) = entry {
+            let mut go = super::userns::go_pipe()?;
+            let mut helpers: [Option<libc::pid_t>; 2] = [None, None];
+            for (slot, template) in map.argvs().iter().enumerate() {
+                match libc::fork() {
+                    -1 => break,
+                    0 => {
+                        let mut digits = [0u8; 16];
+                        if go.wait()
+                            && let Some(argv) = super::userns::helper_argv(template, &mut digits)
+                        {
+                            let envp = [0usize];
+                            libc::execve(
+                                argv[0] as *const libc::c_char,
+                                argv.as_ptr().cast(),
+                                envp.as_ptr().cast(),
+                            );
+                        }
+                        libc::_exit(127);
+                    }
+                    pid => helpers[slot] = Some(pid),
+                }
+            }
+            let unshared =
+                if helpers.iter().all(Option::is_some) && libc::unshare(libc::CLONE_NEWUSER) == 0 {
+                    Ok(())
+                } else {
+                    Err(io::Error::last_os_error())
+                };
+            super::userns::finish(map, go, helpers, unshared)?;
+            // Nothing ambient survives the exec (a kernel without
+            // ambient capabilities answers EINVAL, and has none).
+            if libc::prctl(
+                libc::PR_CAP_AMBIENT,
+                libc::c_ulong::try_from(libc::PR_CAP_AMBIENT_CLEAR_ALL).unwrap_or(0),
+                0,
+                0,
+                0,
+            ) != 0
+            {
+                let error = io::Error::last_os_error();
+                if error.raw_os_error() != Some(libc::EINVAL) {
+                    return Err(error);
+                }
+            }
+            super::userns::confirm(map)?;
+        }
         // The bare tier stops here: descriptors swept, nothing else.
         // Under a read-only workspace (#2907) it also installs the write
         // layer, and nothing else: `restrict_self` sets `no_new_privs`
@@ -308,7 +359,7 @@ fn harden_child(
             }
             (
                 Landlock::Restrict(ruleset),
-                Entry::None | Entry::NetnsThenDrop { uid: _, gid: _ },
+                Entry::None | Entry::Subordinate(_) | Entry::NetnsThenDrop { uid: _, gid: _ },
             ) => ruleset.restrict_self()?,
         }
         // The write layer (#2907), a second Landlock domain over the
