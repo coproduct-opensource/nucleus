@@ -933,6 +933,7 @@ pub mod dlc_bridge {
         use crate::{Binding, Ed25519Signer, ResidualTrust, Signer, issue_decision_cert};
         use nucleus_policy_kernel::Effect::Permit;
         use nucleus_policy_kernel::{Matcher, Policy, Request, Rule};
+        use rand::{RngCore, rngs::OsRng};
 
         fn cert() -> Certificate {
             let policy = Policy {
@@ -948,10 +949,12 @@ pub mod dlc_bridge {
                 action: "read".into(),
                 resource: "doc".into(),
             };
+            let mut nonce = [0u8; 32];
+            OsRng.fill_bytes(&mut nonce);
             issue_decision_cert(
                 &policy,
                 request,
-                Binding::new([3u8; 32], 1_000, None),
+                Binding::new(nonce, 1_000, None),
                 ResidualTrust::recompute(),
                 &Ed25519Signer::from_seed(&[5u8; 32]),
             )
