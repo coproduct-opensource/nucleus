@@ -34,6 +34,7 @@ use std::path::PathBuf;
 use std::sync::Arc;
 
 pub mod body;
+mod enforcement;
 pub mod link_record;
 pub mod record;
 mod upload;
@@ -53,6 +54,7 @@ pub struct EgressMeter {
     /// The pod's own egress account and every ancestor's: each send reserves from all of them
     /// (`pod_authority::egress`, #2905).
     chain: EgressChain,
+    eval_sample: std::sync::OnceLock<std::sync::Mutex<bool>>,
     /// Where the exhaustion record goes: this pod's directory.
     pod_dir: PathBuf,
     /// The pod, as the record names it.
@@ -72,6 +74,7 @@ impl EgressMeter {
         signer: crate::pod_authority::EgressRecordSigner,
     ) -> Arc<Self> {
         Arc::new(Self {
+            eval_sample: Default::default(),
             chain,
             pod_dir,
             pod_id,
@@ -208,6 +211,19 @@ impl EgressMeter {
         crate::lifecycle::write_lifecycle_audit(
             &self.pod_dir,
             "egress_stream_call",
+            &self.pod_id,
+            detail,
+        )
+        .await;
+    }
+
+    /// Record, at launch, the push ref patterns of each upstream this pod
+    /// holds that declares any: the grant's ref scope, in the pod's
+    /// `lifecycle.log` beside the calls it later decides.
+    pub async fn record_push_refs(&self, detail: &str) {
+        crate::lifecycle::write_lifecycle_audit(
+            &self.pod_dir,
+            "broker_push_refs",
             &self.pod_id,
             detail,
         )
