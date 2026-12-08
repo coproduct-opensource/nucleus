@@ -254,9 +254,37 @@ fn declares_fn(text: &str, name: &str) -> bool {
     rx(&format!(r"\bfn[ \t]+{}\b", regex::escape(name))).is_match(text)
 }
 
-/// `name` as a whole Rust identifier.
-fn mentions(text: &str, name: &str) -> bool {
-    rx(&format!(r"\b{}\b", regex::escape(name))).is_match(text)
+/// Locate the named test in this file or one of its inline modules.
+fn test_body(text: &str, name: &str) -> Option<Box<syn::Block>> {
+    fn find(items: Vec<syn::Item>, name: &str) -> Option<Box<syn::Block>> {
+        items.into_iter().find_map(|item| match item {
+            syn::Item::Fn(f)
+                if f.sig.ident == name
+                    && f.attrs.iter().any(|a| {
+                        a.path().is_ident("test")
+                            || a.path()
+                                .segments
+                                .iter()
+                                .map(|s| &s.ident)
+                                .eq(["tokio", "test"])
+                    })
+                    && !f.attrs.iter().any(|a| a.path().is_ident("ignore")) =>
+            {
+                Some(f.block)
+            }
+            syn::Item::Mod(m) => m.content.and_then(|(_, items)| find(items, name)),
+            _ => None,
+        })
+    }
+    find(syn::parse_file(text).ok()?.items, name)
+}
+
+fn mentions(tokens: proc_macro2::TokenStream, name: &str) -> bool {
+    tokens.into_iter().any(|token| match token {
+        proc_macro2::TokenTree::Ident(ident) => ident == name,
+        proc_macro2::TokenTree::Group(group) => mentions(group.stream(), name),
+        _ => false,
+    })
 }
 
 /// Measure `tree`. Every problem found is reported, then the command fails:
@@ -290,8 +318,8 @@ pub fn measure(tree: &Tree) -> Result<Count> {
                 )),
                 Some((path, test)) => match tree.text(path) {
                     Err(why) => problems.push(format!("law {}: falsifier {f}: {why}", law.id)),
-                    Ok(text) if !declares_fn(text, test) => problems.push(format!(
-                        "law {}: falsifier {f}: no `fn {test}` in {path}",
+                    Ok(text) if test_body(text, test).is_none() => problems.push(format!(
+                        "law {}: falsifier {f}: no `fn {test}` with an active test attribute in {path}",
                         law.id
                     )),
                     Ok(_) => {}
@@ -612,18 +640,20 @@ fn obligation(tree: &Tree, dec: &Decision, o: &Obligation) -> Vec<String> {
     // The parity test.
     match tree.text(&o.parity) {
         Err(e) => why.push(format!("parity: {e}")),
-        Ok(text) => {
-            if !declares_fn(text, &o.parity_test) {
-                why.push(format!("parity: no `fn {}` in {}", o.parity_test, o.parity));
-            }
-            if !mentions(text, dec.name()) {
+        Ok(text) => match test_body(text, &o.parity_test) {
+            None => why.push(format!(
+                "parity: no active test `{}` in {}",
+                o.parity_test, o.parity
+            )),
+            Some(body) if !mentions(quote::quote!(#body), dec.name()) => {
                 why.push(format!(
                     "parity: {} does not mention `{}`, the production fn",
                     o.parity,
                     dec.name()
                 ));
             }
-        }
+            _ => {}
+        },
     }
     why
 }

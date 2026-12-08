@@ -280,6 +280,16 @@ fn a_falsifier_that_is_not_a_test_in_the_tree_is_refused() {
     f.src = f.src.replace("fn law_test", "fn law_test_gone");
     let err = format!("{:#}", f.measure().unwrap_err());
     assert!(err.contains("no `fn law_test`"), "{err}");
+    let mut f = Fixture::honest();
+    f.src = f.src.replace("#[test]", "");
+    assert!(f.measure().is_err());
+}
+
+#[test]
+fn a_different_function_cannot_supply_the_parity_reference() {
+    let mut f = Fixture::honest();
+    f.parity = "#[test] fn decide_matches_lean() {} fn helper() { c::decide(1); }".into();
+    assert!(f.refused().contains("parity"));
 }
 
 #[test]
