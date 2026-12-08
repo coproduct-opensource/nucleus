@@ -73,6 +73,7 @@
 //! | `Unsandboxed`, workload, no `workload.uid`, opted in | drop to 65534 | bare: runtime's uid | none |
 //! | `Unsandboxed`, workload, no `workload.uid`, no opt-in | drop to 65534 | **refused** | none |
 //! | `Unsandboxed`, workload, explicit `workload.uid` | drop to it | **refused** | none |
+//! | `Unsandboxed`, child or default-uid workload, subordinate ids (C2) | drop to 65534 | **separated**: its own user namespace at the subordinate host ids (`subordinate.rs`) | denylist |
 //! | `HostHardened`, `/v1/run` child | drop to 65534 | restricted, runtime's uid | denylist |
 //! | `HostHardened`, workload | drop | **refused** | denylist |
 //! | `MicroVM` (child or workload) | drop | **refused** | denylist |
@@ -222,14 +223,25 @@ mod exec_pin;
 mod landlock;
 mod pidns;
 mod rlimit;
+mod seal;
 #[cfg(target_os = "linux")]
 mod seccomp;
+mod spawn_record;
+pub use spawn_record::{Hardened, InstalledFilter, SpawnHardening, Unhardened};
+mod subordinate;
+#[cfg(target_os = "linux")]
+mod userns;
 mod workspace;
 
 pub use bind::{BindRefused, WorkspaceBind};
 pub use landlock::{LandlockSupport, MIN_LANDLOCK_ABI};
 pub use pidns::PidNamespace;
 pub use rlimit::{AppliedRlimits, RlimitPolicy, RlimitVector};
+pub use seal::{EnvironmentReach, RuntimeSeal, seal_runtime};
+pub use subordinate::{
+    FIRST_POD_OFFSET, LocalRealization, PROBE_OFFSET, SeparationUnmet, SubordinateIds,
+    SubordinateRange, grant_workspace, map_is_exactly,
+};
 use workspace::WriteLayer;
 pub use workspace::{WorkspaceHold, WorkspaceWrites};
 
@@ -285,6 +297,12 @@ enum Posture {
         /// workload ([`ChildConfinement::bound`]); `None` until one is asked.
         bind: Option<WorkspaceBind>,
     },
+    /// The non-root bare tier, separated (Program C, C2): enter a fresh user
+    /// namespace whose only mapping is these subordinate host ids, become
+    /// them, confirm the maps, then self-restrict under the workload
+    /// denylist. Reachable only from `Unsandboxed` on a non-root runtime with
+    /// [`UnsandboxedOptIn::Subordinate`].
+    Subordinate(SubordinateIds),
     /// A host service the runtime starts for one pod (the egress proxy, ADR
     /// 0015 §7): enter a fresh, empty network namespace, THEN drop to `uid`
     /// and `gid`, then self-restrict under the workload denylist. The drop is
@@ -307,6 +325,11 @@ enum Isolation {
     NetnsThenDrop { uid: u32, gid: u32 },
     /// The workload's own PID namespace, then the drop (#3344, `pidns.rs`).
     PidnsThenDrop { uid: u32, gid: u32 },
+    /// After the descriptor sweep: `unshare(CLONE_NEWUSER)` with the setuid
+    /// helpers writing a one-id map for each of these ids, then
+    /// `setgroups(0)`, `setresgid`, `setresuid` to them, and the maps read
+    /// back (Program C, C2).
+    UserNamespace(SubordinateIds),
     /// The workload's own PID namespace, the drop, and only then a private
     /// user and network namespace mapping `inner_uid` onto `uid`, mapped by
     /// the namespace's init (`pidns/user_network.rs`). The one isolation that
@@ -334,6 +357,7 @@ impl Isolation {
                 loopback: _,
                 bind,
             } => bind,
+            Self::UserNamespace(_) => None,
             Self::None
             | Self::NetnsThenDrop { uid: _, gid: _ }
             | Self::PidnsThenDrop { uid: _, gid: _ } => None,
@@ -352,7 +376,9 @@ impl Isolation {
                 loopback: _,
                 bind: _,
             } => PidNamespace::Own,
-            Self::None | Self::NetnsThenDrop { uid: _, gid: _ } => PidNamespace::Shared,
+            Self::None | Self::NetnsThenDrop { uid: _, gid: _ } | Self::UserNamespace(_) => {
+                PidNamespace::Shared
+            }
         }
     }
 
@@ -364,6 +390,10 @@ impl Isolation {
         match self {
             Self::None | Self::PidnsThenDrop { uid: _, gid: _ } => NamespaceSetup::Runtime {},
             Self::NetnsThenDrop { uid: _, gid: _ } => NamespaceSetup::PrivateNetwork {},
+            Self::UserNamespace(ids) => NamespaceSetup::SubordinateUser {
+                uid: ids.uid(),
+                gid: ids.gid(),
+            },
             Self::PidnsThenUserNetwork {
                 uid,
                 gid: _,
@@ -538,6 +568,13 @@ pub enum UnsandboxedOptIn {
     /// children and a default-uid workload run at the runtime's uid,
     /// announced by a log line and a banner.
     Explicit,
+    /// The operator passed `--unsandboxed` and the node handed this runtime
+    /// subordinate host ids its user is delegated (`--subordinate-ids`,
+    /// Program C, C2): under `ContainmentMode::Unsandboxed` on a non-root
+    /// runtime, `/v1/run` children and a default-uid workload run at THESE
+    /// host ids, in a user namespace that maps nothing else, under the
+    /// workload denylist. They are not at the runtime's uid.
+    Subordinate(SubordinateIds),
 }
 
 /// Who the child runs as, relative to the runtime. Two-valued on purpose: a
@@ -740,6 +777,11 @@ impl ChildConfinement {
             // mode is not, by itself, consent to a same-uid workload.
             ContainmentMode::Unsandboxed => match requested {
                 None if runtime_uid != 0 => Self::bare(runtime_uid, opt_in),
+                // An explicit `workload.uid` that IS the subordinate uid the
+                // node handed this runtime: honoured by the same namespace.
+                Some(asked) if runtime_uid != 0 && Self::is_subordinate(opt_in, asked) => {
+                    Self::bare(runtime_uid, opt_in)
+                }
                 None | Some(_) => Self::separate(uid, runtime_uid, syscalls, filesystem),
             },
             ContainmentMode::HostHardened | ContainmentMode::MicroVM => {
@@ -753,10 +795,23 @@ impl ChildConfinement {
     /// the ONE place it is granted, for the `/v1/run` child and the workload
     /// alike: only on the operator's explicit opt-in (owner decision,
     /// 2026-10-02). Declaring `Unsandboxed` alone is a named refusal.
+    ///
+    /// With subordinate ids (Program C, C2) the same opt-in is realized as a
+    /// separated child instead: [`Posture::Subordinate`], never the runtime's
+    /// uid.
     fn bare(runtime_uid: u32, opt_in: UnsandboxedOptIn) -> Result<Posture> {
         match opt_in {
             UnsandboxedOptIn::Explicit => Ok(Posture::Unsandboxed),
+            UnsandboxedOptIn::Subordinate(ids) => Ok(Posture::Subordinate(ids)),
             UnsandboxedOptIn::Absent => Err(NucleusError::UnsandboxedNotOptedIn { runtime_uid }),
+        }
+    }
+
+    /// Whether `uid` is the subordinate uid `opt_in` carries.
+    fn is_subordinate(opt_in: UnsandboxedOptIn, uid: u32) -> bool {
+        match opt_in {
+            UnsandboxedOptIn::Subordinate(ids) => ids.uid() == uid,
+            UnsandboxedOptIn::Explicit | UnsandboxedOptIn::Absent => false,
         }
     }
 
@@ -877,7 +932,9 @@ impl ChildConfinement {
                     kernel: self.kernel,
                 })
             }
-            NamespaceSetup::Unrecorded {} | NamespaceSetup::PrivateNetwork {} => {
+            NamespaceSetup::SubordinateUser { .. }
+            | NamespaceSetup::Unrecorded {}
+            | NamespaceSetup::PrivateNetwork {} => {
                 Err(NucleusError::WorkloadNamespaceUnavailable {
                     reason: format!("{setup:?} is not a workload placement"),
                 })
@@ -915,7 +972,8 @@ impl ChildConfinement {
                 loopback: _,
                 bind: Some(_),
             } => Err(refused("the workload already has a workspace bind")),
-            Posture::Unsandboxed
+            Posture::Subordinate(_)
+            | Posture::Unsandboxed
             | Posture::Restricted(_)
             | Posture::DropTo(..)
             | Posture::Isolated { uid: _, gid: _ } => Err(refused(
@@ -950,7 +1008,8 @@ impl ChildConfinement {
                 },
                 kernel: self.kernel,
             }),
-            Posture::Unsandboxed
+            Posture::Subordinate(_)
+            | Posture::Unsandboxed
             | Posture::Restricted(_)
             | Posture::DropTo(..)
             | Posture::Isolated { uid: _, gid: _ } => {
@@ -980,6 +1039,11 @@ impl ChildConfinement {
                 return Err(refused(
                     "the bare tier installs no syscall filter, so nothing would keep the \
                      workload from making namespaces of its own",
+                ));
+            }
+            Posture::Subordinate(_) => {
+                return Err(refused(
+                    "subordinate-id placement cannot be combined with private user/network placement",
                 ));
             }
             Posture::Restricted(_) => {
@@ -1022,6 +1086,7 @@ impl ChildConfinement {
                 loopback: _,
                 bind: _,
             } => ChildUid::Distinct(uid),
+            Posture::Subordinate(ids) => ChildUid::Distinct(ids.uid()),
             Posture::Unsandboxed | Posture::Restricted(_) => ChildUid::SharedWithRuntime,
         }
     }
@@ -1032,7 +1097,8 @@ impl ChildConfinement {
         match self.posture {
             Posture::Unsandboxed => SyscallFilter::Unfiltered,
             Posture::Restricted(filter) | Posture::DropTo(_, filter, _) => filter,
-            Posture::Isolated { uid: _, gid: _ }
+            Posture::Subordinate(_)
+            | Posture::Isolated { uid: _, gid: _ }
             | Posture::DropToUserNetwork {
                 uid: _,
                 filesystem: _,
@@ -1057,7 +1123,8 @@ impl ChildConfinement {
             } => fs,
             Posture::Unsandboxed
             | Posture::Restricted(_)
-            | Posture::Isolated { uid: _, gid: _ } => FilesystemConfinement::NotApplied,
+            | Posture::Isolated { uid: _, gid: _ }
+            | Posture::Subordinate(_) => FilesystemConfinement::NotApplied,
         }
     }
 
@@ -1149,7 +1216,8 @@ impl ChildConfinement {
             Posture::Restricted(_)
             | Posture::DropTo(..)
             | Posture::Isolated { uid: _, gid: _ }
-            | Posture::DropToUserNetwork { .. } => false,
+            | Posture::DropToUserNetwork { .. }
+            | Posture::Subordinate(_) => false,
         }
     }
 
@@ -1160,7 +1228,8 @@ impl ChildConfinement {
             Posture::Restricted(_)
             | Posture::DropTo(..)
             | Posture::Isolated { uid: _, gid: _ }
-            | Posture::DropToUserNetwork { .. } => true,
+            | Posture::DropToUserNetwork { .. }
+            | Posture::Subordinate(_) => true,
             Posture::Unsandboxed => false,
         }
     }
@@ -1174,7 +1243,8 @@ impl ChildConfinement {
             Posture::Restricted(_)
             | Posture::DropTo(..)
             | Posture::Isolated { uid: _, gid: _ }
-            | Posture::DropToUserNetwork { .. } => true,
+            | Posture::DropToUserNetwork { .. }
+            | Posture::Subordinate(_) => true,
             Posture::Unsandboxed => cfg!(target_os = "linux"),
         }
     }
@@ -1296,6 +1366,27 @@ impl ChildConfinement {
                 };
                 Self::restrict(cmd, isolation, filter, filesystem, layer, rlimits, syscalls)
             }
+            // A subordinate-id child in its own PID namespace is not composed:
+            // `pidns::enter` drops from root, and this child is never root on the
+            // host. Refused rather than run without the namespace it asked for;
+            // the tool-proxy refuses the plan first (`admit`).
+            Posture::Subordinate(_) if pids == PidNamespace::Own => {
+                tracing::error!(
+                    "refusing the spawn: a subordinate-id child in its own PID namespace is not \
+                     supported"
+                );
+                refuse(cmd);
+                SpawnHardening::Unhardened(Unhardened::Refused)
+            }
+            Posture::Subordinate(ids) => Self::restrict(
+                cmd,
+                Isolation::UserNamespace(ids),
+                SyscallFilter::WorkloadDenylist,
+                FilesystemConfinement::NotApplied,
+                layer,
+                rlimits,
+                syscalls,
+            ),
             Posture::Isolated { uid, gid } => Self::restrict(
                 cmd,
                 Isolation::NetnsThenDrop { uid, gid },
@@ -1381,6 +1472,20 @@ impl ChildConfinement {
         }
     }
 
+    /// The subordinate host ids this child runs at, when it is the separated
+    /// bare tier (Program C, C2).
+    #[must_use]
+    pub fn subordinate(&self) -> Option<SubordinateIds> {
+        match self.posture {
+            Posture::Subordinate(ids) => Some(ids),
+            Posture::Unsandboxed
+            | Posture::Restricted(_)
+            | Posture::DropToUserNetwork { .. }
+            | Posture::DropTo(..)
+            | Posture::Isolated { uid: _, gid: _ } => None,
+        }
+    }
+
     /// Give `path` to the child's uid (non-recursive), so a dropped child can
     /// enter and write its working directory. A no-op unless this confinement
     /// drops.
@@ -1391,190 +1496,20 @@ impl ChildConfinement {
     ///
     /// # Errors
     /// The `chown` failure, for the caller to log.
+    ///
+    /// A subordinate-id child (Program C, C2) is handed nothing here: a
+    /// non-root runtime cannot `chown`, and an ACL on a path the pod's
+    /// creator named would widen that path. The node grants the workspace it
+    /// confined (`grant_workspace`), before the proxy starts.
     pub fn hand_over(&self, path: &Path) -> std::io::Result<()> {
+        if self.subordinate().is_some() {
+            return Ok(());
+        }
         match self.drop_uid() {
             Some(uid) => imp::chown(path, uid),
             None => Ok(()),
         }
     }
-}
-
-/// What a spawn's confinement hook does to the child, as its launch receipt
-/// states it (#2572).
-///
-/// The hardened case carries a [`Hardened`], which has a private field and is
-/// minted only by [`ChildConfinement::apply`] when it installed the hook, so
-/// the bare tier — or a platform with no hook — cannot claim it. Before this,
-/// the receipt carried a `bool` the caller computed beside the spawn.
-// Large on purpose, as `Posture`: `Hardened` carries the posture by value.
-#[allow(clippy::large_enum_variant)]
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum SpawnHardening {
-    /// Inherited fds above 2 close-on-exec, `no_new_privs`, the rlimits,
-    /// and the syscall filter when the posture has one.
-    Hardened(Hardened),
-    /// No hook: the child is a plain process, and why.
-    Unhardened(Unhardened),
-}
-
-impl SpawnHardening {
-    /// Whether the hook was installed.
-    #[must_use]
-    pub fn is_hardened(&self) -> bool {
-        match self {
-            Self::Hardened(_) => true,
-            Self::Unhardened(_) => false,
-        }
-    }
-
-    /// How the child's workspace is held, as the receipt's preimage spells
-    /// it (#2907), read off what [`ChildConfinement::apply`] installed: the
-    /// one record of it. `refused` only for a spawn the hook fails, which
-    /// never produces a receipt.
-    #[must_use]
-    pub fn workspace_canonical(&self) -> String {
-        match self {
-            Self::Hardened(h) => h.workspace.canonical(),
-            Self::Unhardened(Unhardened::BareTierWorkspaceReadOnly { abi }) => {
-                WorkspaceHold::ReadOnly { abi: *abi }.canonical()
-            }
-            Self::Unhardened(Unhardened::DeclaredBareTier | Unhardened::NoHookOnThisPlatform) => {
-                WorkspaceHold::Writable.canonical()
-            }
-            Self::Unhardened(Unhardened::Refused) => "refused".to_string(),
-        }
-    }
-
-    /// What the spawn does to the child's user and network namespaces, read
-    /// off what [`ChildConfinement::apply`] installed (#3528). Without a hook
-    /// nothing moves the child, so it keeps the runtime's; `Refused` never
-    /// starts a child, so never reaches a receipt.
-    #[must_use]
-    pub fn namespace(&self) -> NamespaceSetup {
-        match self {
-            Self::Hardened(h) => h.namespace,
-            Self::Unhardened(
-                Unhardened::DeclaredBareTier
-                | Unhardened::NoHookOnThisPlatform
-                | Unhardened::BareTierWorkspaceReadOnly { abi: _ }
-                | Unhardened::Refused,
-            ) => NamespaceSetup::Runtime {},
-        }
-    }
-
-    /// The read-only workspace bind the init made before it forked the
-    /// workload (the launch receipt's `bind=`). Without a hook nothing binds.
-    #[must_use]
-    pub fn workspace_bind(&self) -> Option<WorkspaceBind> {
-        match self {
-            Self::Hardened(h) => h.workspace_bind,
-            Self::Unhardened(_) => None,
-        }
-    }
-}
-
-/// The evidence that the confinement hook was installed, with which limits
-/// and which syscall filter. Private fields: only [`ChildConfinement::apply`]
-/// mints one (ADR 0007 C-1, C-2).
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-pub struct Hardened {
-    rlimits: AppliedRlimits,
-    syscalls: InstalledFilter,
-    /// How the hook holds the workspace (#2907).
-    workspace: WorkspaceHold,
-    /// Whether the hook made the child a PID namespace (#3344).
-    pids: PidNamespace,
-    /// What the hook did to the child's user and network namespaces (#3528).
-    namespace: NamespaceSetup,
-    /// The read-only workspace bind the init made before the workload, if
-    /// the spawn asked for one: the launch receipt's `bind=`.
-    workspace_bind: Option<WorkspaceBind>,
-}
-
-impl Hardened {
-    /// What the hook does to the child's user and network namespaces
-    /// (#3528): the launch receipt's `ns=` and, through the supervisor's
-    /// observation, the signed claim's `namespace`.
-    #[must_use]
-    pub fn namespace(&self) -> NamespaceSetup {
-        self.namespace
-    }
-
-    /// How the hook holds the child's workspace (#2907).
-    #[must_use]
-    pub fn workspace(&self) -> WorkspaceHold {
-        self.workspace
-    }
-
-    /// Whether the hook runs the child in its own PID namespace (#3344).
-    #[must_use]
-    pub fn pid_namespace(&self) -> PidNamespace {
-        self.pids
-    }
-
-    /// The limits the hook sets.
-    #[must_use]
-    pub fn rlimits(&self) -> AppliedRlimits {
-        self.rlimits
-    }
-
-    /// The syscall filter the hook installs.
-    #[must_use]
-    pub fn syscalls(&self) -> InstalledFilter {
-        self.syscalls
-    }
-}
-
-/// The syscall filter a hardened child runs under, as its launch receipt
-/// states it (#2907): the ONE record of the pod's derived classes, written
-/// where the hook that installs them reports.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case", tag = "kind")]
-pub enum InstalledFilter {
-    /// The workload denylist and, in the same program, the classes the pod's
-    /// lattice denies.
-    WorkloadDenylist {
-        /// The derived classes, serialized as their names.
-        derived: SeccompPolicy,
-    },
-    /// No filter: the declared bare tier's contract. The pod's derived
-    /// classes are NOT applied, and this says so.
-    Unfiltered,
-}
-
-impl InstalledFilter {
-    /// The canonical spelling a receipt's hashed preimage carries.
-    #[must_use]
-    pub fn canonical(&self) -> String {
-        match self {
-            Self::WorkloadDenylist { derived } => format!("denylist+{}", derived.canonical()),
-            Self::Unfiltered => "unfiltered".to_string(),
-        }
-    }
-}
-
-/// Why a spawn has no confinement hook.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
-#[serde(rename_all = "snake_case")]
-pub enum Unhardened {
-    /// The declared bare host tier (`ContainmentMode::Unsandboxed` on a
-    /// non-root runtime, explicitly opted in).
-    DeclaredBareTier,
-    /// A posture without a syscall filter on a platform that has no hook
-    /// (a root runtime's `Unsandboxed` child off Linux): the uid drop
-    /// happens, nothing else does.
-    NoHookOnThisPlatform,
-    /// The declared bare host tier, with a read-only workspace (#2907): the
-    /// hook sets `no_new_privs` and installs the Landlock write layer at this
-    /// ABI, and nothing else. No fd closing, no rlimits, no syscall filter.
-    BareTierWorkspaceReadOnly {
-        /// The kernel's Landlock ABI.
-        abi: u32,
-    },
-    /// The hook fails the spawn before exec: the pod's read-only workspace
-    /// cannot be held here (#2907). No child runs, so no receipt carries it.
-    Refused,
 }
 
 /// Make the spawn fail before exec. `EOPNOTSUPP`, because std carries a
@@ -1593,68 +1528,6 @@ enum Hook {
     Installed,
     #[cfg_attr(target_os = "linux", allow(dead_code))]
     NoneOnThisPlatform,
-}
-
-/// What the runtime did to keep its own children out of it (#3461).
-///
-/// A child that shares the runtime's uid (the declared bare tier, or a
-/// `Restricted` child of a non-root runtime) can open
-/// `/proc/<runtime>/environ`, `mem` and `fd/*`. [`seal_runtime`] makes the
-/// process non-dumpable, so the kernel refuses those files and `ptrace` to
-/// every process without `CAP_SYS_PTRACE`. (Descriptors are the spawn's
-/// half: every posture on Linux, the bare tier included, marks those above
-/// stdio close-on-exec in the child.)
-///
-/// Evidence (ADR 0007 C-1): [`Self::environment`] answers
-/// [`EnvironmentReach::ClosedToSameUid`] only for a value [`seal_runtime`]
-/// minted after the kernel confirmed the seal. [`Self::unsealed`] claims
-/// nothing, so a caller can always hold the weaker value.
-#[derive(Debug)]
-pub struct RuntimeSeal {
-    /// True only when the kernel confirmed the process non-dumpable.
-    sealed: bool,
-}
-
-/// Whether a process at the runtime's own uid can read the runtime's
-/// environment and memory. A process at another non-root uid never can.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum EnvironmentReach {
-    /// The runtime is non-dumpable: `/proc/<pid>/environ` and `mem` refuse
-    /// a same-uid process.
-    ClosedToSameUid,
-    /// Nothing keeps a same-uid process out (no seal, or a platform where
-    /// the environment of a same-uid process is readable regardless).
-    OpenToSameUid,
-}
-
-impl RuntimeSeal {
-    /// A value that claims no seal: what a platform without one holds.
-    #[must_use]
-    pub fn unsealed() -> Self {
-        Self { sealed: false }
-    }
-
-    /// What a same-uid child can read of this process.
-    #[must_use]
-    pub fn environment(&self) -> EnvironmentReach {
-        if self.sealed {
-            EnvironmentReach::ClosedToSameUid
-        } else {
-            EnvironmentReach::OpenToSameUid
-        }
-    }
-}
-
-/// Seal this process against its own children; see [`RuntimeSeal`]. Call it
-/// first, before the process reads a secret or spawns anything.
-///
-/// # Errors
-/// On Linux, the kernel's errno when it refused, or an
-/// [`std::io::ErrorKind::Other`] error when the process still reads as
-/// dumpable afterwards. Off Linux nothing is attempted and the answer is
-/// [`RuntimeSeal::unsealed`].
-pub fn seal_runtime() -> std::io::Result<RuntimeSeal> {
-    imp::seal_self().map(|sealed| RuntimeSeal { sealed })
 }
 
 /// The runtime's own uid.
@@ -1804,7 +1677,8 @@ mod imp {
                 inner_uid: _,
                 loopback: _,
                 bind: _,
-            } => true,
+            }
+            | Isolation::UserNamespace(_) => true,
         };
         match (filter, landlock_required || isolated) {
             (SyscallFilter::Unfiltered, false) => {}
