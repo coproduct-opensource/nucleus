@@ -38,6 +38,7 @@ pub(super) async fn exercise(node: &Node, proxy: &str, pod: Uuid) -> Result<()> 
                     ensure!(
                         d["pod_id"] == pod.to_string()
                             && d["operation"] == "web_fetch"
+                            && d["refusal_gate"] == "byte_ceiling"
                             && d["host"] == "denied"
                             && d["enforced"] == "denied"
                             && record["signature"].is_string(),

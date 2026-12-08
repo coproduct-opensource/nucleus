@@ -933,7 +933,7 @@ pub mod dlc_bridge {
         use crate::{Binding, Ed25519Signer, ResidualTrust, Signer, issue_decision_cert};
         use nucleus_policy_kernel::Effect::Permit;
         use nucleus_policy_kernel::{Matcher, Policy, Request, Rule};
-        use rand::{RngCore, rngs::OsRng};
+        use ring::rand::{SecureRandom, SystemRandom};
 
         fn cert() -> Certificate {
             let policy = Policy {
@@ -950,7 +950,9 @@ pub mod dlc_bridge {
                 resource: "doc".into(),
             };
             let mut nonce = [0u8; 32];
-            OsRng.fill_bytes(&mut nonce);
+            SystemRandom::new()
+                .fill(&mut nonce)
+                .expect("generate test certificate nonce");
             issue_decision_cert(
                 &policy,
                 request,
