@@ -1873,6 +1873,7 @@ mod tests {
         .unwrap();
         let record: serde_json::Value = serde_json::from_slice(&sample).unwrap();
         assert_eq!(record["decision"]["enforced"], "denied");
+        assert_eq!(record["decision"]["refusal_gate"], "byte_ceiling");
     }
 
     #[tokio::test]
