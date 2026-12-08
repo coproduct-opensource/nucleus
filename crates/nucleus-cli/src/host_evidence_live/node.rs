@@ -43,12 +43,12 @@ struct Fixture {
 }
 
 async fn echo(State(f): State<Fixture>, headers: HeaderMap, body: String) -> (StatusCode, String) {
+    f.calls.fetch_add(1, Ordering::SeqCst);
     if headers.get("authorization").and_then(|v| v.to_str().ok()) != Some(f.token.as_str())
         || body != f.nonce
     {
         return (StatusCode::BAD_REQUEST, "fixture request mismatch".into());
     }
-    f.calls.fetch_add(1, Ordering::SeqCst);
     (StatusCode::OK, body)
 }
 
@@ -139,7 +139,7 @@ impl Node {
             }
         }
         text.push_str(&format!(
-            "\nAuthenticated fixture calls: {}\n",
+            "\nFixture calls: {}\n",
             self.calls.load(Ordering::SeqCst)
         ));
         text
