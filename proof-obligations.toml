@@ -7,7 +7,7 @@
 #   kind         lean-extracted | lean-mirror | kani | parity | typestate-fault-injection | missing
 #   artifact     `<file>::<name>`: a Kani harness, a Lean theorem, or a #[test].
 #   status       proved | allowlisted (allowlisted is for `missing` rows, with `tracking`)
-#   source_hash  optional: SHA-256 of the function's signature + body tokens; a code edit
+#   source_hash  required for lean-mirror, optional otherwise: SHA-256 of signature + body tokens; a code edit
 #                without re-pinning is red.
 #   constant     lean-mirror only: the hand-written Lean constant the theorem is about.
 #   tracking     on a missing row, the issue that will discharge it; on an artifact row, the gap
@@ -485,9 +485,10 @@ tracking = "#3316"
 
 [[obligation]]
 function = "nucleus_control_plane_server::auth::verify_jwt_svid"
-kind = "missing"
-status = "allowlisted"
+kind = "typestate-fault-injection"
+status = "proved"
 tracking = "#3317"
+artifact = "crates/nucleus-control-plane-server/src/auth.rs::small_order_key_is_rejected_by_verify_strict"
 
 [[obligation]]
 function = "nucleus_control_plane_server::routes::require_owner"
@@ -570,3 +571,33 @@ function = "nucleus_guest_init::remount_root_ro"
 kind = "missing"
 status = "allowlisted"
 tracking = "#3323"
+
+[[obligation]]
+function = "nucleus_node::host_decide::PodPolicy::revoke"
+kind = "typestate-fault-injection"
+artifact = "crates/nucleus-node/src/host_decide_tests.rs::revoked_policy_refuses_existing_and_replacement_decision_channels"
+status = "proved"
+
+[[obligation]]
+function = "nucleus_tool_proxy::run_gate::preflight_memory_write"
+kind = "typestate-fault-injection"
+artifact = "crates/nucleus-tool-proxy/src/run_gate.rs::tainted_session_cannot_write_memory"
+status = "proved"
+
+[[obligation]]
+function = "portcullis::lattice::PermissionLattice::delegate_to"
+kind = "typestate-fault-injection"
+artifact = "crates/portcullis/tests/delegation_chain_demo.rs::scenario_3a_budget_cannot_exceed_parent"
+status = "proved"
+
+[[obligation]]
+function = "nucleus_spec::CredentialedEgressSpec::admitted_by"
+kind = "typestate-fault-injection"
+artifact = "crates/nucleus-spec/src/credentialed_egress_fixity_tests.rs::admission_is_whole_struct_equality"
+status = "proved"
+
+[[obligation]]
+function = "nucleus_node_evidence::relying_party::report"
+kind = "parity"
+artifact = "crates/nucleus-node-evidence/tests/parity.rs::every_parity_case_gives_its_status_and_its_golden_report"
+status = "proved"
