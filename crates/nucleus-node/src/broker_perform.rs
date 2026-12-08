@@ -509,12 +509,28 @@ impl<'u> Resolved<'u> {
     }
 }
 
+#[derive(Debug)]
+pub(crate) enum ResolutionFailure {
+    Policy(portcullis::Operation),
+    Other,
+}
+
+impl ResolutionFailure {
+    /// Observe what the dispatcher returned. A missing upstream, bad frame, transport
+    /// failure or unauthenticated caller cannot produce this typed policy observation.
+    pub(crate) fn observe_refusal(&self, meter: &crate::egress_meter::EgressMeter, refused: bool) {
+        if let (Self::Policy(operation), true) = (self, refused) {
+            meter.observe_eval_refusal(*operation);
+        }
+    }
+}
+
 /// Steps 1–3 of every request to act: decide, resolve the name, fix the path.
 ///
 /// One function for the perform frame and the streamed call (ADR 0007 G): a
 /// streamed call is a perform whose body arrives later, and two copies of this
 /// decision would be two chances for a traversal or an unknown-name fix to
-/// reach one of them only. `None` is a refusal, reported to the guest as "not
+/// reach one of them only. An error is a refusal, reported to the guest as "not
 /// permitted" whichever step refused, so a guest cannot learn which names
 /// exist by watching which refusals differ.
 pub(crate) fn resolve<'u>(
@@ -523,31 +539,46 @@ pub(crate) fn resolve<'u>(
     policy: &PermissionLattice,
     upstreams: &'u [RegistryEntry],
     now_unix: u64,
-) -> Option<Resolved<'u>> {
+) -> Result<Resolved<'u>, ResolutionFailure> {
     // 1. The same decision the same request would get as a query.
     let envelope = TaskRequestEnvelope {
         operation: asked.operation.to_string(),
         target: asked.target.to_string(),
         justification: asked.justification.to_string(),
     };
-    let approved = crate::broker::pdp_decide(&envelope, identity, policy, now_unix).ok()?;
+    let approved =
+        crate::broker::pdp_decide(&envelope, identity, policy, now_unix).map_err(|denial| {
+            if let crate::broker::BrokerDenied::PolicyDenied { operation } = denial
+                && let Some(op) = crate::broker::parse_operation(&operation)
+            {
+                ResolutionFailure::Policy(op)
+            } else {
+                ResolutionFailure::Other
+            }
+        })?;
     // 2. A name the operator configured, or nothing.
-    let entry = upstreams.iter().find(|e| e.spec().name == asked.target)?;
+    let entry = upstreams
+        .iter()
+        .find(|e| e.spec().name == asked.target)
+        .ok_or(ResolutionFailure::Other)?;
     // 2b. The label must be what the call DOES, by the operator's table for
     //     this upstream (#3210, #3229). An unclassified write to a forge is
     //     refused here, and so is a frame whose label is weaker than the call.
     if !label_matches_effect(asked, entry) {
-        return None;
+        return Err(ResolutionFailure::Other);
     }
     // 2c. The operator's `paths`, when it listed any: exactly those.
     if !entry.admits_path(asked.path) {
-        return None;
+        return Err(ResolutionFailure::Other);
     }
     // 3. The path may pick a resource under the base. It may not pick the base,
     //    and a query may not carry a credential (one rule, shared with the
     //    guest: `url_for_request`).
-    let url = entry.spec().url_for_request(asked.path, asked.query)?;
-    Some(Resolved {
+    let url = entry
+        .spec()
+        .url_for_request(asked.path, asked.query)
+        .ok_or(ResolutionFailure::Other)?;
+    Ok(Resolved {
         approved,
         entry,
         url,
@@ -572,6 +603,50 @@ fn label_matches_effect(asked: &Asked<'_>, entry: &RegistryEntry) -> bool {
         }
         Err(nucleus_cred_protocol::egress::Unclassified) => false,
     }
+}
+
+/// Step 3b, for a push: every ref its command list names must match the
+/// operator's `push_refs` for the upstream, or the whole push is refused.
+///
+/// `body_head` is the start of the request body (at least the command list,
+/// see [`push_refs::MAX_COMMAND_LIST_BYTES`]); `content_encoding` the
+/// encoding the call would be sent with. Runs after the body is owned by the
+/// host and before the credential is fetched or any upstream byte is sent, on
+/// both the perform frame and the streamed call.
+///
+/// `Ok(None)`: not a push, or an upstream whose operator declared no
+/// patterns (a push there is unrestricted by ref, as before). `Ok(Some(_))`:
+/// a push whose every ref matched, with its commands. `Err`: the refusal,
+/// named so the guest and the call's record can say which ref or which part
+/// of the request was refused. A push whose body is encoded (`gzip`, say) is
+/// refused: the host would be judging bytes the upstream decodes into
+/// something else.
+///
+/// [`push_refs::MAX_COMMAND_LIST_BYTES`]: nucleus_cred_protocol::egress::push_refs::MAX_COMMAND_LIST_BYTES
+pub(crate) fn check_push_refs(
+    asked: &Asked<'_>,
+    entry: &RegistryEntry,
+    content_encoding: Option<&str>,
+    body_head: &[u8],
+) -> Result<Option<Vec<nucleus_cred_protocol::egress::push_refs::RefUpdate>>, String> {
+    use nucleus_cred_protocol::egress::{EgressOperation, operation_for, push_refs};
+    let is_push = matches!(
+        operation_for(&entry.spec().effects, asked.method, asked.path, asked.query),
+        Ok(EgressOperation::GitPush)
+    );
+    let Some(patterns) = entry.push_refs().filter(|_| is_push) else {
+        return Ok(None);
+    };
+    if content_encoding.is_some_and(|e| !e.trim().eq_ignore_ascii_case("identity")) {
+        return Err(
+            "push refused: an encoded push body cannot be checked against this \
+                    upstream's push ref patterns"
+                .to_string(),
+        );
+    }
+    push_refs::check(patterns, body_head)
+        .map(Some)
+        .map_err(|refusal| refusal.to_string())
 }
 
 /// The credential header for a resolved call, and whether it was minted.
@@ -720,7 +795,7 @@ where
     if crate::host_decide::PodPolicy::available(ctx.host_policy).is_err() {
         return refused("host policy unavailable");
     }
-    let Some(resolved) = resolve(
+    let resolved = match resolve(
         &Asked {
             operation: &req.operation,
             target: &req.target,
@@ -733,9 +808,31 @@ where
         ctx.policy,
         ctx.upstreams,
         now_unix,
-    ) else {
-        return refused("not permitted");
+    ) {
+        Ok(resolved) => resolved,
+        Err(denial) => {
+            let reply = refused("not permitted");
+            denial.observe_refusal(ctx.egress, !reply.granted);
+            return reply;
+        }
     };
+    // 3b. A push names only the refs the operator allows, read from the
+    //     frame's own bytes before anything is claimed, charged or sent.
+    if let Err(reason) = check_push_refs(
+        &Asked {
+            operation: &req.operation,
+            target: &req.target,
+            justification: &req.justification,
+            method: nucleus_cred_protocol::EgressMethod::Post,
+            path: &req.path,
+            query: None,
+        },
+        resolved.entry(),
+        None,
+        &req.body,
+    ) {
+        return refused(&reason);
+    }
     let call_charge = match resolved.entry().call_charge() {
         Ok(charge) => charge,
         Err(reason) => return refused(reason),
@@ -772,6 +869,7 @@ where
         Ok(charge) => charge,
         Err(refusal) => {
             ctx.ledger.release(&req.idempotency_key);
+            ctx.egress.observe_ceiling_refusal(refusal, &req.operation);
             return refused(&refusal.to_string());
         }
     };
@@ -819,7 +917,7 @@ where
     }
     // Waiting for a window can outlive the credential grant. Recheck the same
     // immutable request inputs before retrieving or minting a credential.
-    let Some(resolved) = resolve(
+    let Ok(resolved) = resolve(
         &Asked {
             operation: &req.operation,
             target: &req.target,
@@ -1081,6 +1179,55 @@ mod tests {
             idempotency_key: key.into(),
             ..request()
         }
+    }
+
+    /// **The perform frame is held to the same ref scope as the streamed
+    /// call.** A push to `main` carried whole in one frame is refused by name
+    /// before the key is claimed, the egress charged or the upstream called;
+    /// the same frame naming `refs/heads/studio/a` is not refused by the ref
+    /// check (it then waits for the host's approval, as every push does).
+    #[tokio::test]
+    async fn a_perform_frame_push_outside_the_ref_scope_is_refused_before_any_call() {
+        let policy = PermissionLattice::permissive();
+        let credentials = store();
+        let identity = who();
+        let upstreams = [upstream().with_push_refs(&["refs/heads/studio/**"])];
+        let ledger = IdempotencyLedger::new();
+        let context = ctx(&policy, &credentials, &upstreams, &ledger, &identity);
+        let body = |refname: &str| {
+            let line = format!(
+                "{} {} {refname}\0report-status\n",
+                "1".repeat(40),
+                "2".repeat(40)
+            );
+            format!("{:04x}{line}0000PACK", line.len() + 4).into_bytes()
+        };
+        let push = |key: &str, refname: &str| PerformRequest {
+            operation: "GitPush".into(),
+            path: "/org/repo.git/git-receive-pack".into(),
+            idempotency_key: key.into(),
+            body: body(refname),
+            ..request()
+        };
+        let net = Upstream::default();
+        let reply = handle_perform(
+            &push("main", "refs/heads/main"),
+            &context,
+            NOW,
+            net.caller(),
+        )
+        .await;
+        assert!(!reply.granted);
+        assert!(reply.reason.contains("refs/heads/main"), "{}", reply.reason);
+        assert_eq!(net.count(), 0);
+        let reply = handle_perform(
+            &push("studio", "refs/heads/studio/a"),
+            &context,
+            NOW,
+            net.caller(),
+        )
+        .await;
+        assert!(!reply.reason.contains("push refused"), "{}", reply.reason);
     }
 
     #[tokio::test]
