@@ -759,11 +759,25 @@ pub(crate) mod serving_tests {
         upstreams: &[RegistryEntry],
         secret: Option<&[u8]>,
     ) -> (String, Vec<UpstreamCall>) {
+        perform_round_trip_meter(frame, policy, store, upstreams, secret, test_egress()).await
+    }
+
+    async fn perform_round_trip_meter(
+        frame: &str,
+        policy: &PermissionLattice,
+        store: &PodCredentials,
+        upstreams: &[RegistryEntry],
+        secret: Option<&[u8]>,
+        meter: &Arc<crate::egress_meter::EgressMeter>,
+    ) -> (String, Vec<UpstreamCall>) {
         let (client, server) = tokio::io::duplex(512 * 1024);
         let id = who();
         let ledger = IdempotencyLedger::new();
         let (caller, seen) = recording_caller();
-        let ctx = serving(&id, policy, store, secret, upstreams, &ledger, caller);
+        let ctx = BrokerServing {
+            egress: meter,
+            ..serving(&id, policy, store, secret, upstreams, &ledger, caller)
+        };
         let serve = serve_connection(server, &ctx);
         let talk = async {
             let (r, mut w) = tokio::io::split(client);
@@ -799,6 +813,69 @@ pub(crate) mod serving_tests {
             "body": b"{\"prompt\":\"hi\"}".to_vec(),
         })
         .to_string()
+    }
+
+    #[tokio::test]
+    async fn eval_sample_records_only_the_authenticated_policy_refusal() {
+        let dir = tempfile::tempdir().unwrap();
+        let pod = uuid::Uuid::new_v4();
+        let path = dir
+            .path()
+            .join(nucleus_spec::live_boot::EVAL_CELL_HOST_DECISIONS);
+        let meter = crate::egress_meter::EgressMeter::new(
+            portcullis::EgressCeiling::undeclared(),
+            dir.path().to_owned(),
+            pod.to_string(),
+        );
+        let mut policy = PermissionLattice::permissive();
+        policy.capabilities.web_fetch = portcullis::CapabilityLevel::Never;
+        let frame = perform_frame("/messages");
+        let signed = sign(&frame, TEST_SECRET);
+        let store = store_with("model-api", "test-only");
+        let run = |frame| {
+            perform_round_trip_meter(frame, &policy, &store, &[], Some(TEST_SECRET), &meter)
+        };
+        // A standard pod and an unauthenticated frame can neither produce this evidence.
+        let (_, calls) = run(&signed).await;
+        assert!(calls.is_empty() && !path.exists());
+        meter.sample_eval_refusals();
+        let unsigned = format!("{frame}\n");
+        let (_, calls) = run(&unsigned).await;
+        assert!(calls.is_empty() && !path.exists());
+        let (reply, calls) = run(&signed).await;
+        assert!(
+            !serde_json::from_str::<nucleus_cred_protocol::PerformReply>(&reply)
+                .unwrap()
+                .granted
+        );
+        assert!(calls.is_empty());
+        let bytes = std::fs::read(&path).unwrap();
+        let record: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        let decision = &record["decision"];
+        assert_eq!(
+            decision,
+            &serde_json::json!({"version":1,"pod_id":pod.to_string(),"sequence":1,
+          "previous_record_sha256":"","refusal_gate":"policy","operation":"web_fetch","host":"denied","guest":null,"enforced":"denied"})
+        );
+        let canonical = serde_json_canonicalizer::to_vec(decision).unwrap();
+        let key = crate::egress_meter::test_authority().root_pubkey_hex();
+        assert!(crate::pod_authority::verify_record(
+            crate::pod_authority::SignedRecord::EnforcedDecision,
+            &key,
+            &canonical,
+            record["signature"].as_str().unwrap()
+        ));
+        let (_, calls) = run(&signed).await;
+        assert!(calls.is_empty());
+        assert_eq!(std::fs::read(&path).unwrap(), bytes);
+        // With --show-output this test's public witness can also be replayed
+        // by independent consumers. The private signer remains in the fixture.
+        println!(
+            "eval-cell-test-witness {}",
+            serde_json::json!({
+                "host_public_key": key, "pod_id": pod, "record": record
+            })
+        );
     }
 
     /// **The perform path reaches the upstream through the socket.** The
