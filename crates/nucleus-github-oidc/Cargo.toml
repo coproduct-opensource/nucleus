@@ -47,7 +47,7 @@ serde = { workspace = true }
 # reqwest Client must install a crypto provider first (workspace convention:
 # `rustls::crypto::ring`). Never actually exercised here (mock is plain HTTP),
 # but required at Client-build time.
-rustls = { workspace = true }
+nucleus-tls-provider = { path = "../nucleus-tls-provider" }
 # Parity proptests binding the production `sanitize_segment`/`derive_spiffe_id`
 # to the Aeneas-extractable `extracted/` mirror (byte-identical across random
 # Unicode), plus the lossiness/collision finding.

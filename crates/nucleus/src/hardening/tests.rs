@@ -1,4 +1,5 @@
 use super::*;
+mod pid_namespace;
 
 /// A kernel that enforces, and no waiver: the posture every test below
 /// that is not about Landlock runs under.

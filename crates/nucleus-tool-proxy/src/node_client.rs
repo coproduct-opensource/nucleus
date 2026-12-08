@@ -204,7 +204,7 @@ impl NodeClient {
         // Idempotent — see nucleus-cli's `create_client` for why this must
         // run before building any reqwest client on the `rustls-no-provider`
         // feature, and why installing it again here is harmless.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
 
         // The node's certificate names it by SPIFFE ID, never by hostname,
         // so `node_tls` replaces the hostname check with a check that the

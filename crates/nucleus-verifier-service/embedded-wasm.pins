@@ -210,6 +210,9 @@
 # /home/runner/_work/nucleus/nucleus gives `55ec10a7…`, byte for byte. Both are built from this
 # tree's source, so neither is a superseded artifact. The second digest goes when the lane moves
 # to CI's path: the gate image's CI_WORKSPACE plus `checkout_at`, in the gatehouse repository.
-55ec10a781572a9c0d75379dc1c4491063ac3a84b05e8da1677be522d051f825  sdks/verifier-js/pkg/nucleus_verifier_wasm_bg.wasm
-17b4e15cfcceef894dd5eaa61034409309e95069c5842477855e0d71300349e4  sdks/verifier-js/pkg/nucleus_verifier_wasm_bg.wasm
+# #3588: rebuilt ff167e72a's standalone verifier lock with gate-tools-arm64:7b426459
+# at /home/runner/_work/nucleus/nucleus (first digest) and /data/work/nucleus/nucleus
+# (second digest). Both builds emitted the JS digest below.
+aa03c66d652c91fba43b14357f71668fd4e109ffb56f59bf729e677ba0ebce48  sdks/verifier-js/pkg/nucleus_verifier_wasm_bg.wasm
+25b3d14417829eb6738fff5dbfb0e29669871d2021ecc7b213ff4c517134ba0a  sdks/verifier-js/pkg/nucleus_verifier_wasm_bg.wasm
 8d29fea6bd0827ae40c6d058f5a1a76397eaf57cfe5a4d43d8df5f4119ad81ad  sdks/verifier-js/pkg/nucleus_verifier_wasm.js
