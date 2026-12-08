@@ -1141,7 +1141,7 @@ async fn main() -> Result<(), ApiError> {
     };
     // Install rustls crypto provider before any TLS connections (web_fetch, etc.).
     let mut st = startup_trace::Startup::new();
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
     // Eager on purpose -- rustls panics on first TLS use if no provider is
     // installed, so this cannot simply be deferred to save boot time.
     st.mark("crypto_provider");
@@ -4274,7 +4274,7 @@ mod read_body_capped_tests {
         reason = "#1216: test harness; not the mediated agent path"
     )]
     async fn stops_at_cap_on_oversize_body() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let cap = 64 * 1024;
         let server = MockServer::start().await;
         // Upstream body two orders of magnitude larger than the cap.
@@ -4305,7 +4305,7 @@ mod read_body_capped_tests {
         reason = "#1216: test harness; not the mediated agent path"
     )]
     async fn returns_full_small_body_untruncated() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let server = MockServer::start().await;
         Mock::given(method("GET"))
             .respond_with(ResponseTemplate::new(200).set_body_bytes(b"hello".to_vec()))

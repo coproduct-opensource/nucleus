@@ -1078,7 +1078,7 @@ fn provisioned_node_tls() -> Result<rustls::ClientConfig> {
 /// another directory.
 fn node_tls_from_pems(pems: (Vec<u8>, Vec<u8>)) -> Result<rustls::ClientConfig> {
     let (identity_pem, bundle_pem) = pems;
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
     nucleus_identity::node_tls::node_client_config(&identity_pem, &bundle_pem)
         .context("failed to build the node TLS configuration from the CLI identity")
 }
