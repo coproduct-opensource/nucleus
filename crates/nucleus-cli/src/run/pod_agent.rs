@@ -114,6 +114,7 @@ pub(super) fn workload(
     }
     Ok(WorkloadSpec {
         namespace: nucleus_spec::WorkloadNamespace::Runtime {},
+        workspace_bind: None,
         command,
         args,
         env: BTreeMap::new(),

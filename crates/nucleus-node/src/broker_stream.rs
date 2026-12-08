@@ -608,17 +608,26 @@ where
         path: &req.path,
         query: req.query.as_deref(),
     };
-    let Some(resolved) =
-        crate::broker_perform::resolve(&asked, ctx.identity, ctx.policy, ctx.upstreams, now)
-    else {
-        return refuse(
-            &Refusal::NotPermitted,
-            0,
-            Remaining::MayFollow,
-            reader,
-            writer,
-        )
-        .await;
+    let resolved = match crate::broker_perform::resolve(
+        &asked,
+        ctx.identity,
+        ctx.policy,
+        ctx.upstreams,
+        now,
+    ) {
+        Ok(resolved) => resolved,
+        Err(denial) => {
+            let record = refuse(
+                &Refusal::NotPermitted,
+                0,
+                Remaining::MayFollow,
+                reader,
+                writer,
+            )
+            .await;
+            denial.observe_refusal(ctx.egress, record.outcome == "refused");
+            return record;
+        }
     };
     if !header_safe(&req.content_type) {
         return refuse(&Refusal::Malformed, 0, Remaining::MayFollow, reader, writer).await;
@@ -766,7 +775,7 @@ where
     {
         Ok(charge) => charge,
         Err(reason) => {
-            return refuse(
+            let record = refuse(
                 &Refusal::Named(reason.to_string()),
                 0,
                 Remaining::Ended,
@@ -774,6 +783,10 @@ where
                 writer,
             )
             .await;
+            if record.outcome == "refused" {
+                ctx.egress.observe_ceiling_refusal(reason, &req.operation);
+            }
+            return record;
         }
     };
     let upload_deadline = tokio::time::Instant::now() + UPSTREAM_IDLE_TIMEOUT;
@@ -799,7 +812,7 @@ where
     // Re-run its checker (ADR 0007 C-1), never extend a stale grant's expiry.
     // These immutable inputs resolve the same effect; the shared host policy
     // was checked above and is checked again when committing below.
-    let Some(resolved) = crate::broker_perform::resolve(
+    let Ok(resolved) = crate::broker_perform::resolve(
         &asked,
         ctx.identity,
         ctx.policy,
@@ -1833,6 +1846,7 @@ mod tests {
         let (base, seen) = upstream().await;
         let ceiling = 200 * 1024;
         let pod = Pod::new(&base, ceiling, StreamLimits::DEFAULT);
+        pod.egress.sample_eval_refusals();
         let heard = drive(&pod, &open("model-api", "n-1"), &mebibyte()).await;
 
         assert!(!heard.head.granted);
@@ -1851,6 +1865,15 @@ mod tests {
         assert!(seen.lock().expect("log").is_empty(), "no upstream call");
         assert_eq!(pod.egress.counted(), 0, "unsent bytes are not charged");
         assert!(pod.audit().contains("egress_budget_exhausted"));
+        let sample = std::fs::read(
+            pod.dir
+                .path()
+                .join(nucleus_spec::live_boot::EVAL_CELL_HOST_DECISIONS),
+        )
+        .unwrap();
+        let record: serde_json::Value = serde_json::from_slice(&sample).unwrap();
+        assert_eq!(record["decision"]["enforced"], "denied");
+        assert_eq!(record["decision"]["refusal_gate"], "byte_ceiling");
     }
 
     #[tokio::test]

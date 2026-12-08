@@ -509,12 +509,28 @@ impl<'u> Resolved<'u> {
     }
 }
 
+#[derive(Debug)]
+pub(crate) enum ResolutionFailure {
+    Policy(portcullis::Operation),
+    Other,
+}
+
+impl ResolutionFailure {
+    /// Observe what the dispatcher returned. A missing upstream, bad frame, transport
+    /// failure or unauthenticated caller cannot produce this typed policy observation.
+    pub(crate) fn observe_refusal(&self, meter: &crate::egress_meter::EgressMeter, refused: bool) {
+        if let (Self::Policy(operation), true) = (self, refused) {
+            meter.observe_eval_refusal(*operation);
+        }
+    }
+}
+
 /// Steps 1–3 of every request to act: decide, resolve the name, fix the path.
 ///
 /// One function for the perform frame and the streamed call (ADR 0007 G): a
 /// streamed call is a perform whose body arrives later, and two copies of this
 /// decision would be two chances for a traversal or an unknown-name fix to
-/// reach one of them only. `None` is a refusal, reported to the guest as "not
+/// reach one of them only. An error is a refusal, reported to the guest as "not
 /// permitted" whichever step refused, so a guest cannot learn which names
 /// exist by watching which refusals differ.
 pub(crate) fn resolve<'u>(
@@ -523,31 +539,46 @@ pub(crate) fn resolve<'u>(
     policy: &PermissionLattice,
     upstreams: &'u [RegistryEntry],
     now_unix: u64,
-) -> Option<Resolved<'u>> {
+) -> Result<Resolved<'u>, ResolutionFailure> {
     // 1. The same decision the same request would get as a query.
     let envelope = TaskRequestEnvelope {
         operation: asked.operation.to_string(),
         target: asked.target.to_string(),
         justification: asked.justification.to_string(),
     };
-    let approved = crate::broker::pdp_decide(&envelope, identity, policy, now_unix).ok()?;
+    let approved =
+        crate::broker::pdp_decide(&envelope, identity, policy, now_unix).map_err(|denial| {
+            if let crate::broker::BrokerDenied::PolicyDenied { operation } = denial
+                && let Some(op) = crate::broker::parse_operation(&operation)
+            {
+                ResolutionFailure::Policy(op)
+            } else {
+                ResolutionFailure::Other
+            }
+        })?;
     // 2. A name the operator configured, or nothing.
-    let entry = upstreams.iter().find(|e| e.spec().name == asked.target)?;
+    let entry = upstreams
+        .iter()
+        .find(|e| e.spec().name == asked.target)
+        .ok_or(ResolutionFailure::Other)?;
     // 2b. The label must be what the call DOES, by the operator's table for
     //     this upstream (#3210, #3229). An unclassified write to a forge is
     //     refused here, and so is a frame whose label is weaker than the call.
     if !label_matches_effect(asked, entry) {
-        return None;
+        return Err(ResolutionFailure::Other);
     }
     // 2c. The operator's `paths`, when it listed any: exactly those.
     if !entry.admits_path(asked.path) {
-        return None;
+        return Err(ResolutionFailure::Other);
     }
     // 3. The path may pick a resource under the base. It may not pick the base,
     //    and a query may not carry a credential (one rule, shared with the
     //    guest: `url_for_request`).
-    let url = entry.spec().url_for_request(asked.path, asked.query)?;
-    Some(Resolved {
+    let url = entry
+        .spec()
+        .url_for_request(asked.path, asked.query)
+        .ok_or(ResolutionFailure::Other)?;
+    Ok(Resolved {
         approved,
         entry,
         url,
@@ -764,7 +795,7 @@ where
     if crate::host_decide::PodPolicy::available(ctx.host_policy).is_err() {
         return refused("host policy unavailable");
     }
-    let Some(resolved) = resolve(
+    let resolved = match resolve(
         &Asked {
             operation: &req.operation,
             target: &req.target,
@@ -777,8 +808,13 @@ where
         ctx.policy,
         ctx.upstreams,
         now_unix,
-    ) else {
-        return refused("not permitted");
+    ) {
+        Ok(resolved) => resolved,
+        Err(denial) => {
+            let reply = refused("not permitted");
+            denial.observe_refusal(ctx.egress, !reply.granted);
+            return reply;
+        }
     };
     // 3b. A push names only the refs the operator allows, read from the
     //     frame's own bytes before anything is claimed, charged or sent.
@@ -833,6 +869,7 @@ where
         Ok(charge) => charge,
         Err(refusal) => {
             ctx.ledger.release(&req.idempotency_key);
+            ctx.egress.observe_ceiling_refusal(refusal, &req.operation);
             return refused(&refusal.to_string());
         }
     };
@@ -880,7 +917,7 @@ where
     }
     // Waiting for a window can outlive the credential grant. Recheck the same
     // immutable request inputs before retrieving or minting a credential.
-    let Some(resolved) = resolve(
+    let Ok(resolved) = resolve(
         &Asked {
             operation: &req.operation,
             target: &req.target,

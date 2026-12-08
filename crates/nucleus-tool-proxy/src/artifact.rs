@@ -6,6 +6,7 @@ use axum::body::Body;
 use axum::response::Response;
 use axum::{Json, extract::State};
 use nucleus_ifc_kernel::discharge::PreflightResult;
+use portcullis_effects::runtime::ToolResponseOutput;
 use serde::Deserialize;
 use std::collections::BTreeMap;
 
@@ -67,6 +68,7 @@ pub(crate) async fn read(
         runtime
             .sandbox()
             .read_bounded(path, request.max_bytes, decision, authority)
+            .map(ToolResponseOutput::from_bytes)
     })
     .await
     .map_err(|e| ApiError::Spec(format!("artifact read task: {e}")))?;
@@ -87,11 +89,11 @@ pub(crate) async fn read(
             extensions: BTreeMap::new(),
         })
         .map_err(|e| ApiError::Spec(format!("artifact audit: {e}")))?;
-    let bytes = result?;
+    let bytes = result?.into_data();
     // Build outputs are untrusted data even though the runtime collected them.
-    crate::ingest::http_observe_flow(&state, NodeKind::ToolResponse, &bytes).await;
+    crate::ingest::http_observe_flow(&state, NodeKind::ToolResponse, bytes.inner()).await;
     Response::builder()
         .header("content-type", "application/octet-stream")
-        .body(Body::from(bytes))
+        .body(Body::from(bytes.into_inner()))
         .map_err(|e| ApiError::Spec(e.to_string()))
 }
