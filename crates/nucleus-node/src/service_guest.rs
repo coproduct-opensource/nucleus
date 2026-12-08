@@ -554,7 +554,6 @@ pub(crate) async fn start_ingress(
 
 /// What a supervisor needs from a launcher. The real one (stage 2) is the Firecracker launch
 /// path; tests drive a fake.
-#[allow(async_fn_in_trait)]
 pub trait ServiceLauncher {
     /// Launch one life of the service and wait for it to end.
     async fn run_once(&self, plan: &ServicePlan) -> ExitKind;

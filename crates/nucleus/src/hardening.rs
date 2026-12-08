@@ -181,17 +181,42 @@
 //! layer would grant it. A non-root container image is unchanged: it refuses
 //! every child already (`UnsandboxedNotOptedIn`).
 //!
+//! # A private user and network namespace (#3528)
+//!
+//! A workload whose spec asks for `private_user_network { inner_uid, loopback }`
+//! is placed by [`ChildConfinement::placed`], the one place that posture is
+//! made, and only on top of a dropped, denylist-filtered posture whose spawn
+//! makes the workload's own PID namespace ([`PidNamespace::Own`], the guest):
+//!
+//! | base posture | PID namespace | kernel offers user namespaces | `private_user_network` |
+//! |---|---|---|---|
+//! | `DropTo`, workload denylist | own | yes | **placed** |
+//! | `DropTo`, workload denylist | own | no | refused ([`NucleusError::WorkloadNamespaceUnavailable`]) |
+//! | `DropTo`, workload denylist | shared (host tiers) | any | refused |
+//! | any other (bare tier, `Restricted`, `Isolated`) | any | any | refused |
+//!
+//! The PID and mount namespaces come first, made by root; the user and network
+//! namespaces last, made by the workload once dropped, and mapped by the
+//! namespace's init (`hardening/pidns.rs`, `hardening/pidns/user_network.rs`).
+//! The receipt's [`Hardened::namespace`] is read off the same [`Isolation`]
+//! the hook runs. Why this order, and what each receipt then claims, is
+//! `docs/findings/workload-user-network-namespace.md`.
+//!
 //! [`apply`]: ChildConfinement::apply
 
 use std::path::Path;
 
+use nucleus_spec::{AdmittedNamespace, NamespaceEnforcement};
 use portcullis::SeccompPolicy;
+
+pub use nucleus_spec::NamespaceSetup;
 
 use crate::command::ContainmentMode;
 use crate::error::{NucleusError, Result};
 
 // The parent half of a pinned exec (#2907). No `unsafe`: the descriptor is
 // placed through `rustix`, and the child's `execveat` is in `imp`'s block.
+mod bind;
 #[cfg(target_os = "linux")]
 mod exec_pin;
 mod landlock;
@@ -201,6 +226,7 @@ mod rlimit;
 mod seccomp;
 mod workspace;
 
+pub use bind::{BindRefused, WorkspaceBind};
 pub use landlock::{LandlockSupport, MIN_LANDLOCK_ABI};
 pub use pidns::PidNamespace;
 pub use rlimit::{AppliedRlimits, RlimitPolicy, RlimitVector};
@@ -230,6 +256,10 @@ pub struct ChildConfinement {
     kernel: LandlockSupport,
 }
 
+// The bind's two fixed path buffers (`bind::PATH_CAP`) make one variant large on
+// purpose: the forked init reads them with no allocation, so the posture is a
+// `Copy` value and cannot box them.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Posture {
     /// The child is a plain host process at the runtime's uid, and can read
@@ -242,6 +272,19 @@ enum Posture {
     Restricted(SyscallFilter),
     /// Drop to this uid (and gid), then self-restrict.
     DropTo(u32, SyscallFilter, FilesystemConfinement),
+    /// A `DropTo` under the workload denylist whose spawn makes a PID
+    /// namespace, with a private user and network namespace inside it:
+    /// `inner_uid` mapped onto `uid`, `lo` raised iff `loopback`. Made only by
+    /// [`ChildConfinement::placed`] (module docs).
+    DropToUserNetwork {
+        uid: u32,
+        filesystem: FilesystemConfinement,
+        inner_uid: u32,
+        loopback: bool,
+        /// The read-only workspace bind the init makes before it forks the
+        /// workload ([`ChildConfinement::bound`]); `None` until one is asked.
+        bind: Option<WorkspaceBind>,
+    },
     /// A host service the runtime starts for one pod (the egress proxy, ADR
     /// 0015 §7): enter a fresh, empty network namespace, THEN drop to `uid`
     /// and `gid`, then self-restrict under the workload denylist. The drop is
@@ -254,6 +297,8 @@ enum Posture {
 /// What the hook does before it restricts: nothing, or enter a fresh network
 /// namespace and drop to a uid/gid. Two named cases, not an `Option` (ADR
 /// 0007 B-2).
+// Large on purpose, as `Posture`: the bind's buffers are read after the fork.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Isolation {
     /// The uid, if it changes, was dropped by std before the hook.
@@ -262,6 +307,134 @@ enum Isolation {
     NetnsThenDrop { uid: u32, gid: u32 },
     /// The workload's own PID namespace, then the drop (#3344, `pidns.rs`).
     PidnsThenDrop { uid: u32, gid: u32 },
+    /// The workload's own PID namespace, the drop, and only then a private
+    /// user and network namespace mapping `inner_uid` onto `uid`, mapped by
+    /// the namespace's init (`pidns/user_network.rs`). The one isolation that
+    /// carries a map, and it has no shared-PID form.
+    PidnsThenUserNetwork {
+        uid: u32,
+        gid: u32,
+        inner_uid: u32,
+        loopback: bool,
+        /// The read-only bind the init makes in its private mount namespace
+        /// before it forks the workload (`bind.rs`).
+        bind: Option<WorkspaceBind>,
+    },
+}
+
+impl Isolation {
+    /// The read-only bind the hook makes: the launch receipt's `bind=`, read
+    /// off the value the hook runs (ADR 0007 G-1).
+    fn workspace_bind(self) -> Option<WorkspaceBind> {
+        match self {
+            Self::PidnsThenUserNetwork {
+                uid: _,
+                gid: _,
+                inner_uid: _,
+                loopback: _,
+                bind,
+            } => bind,
+            Self::None
+            | Self::NetnsThenDrop { uid: _, gid: _ }
+            | Self::PidnsThenDrop { uid: _, gid: _ } => None,
+        }
+    }
+
+    /// What the hook does to the child's PID namespace: the launch receipt's
+    /// `pids=`.
+    fn pids(self) -> PidNamespace {
+        match self {
+            Self::PidnsThenDrop { uid: _, gid: _ }
+            | Self::PidnsThenUserNetwork {
+                uid: _,
+                gid: _,
+                inner_uid: _,
+                loopback: _,
+                bind: _,
+            } => PidNamespace::Own,
+            Self::None | Self::NetnsThenDrop { uid: _, gid: _ } => PidNamespace::Shared,
+        }
+    }
+
+    /// What the hook does to the child's user and network namespaces: the
+    /// launch receipt's `ns=` and the signed claim's `namespace`. Read off
+    /// the value the hook runs, so the record and the effect are one fact
+    /// (ADR 0007 G-1).
+    fn namespace(self) -> NamespaceSetup {
+        match self {
+            Self::None | Self::PidnsThenDrop { uid: _, gid: _ } => NamespaceSetup::Runtime {},
+            Self::NetnsThenDrop { uid: _, gid: _ } => NamespaceSetup::PrivateNetwork {},
+            Self::PidnsThenUserNetwork {
+                uid,
+                gid: _,
+                inner_uid,
+                loopback,
+                bind: _,
+            } => NamespaceSetup::PrivateUserNetwork {
+                outer_uid: uid,
+                inner_uid,
+                loopback,
+            },
+        }
+    }
+}
+
+/// Whether this kernel lets an unprivileged process make a user namespace, as
+/// far as its sysctls say (#3528). Read before a spawn so the common refusal
+/// is named at admission; the hook is still the control, and an LSM that
+/// refuses later (Ubuntu's `apparmor_restrict_unprivileged_userns`) fails the
+/// spawn there.
+///
+/// Two named cases, not a `bool` (ADR 0007 A), and no `Default` (B-1).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UserNamespaces {
+    /// `user.max_user_namespaces` is above 0, and no distribution switch
+    /// turns unprivileged ones off.
+    Available,
+    /// Why not.
+    Unavailable {
+        /// What the probe read.
+        reason: &'static str,
+    },
+}
+
+impl UserNamespaces {
+    /// Read this kernel's answer.
+    #[must_use]
+    pub fn probe() -> Self {
+        #[cfg(target_os = "linux")]
+        {
+            let read = |path: &str| std::fs::read_to_string(path).map(|s| s.trim().to_owned());
+            match read("/proc/sys/user/max_user_namespaces").as_deref() {
+                Err(_) => Self::Unavailable {
+                    reason: "no /proc/sys/user/max_user_namespaces: a kernel without user namespaces",
+                },
+                Ok(limit) if !limit.parse::<u64>().is_ok_and(|n| n > 0) => Self::Unavailable {
+                    reason: "user.max_user_namespaces is 0 or unreadable",
+                },
+                Ok(_) => match (
+                    read("/proc/sys/kernel/unprivileged_userns_clone").as_deref(),
+                    read("/proc/sys/kernel/apparmor_restrict_unprivileged_userns").as_deref(),
+                ) {
+                    (Ok("0"), _) => Self::Unavailable {
+                        reason: "kernel.unprivileged_userns_clone is 0",
+                    },
+                    // The `unshare` succeeds, and AppArmor then denies the
+                    // new namespace the capabilities its setup needs.
+                    (_, Ok("1")) => Self::Unavailable {
+                        reason: "kernel.apparmor_restrict_unprivileged_userns is 1",
+                    },
+                    (Ok(_) | Err(_), Ok(_) | Err(_)) => Self::Available,
+                },
+            }
+        }
+        #[cfg(not(target_os = "linux"))]
+        {
+            Self::Unavailable {
+                reason: "user namespaces exist only on Linux",
+            }
+        }
+    }
 }
 
 /// How a confined child's filesystem is held (#2696 P3c). Decided per
@@ -645,11 +818,210 @@ impl ChildConfinement {
         }
     }
 
+    /// Which namespace placements a workload under this confinement, spawned
+    /// with `pids`, can be given: what the tool-proxy hands
+    /// `WorkloadNamespace::admit`. Decided by the same rule
+    /// [`Self::placed`] applies (ADR 0007 G-1).
+    #[must_use]
+    pub fn namespace_enforcement(&self, pids: PidNamespace) -> NamespaceEnforcement {
+        match self.user_network_base(pids, UserNamespaces::probe()) {
+            Ok(_) => NamespaceEnforcement::PrivateUserNetwork,
+            Err(_) => NamespaceEnforcement::RuntimeOnly,
+        }
+    }
+
+    /// Place a workload where its admission said (#3528): unchanged for
+    /// runtime placement, or a private user and network namespace inside the
+    /// workload's own PID namespace. The one constructor of that posture.
+    ///
+    /// # Errors
+    /// [`NucleusError::WorkloadNamespaceUnavailable`] when this confinement
+    /// cannot make the admitted placement true (module docs' table), or when
+    /// the admitted outer uid is not the uid this workload drops to.
+    pub fn placed(self, admitted: AdmittedNamespace, pids: PidNamespace) -> Result<Self> {
+        self.place(admitted.setup(), pids, UserNamespaces::probe())
+    }
+
+    /// [`Self::placed`], with the kernel's answer as an input so every row is
+    /// testable anywhere.
+    pub(crate) fn place(
+        self,
+        setup: NamespaceSetup,
+        pids: PidNamespace,
+        userns: UserNamespaces,
+    ) -> Result<Self> {
+        match setup {
+            NamespaceSetup::Runtime {} => Ok(self),
+            NamespaceSetup::PrivateUserNetwork {
+                outer_uid,
+                inner_uid,
+                loopback,
+            } => {
+                let (uid, filesystem) = self.user_network_base(pids, userns)?;
+                if uid != outer_uid {
+                    return Err(NucleusError::WorkloadNamespaceUnavailable {
+                        reason: format!(
+                            "the admitted outer uid {outer_uid} is not the uid this workload \
+                             drops to ({uid})"
+                        ),
+                    });
+                }
+                Ok(Self {
+                    posture: Posture::DropToUserNetwork {
+                        uid,
+                        filesystem,
+                        inner_uid,
+                        loopback,
+                        bind: None,
+                    },
+                    kernel: self.kernel,
+                })
+            }
+            NamespaceSetup::Unrecorded {} | NamespaceSetup::PrivateNetwork {} => {
+                Err(NucleusError::WorkloadNamespaceUnavailable {
+                    reason: format!("{setup:?} is not a workload placement"),
+                })
+            }
+        }
+    }
+
+    /// Whether this confinement takes a workspace bind, asked before anything
+    /// is compiled or read: only a workload already [`placed`](Self::placed) in
+    /// a private user and network namespace does. That placement is the one
+    /// whose spawn makes the workload's own PID and mount namespaces with the
+    /// init still root; a bind under runtime placement is refused by name
+    /// (owner decision, 2026-12-02), never made in a namespace the receipt
+    /// does not describe. The one rule [`Self::bound`] applies too.
+    ///
+    /// # Errors
+    /// [`NucleusError::WorkloadNamespaceUnavailable`] for any other posture,
+    /// or when a bind is already set.
+    pub fn accepts_bind(&self) -> Result<()> {
+        let refused = |reason: &str| NucleusError::WorkloadNamespaceUnavailable {
+            reason: reason.to_owned(),
+        };
+        match self.posture {
+            Posture::DropToUserNetwork {
+                uid: _,
+                filesystem: _,
+                inner_uid: _,
+                loopback: _,
+                bind: None,
+            } => Ok(()),
+            Posture::DropToUserNetwork {
+                uid: _,
+                filesystem: _,
+                inner_uid: _,
+                loopback: _,
+                bind: Some(_),
+            } => Err(refused("the workload already has a workspace bind")),
+            Posture::Unsandboxed
+            | Posture::Restricted(_)
+            | Posture::DropTo(..)
+            | Posture::Isolated { uid: _, gid: _ } => Err(refused(
+                "a workspace bind is made only for a workload placed in a private user and \
+                 network namespace (its own PID and mount namespaces, with a root init); \
+                 runtime placement takes none",
+            )),
+        }
+    }
+
+    /// Add the read-only workspace bind the init makes before it forks the
+    /// workload (`bind.rs`), where [`Self::accepts_bind`] says one is taken.
+    ///
+    /// # Errors
+    /// What [`Self::accepts_bind`] refuses.
+    pub fn bound(self, bind: WorkspaceBind) -> Result<Self> {
+        self.accepts_bind()?;
+        match self.posture {
+            Posture::DropToUserNetwork {
+                uid,
+                filesystem,
+                inner_uid,
+                loopback,
+                bind: _,
+            } => Ok(Self {
+                posture: Posture::DropToUserNetwork {
+                    uid,
+                    filesystem,
+                    inner_uid,
+                    loopback,
+                    bind: Some(bind),
+                },
+                kernel: self.kernel,
+            }),
+            Posture::Unsandboxed
+            | Posture::Restricted(_)
+            | Posture::DropTo(..)
+            | Posture::Isolated { uid: _, gid: _ } => {
+                Err(NucleusError::WorkloadNamespaceUnavailable {
+                    reason: "a workspace bind needs a private user and network placement"
+                        .to_owned(),
+                })
+            }
+        }
+    }
+
+    /// The ONE rule for "can this workload get a private user and network
+    /// namespace": a dropped posture under the workload denylist, spawned in
+    /// its own PID namespace, on a kernel that offers user namespaces.
+    /// Exhaustive over postures, no `_` arm (ADR 0007 B-3).
+    fn user_network_base(
+        &self,
+        pids: PidNamespace,
+        userns: UserNamespaces,
+    ) -> Result<(u32, FilesystemConfinement)> {
+        let refused = |reason: &str| NucleusError::WorkloadNamespaceUnavailable {
+            reason: reason.to_owned(),
+        };
+        let (uid, filesystem) = match self.posture {
+            Posture::DropTo(uid, SyscallFilter::WorkloadDenylist, filesystem) => (uid, filesystem),
+            Posture::DropTo(_, SyscallFilter::Unfiltered, _) | Posture::Unsandboxed => {
+                return Err(refused(
+                    "the bare tier installs no syscall filter, so nothing would keep the \
+                     workload from making namespaces of its own",
+                ));
+            }
+            Posture::Restricted(_) => {
+                return Err(refused(
+                    "a workload that keeps the runtime's uid cannot be given a user namespace \
+                     of its own",
+                ));
+            }
+            Posture::Isolated { uid: _, gid: _ } => {
+                return Err(refused("a host service is not a workload"));
+            }
+            Posture::DropToUserNetwork {
+                uid: _,
+                filesystem: _,
+                inner_uid: _,
+                loopback: _,
+                bind: _,
+            } => return Err(refused("the workload is already placed")),
+        };
+        match (pids, userns) {
+            (PidNamespace::Own, UserNamespaces::Available) => Ok((uid, filesystem)),
+            (PidNamespace::Shared, _) => Err(refused(
+                "the workload does not get its own PID namespace here, and its namespace's init \
+                 is what writes the map",
+            )),
+            (PidNamespace::Own, UserNamespaces::Unavailable { reason }) => Err(refused(reason)),
+        }
+    }
+
     /// Who the child runs as, relative to the runtime.
     #[must_use]
     pub fn child_uid(&self) -> ChildUid {
         match self.posture {
-            Posture::DropTo(uid, ..) | Posture::Isolated { uid, gid: _ } => ChildUid::Distinct(uid),
+            Posture::DropTo(uid, ..)
+            | Posture::Isolated { uid, gid: _ }
+            | Posture::DropToUserNetwork {
+                uid,
+                filesystem: _,
+                inner_uid: _,
+                loopback: _,
+                bind: _,
+            } => ChildUid::Distinct(uid),
             Posture::Unsandboxed | Posture::Restricted(_) => ChildUid::SharedWithRuntime,
         }
     }
@@ -660,7 +1032,14 @@ impl ChildConfinement {
         match self.posture {
             Posture::Unsandboxed => SyscallFilter::Unfiltered,
             Posture::Restricted(filter) | Posture::DropTo(_, filter, _) => filter,
-            Posture::Isolated { uid: _, gid: _ } => SyscallFilter::WorkloadDenylist,
+            Posture::Isolated { uid: _, gid: _ }
+            | Posture::DropToUserNetwork {
+                uid: _,
+                filesystem: _,
+                inner_uid: _,
+                loopback: _,
+                bind: _,
+            } => SyscallFilter::WorkloadDenylist,
         }
     }
 
@@ -668,7 +1047,14 @@ impl ChildConfinement {
     #[must_use]
     pub fn filesystem(&self) -> FilesystemConfinement {
         match self.posture {
-            Posture::DropTo(_, _, fs) => fs,
+            Posture::DropTo(_, _, fs)
+            | Posture::DropToUserNetwork {
+                uid: _,
+                filesystem: fs,
+                inner_uid: _,
+                loopback: _,
+                bind: _,
+            } => fs,
             Posture::Unsandboxed
             | Posture::Restricted(_)
             | Posture::Isolated { uid: _, gid: _ } => FilesystemConfinement::NotApplied,
@@ -760,9 +1146,10 @@ impl ChildConfinement {
     pub fn is_unsandboxed(&self) -> bool {
         match self.posture {
             Posture::Unsandboxed => true,
-            Posture::Restricted(_) | Posture::DropTo(..) | Posture::Isolated { uid: _, gid: _ } => {
-                false
-            }
+            Posture::Restricted(_)
+            | Posture::DropTo(..)
+            | Posture::Isolated { uid: _, gid: _ }
+            | Posture::DropToUserNetwork { .. } => false,
         }
     }
 
@@ -770,9 +1157,10 @@ impl ChildConfinement {
     #[must_use]
     pub fn restricts(&self) -> bool {
         match self.posture {
-            Posture::Restricted(_) | Posture::DropTo(..) | Posture::Isolated { uid: _, gid: _ } => {
-                true
-            }
+            Posture::Restricted(_)
+            | Posture::DropTo(..)
+            | Posture::Isolated { uid: _, gid: _ }
+            | Posture::DropToUserNetwork { .. } => true,
             Posture::Unsandboxed => false,
         }
     }
@@ -783,9 +1171,10 @@ impl ChildConfinement {
     #[must_use]
     pub fn closes_inherited_fds(&self) -> bool {
         match self.posture {
-            Posture::Restricted(_) | Posture::DropTo(..) | Posture::Isolated { uid: _, gid: _ } => {
-                true
-            }
+            Posture::Restricted(_)
+            | Posture::DropTo(..)
+            | Posture::Isolated { uid: _, gid: _ }
+            | Posture::DropToUserNetwork { .. } => true,
             Posture::Unsandboxed => cfg!(target_os = "linux"),
         }
     }
@@ -916,6 +1305,40 @@ impl ChildConfinement {
                 rlimits,
                 syscalls,
             ),
+            // `placed` made this posture only for a spawn in its own PID
+            // namespace, whose init writes the map: there is no shared-PID
+            // form, so a caller that asks for one is refused, not degraded.
+            Posture::DropToUserNetwork {
+                uid,
+                filesystem,
+                inner_uid,
+                loopback,
+                bind,
+            } => match pids {
+                PidNamespace::Own => Self::restrict(
+                    cmd,
+                    Isolation::PidnsThenUserNetwork {
+                        uid,
+                        gid: uid,
+                        inner_uid,
+                        loopback,
+                        bind,
+                    },
+                    SyscallFilter::WorkloadDenylist,
+                    filesystem,
+                    layer,
+                    rlimits,
+                    syscalls,
+                ),
+                PidNamespace::Shared => {
+                    tracing::error!(
+                        "refusing the spawn: a private user and network namespace is made only \
+                         inside the workload's own PID namespace"
+                    );
+                    refuse(cmd);
+                    SpawnHardening::Unhardened(Unhardened::Refused)
+                }
+            },
         }
     }
 
@@ -939,16 +1362,18 @@ impl ChildConfinement {
             SyscallFilter::Unfiltered => InstalledFilter::Unfiltered,
         };
         let workspace = layer.hold();
-        let pids = match isolation {
-            Isolation::PidnsThenDrop { uid: _, gid: _ } => PidNamespace::Own,
-            Isolation::None | Isolation::NetnsThenDrop { uid: _, gid: _ } => PidNamespace::Shared,
-        };
+        // Both read off the `isolation` the hook runs (ADR 0007 G-1).
+        let pids = isolation.pids();
+        let namespace = isolation.namespace();
+        let workspace_bind = isolation.workspace_bind();
         match imp::install(cmd, isolation, filter, filesystem, layer, rlimits, syscalls) {
             Hook::Installed => SpawnHardening::Hardened(Hardened {
                 rlimits,
                 syscalls: installed,
                 workspace,
                 pids,
+                namespace,
+                workspace_bind,
             }),
             Hook::NoneOnThisPlatform => {
                 SpawnHardening::Unhardened(Unhardened::NoHookOnThisPlatform)
@@ -981,6 +1406,8 @@ impl ChildConfinement {
 /// minted only by [`ChildConfinement::apply`] when it installed the hook, so
 /// the bare tier — or a platform with no hook — cannot claim it. Before this,
 /// the receipt carried a `bool` the caller computed beside the spawn.
+// Large on purpose, as `Posture`: `Hardened` carries the posture by value.
+#[allow(clippy::large_enum_variant)]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum SpawnHardening {
@@ -1018,6 +1445,33 @@ impl SpawnHardening {
             Self::Unhardened(Unhardened::Refused) => "refused".to_string(),
         }
     }
+
+    /// What the spawn does to the child's user and network namespaces, read
+    /// off what [`ChildConfinement::apply`] installed (#3528). Without a hook
+    /// nothing moves the child, so it keeps the runtime's; `Refused` never
+    /// starts a child, so never reaches a receipt.
+    #[must_use]
+    pub fn namespace(&self) -> NamespaceSetup {
+        match self {
+            Self::Hardened(h) => h.namespace,
+            Self::Unhardened(
+                Unhardened::DeclaredBareTier
+                | Unhardened::NoHookOnThisPlatform
+                | Unhardened::BareTierWorkspaceReadOnly { abi: _ }
+                | Unhardened::Refused,
+            ) => NamespaceSetup::Runtime {},
+        }
+    }
+
+    /// The read-only workspace bind the init made before it forked the
+    /// workload (the launch receipt's `bind=`). Without a hook nothing binds.
+    #[must_use]
+    pub fn workspace_bind(&self) -> Option<WorkspaceBind> {
+        match self {
+            Self::Hardened(h) => h.workspace_bind,
+            Self::Unhardened(_) => None,
+        }
+    }
 }
 
 /// The evidence that the confinement hook was installed, with which limits
@@ -1031,9 +1485,22 @@ pub struct Hardened {
     workspace: WorkspaceHold,
     /// Whether the hook made the child a PID namespace (#3344).
     pids: PidNamespace,
+    /// What the hook did to the child's user and network namespaces (#3528).
+    namespace: NamespaceSetup,
+    /// The read-only workspace bind the init made before the workload, if
+    /// the spawn asked for one: the launch receipt's `bind=`.
+    workspace_bind: Option<WorkspaceBind>,
 }
 
 impl Hardened {
+    /// What the hook does to the child's user and network namespaces
+    /// (#3528): the launch receipt's `ns=` and, through the supervisor's
+    /// observation, the signed claim's `namespace`.
+    #[must_use]
+    pub fn namespace(&self) -> NamespaceSetup {
+        self.namespace
+    }
+
     /// How the hook holds the child's workspace (#2907).
     #[must_use]
     pub fn workspace(&self) -> WorkspaceHold {
@@ -1265,431 +1732,7 @@ mod hook {
 // `close_range`/`prctl`/`setrlimit`, which must be async-signal-safe. One
 // `unsafe` block: the syscall sequence. The hook install is `hook::pre_exec`.
 #[allow(unsafe_code)]
-mod imp {
-    use std::io;
-
-    use portcullis::{SeccompPolicy, SyscallClass};
-
-    use super::exec_pin::PinnedExec;
-    use super::landlock::Ruleset;
-    use super::seccomp::Program;
-    pub(super) use super::uid::{chown, drop_to, runtime_uid};
-    use super::{
-        AppliedRlimits, FilesystemConfinement, Hook, Isolation, RlimitVector, SyscallFilter,
-        WriteLayer,
-    };
-
-    // `setrlimit` takes `__rlimit_resource_t` on glibc but plain `c_int` on
-    // musl (the guest rootfs).
-    #[cfg(target_env = "gnu")]
-    type RlimitResource = libc::__rlimit_resource_t;
-    #[cfg(not(target_env = "gnu"))]
-    type RlimitResource = libc::c_int;
-
-    /// The limits as the hook sets them: plain scalars, computed in the parent
-    /// so the child neither decides nor allocates.
-    type HookLimits = [(RlimitResource, libc::rlim_t); 4];
-
-    /// The four `setrlimit` calls `applied` asks for. Each `u64` is assigned
-    /// to `rlim_t` without a conversion, which compiles only where `rlim_t` is
-    /// 64 bits (every target the runtime ships); a narrower `rlim_t` would be
-    /// a compile error, never a truncation to `RLIM_INFINITY`.
-    ///
-    /// `RLIMIT_NPROC` counts tasks per REAL UID (per user namespace since
-    /// Linux 5.14), not per process tree. It bounds one workload only because
-    /// the uid is that workload's alone, and that holds on one path:
-    /// * In a microVM guest every child of the tool-proxy (the workload and
-    ///   every `/v1/run` command) drops to `DEFAULT_CHILD_UID`, and the guest
-    ///   kernel runs one pod, so the bound is per pod. The syscall filter
-    ///   refuses new user namespaces, so the child cannot move to a fresh
-    ///   count.
-    /// * On a root host runtime every pod's children drop to the same
-    ///   `DEFAULT_CHILD_UID`, so the 512 tasks are shared across pods and
-    ///   with anything else running as that uid.
-    /// * A `Restricted` child (`HostHardened`, non-root runtime) keeps the
-    ///   runtime's uid, so the count includes every process of that user.
-    fn hook_limits(applied: AppliedRlimits) -> HookLimits {
-        let RlimitVector {
-            nproc,
-            nofile,
-            fsize_bytes,
-            cpu_seconds,
-        } = applied.limits();
-        [
-            (libc::RLIMIT_NPROC, nproc),
-            (libc::RLIMIT_NOFILE, nofile),
-            (libc::RLIMIT_FSIZE, fsize_bytes),
-            (libc::RLIMIT_CPU, cpu_seconds),
-        ]
-        .map(|(resource, max)| (resource as RlimitResource, max))
-    }
-
-    /// `CLOSE_RANGE_CLOEXEC` from uapi `linux/close_range.h` (kernel ≥ 5.11).
-    /// Local because the `libc` crate's binding varies by target.
-    const CLOSE_RANGE_CLOEXEC: libc::c_long = 1 << 2;
-
-    /// The syscall filter as the hook sees it: decided AND compiled in the
-    /// parent, so the child neither decides nor allocates. Three cases, not an
-    /// `Option` (ADR 0007 A-1, B-2): "the filter could not be built" is a
-    /// refusal, not "no filter".
-    enum Seccomp {
-        /// `SyscallFilter::Unfiltered`.
-        NotRequested,
-        /// The compiled denylist, installed after `no_new_privs`.
-        Install(Program),
-        /// The denylist was required and could not be compiled, so the spawn
-        /// fails. The reason was logged in the parent.
-        Refuse,
-    }
-
-    /// The Landlock ruleset as the hook sees it: decided AND compiled in the
-    /// parent. Three cases for the same reason as [`Seccomp`].
-    enum Landlock {
-        /// `FilesystemConfinement::Waived` or `NotApplied`.
-        NotRequested,
-        /// The compiled ruleset, applied after `no_new_privs`.
-        Restrict(Ruleset),
-        /// The ruleset was required and could not be compiled, so the spawn
-        /// fails. The reason was logged in the parent.
-        Refuse,
-    }
-
-    /// How much of the hook runs. Two named cases rather than an `Option`
-    /// of limits (ADR 0007 B-2).
-    enum Restrict<'a> {
-        /// Every step: `no_new_privs`, these limits, Landlock, the filter.
-        Full(&'a HookLimits),
-        /// The descriptor sweep only (the declared bare tier, #3461).
-        SweepOnly,
-    }
-
-    /// Who execs the child once the hook is done (#2907). Two named cases
-    /// rather than an `Option` (ADR 0007 B-2).
-    enum Start {
-        /// std's own `execvp`, after the hook returns.
-        ByStd,
-        /// The policy denies exec: the hook execs through the pin, the one
-        /// exec the filter allows, and returns only its error.
-        Pinned(PinnedExec),
-    }
-
-    /// Runs after fork, after std's stdio `dup2`, uid drop and `chdir`, and
-    /// before exec. MUST be async-signal-safe: raw syscalls only, no
-    /// allocation, no locks. Any `Err` fails the spawn (the child never execs).
-    fn harden_child(
-        isolation: Isolation,
-        seccomp: &mut Seccomp,
-        landlock: &mut Landlock,
-        writes: &mut Landlock,
-        restrict: Restrict<'_>,
-        start: &Start,
-    ) -> io::Result<()> {
-        // SAFETY: every call below is an async-signal-safe libc syscall taking
-        // scalars, a pointer to a fully-initialized local `rlimit`, or (the
-        // pinned `execveat`) pointers into buffers the parent built and the
-        // closure owns; none allocates or takes a lock, satisfying the
-        // `pre_exec` contract.
-        unsafe {
-            // A host service's own network namespace, entered while the
-            // child is still root, and only then the drop (std did not drop:
-            // `Isolated` declares no uid on the command). `setresuid` from
-            // root to a non-root uid clears every capability set, ambient
-            // included, because the hook never sets `SECBIT_KEEP_CAPS`.
-            match isolation {
-                Isolation::None => {}
-                Isolation::NetnsThenDrop { uid, gid } => {
-                    if libc::unshare(libc::CLONE_NEWNET) != 0
-                        || libc::setgroups(0, std::ptr::null()) != 0
-                        || libc::setresgid(gid, gid, gid) != 0
-                        || libc::setresuid(uid, uid, uid) != 0
-                    {
-                        return Err(io::Error::last_os_error());
-                    }
-                }
-                // Returns only in the workload, dropped (`pidns.rs`).
-                Isolation::PidnsThenDrop { uid, gid } => super::pidns::enter(uid, gid)?,
-            }
-            // Mark every fd from 3 up close-on-exec rather than closing it
-            // HERE: std still owns a CLOEXEC status pipe in this window, used
-            // to report a failed later step back to the parent. Closing it now
-            // turned such a failure into `fatal runtime error: assertion
-            // failed: output.write(&bytes).is_ok()` (the run-5 boot).
-            // CLOSE_RANGE_CLOEXEC gives the same post-exec result — nothing
-            // above 2 survives the exec (the runc CVE-2024-21626 shape) —
-            // while leaving the pipe usable until then.
-            //
-            // The raw syscall, not `libc::close_range` (a glibc-only wrapper;
-            // the guest is musl). ENOSYS (pre-5.9) is tolerated: std marks
-            // what it creates CLOEXEC. EINVAL (5.9–5.10: no CLOEXEC flag)
-            // falls back to closing outright. Anything else fails the spawn.
-            if libc::syscall(
-                libc::SYS_close_range,
-                3 as libc::c_long,
-                libc::c_uint::MAX as libc::c_long,
-                CLOSE_RANGE_CLOEXEC,
-            ) != 0
-            {
-                let err = io::Error::last_os_error();
-                match err.raw_os_error() {
-                    Some(libc::ENOSYS) => {}
-                    Some(libc::EINVAL) => {
-                        if libc::syscall(
-                            libc::SYS_close_range,
-                            3 as libc::c_long,
-                            libc::c_uint::MAX as libc::c_long,
-                            0 as libc::c_long,
-                        ) != 0
-                        {
-                            let err = io::Error::last_os_error();
-                            if err.raw_os_error() != Some(libc::ENOSYS) {
-                                return Err(err);
-                            }
-                        }
-                    }
-                    _ => return Err(err),
-                }
-            }
-            // The bare tier stops here: descriptors swept, nothing else.
-            // Under a read-only workspace (#2907) it also installs the write
-            // layer, and nothing else: `restrict_self` sets `no_new_privs`
-            // itself, which an unprivileged `landlock_restrict_self` needs.
-            let limits = match restrict {
-                Restrict::Full(limits) => limits,
-                Restrict::SweepOnly => {
-                    return match writes {
-                        Landlock::NotRequested => Ok(()),
-                        Landlock::Refuse => Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP)),
-                        Landlock::Restrict(ruleset) => ruleset.restrict_self(),
-                    };
-                }
-            };
-            // What any process may do to itself — the uid, if it was to
-            // change, already has.
-            // No new privileges: defeats setuid/file-capability escalation,
-            // and is what lets an unprivileged process install the filter
-            // below (without it the kernel answers EACCES).
-            if libc::prctl(libc::PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0 {
-                return Err(io::Error::last_os_error());
-            }
-            for &(resource, max) in limits {
-                let rl = libc::rlimit {
-                    rlim_cur: max,
-                    rlim_max: max,
-                };
-                if libc::setrlimit(resource, &rl) != 0 {
-                    return Err(io::Error::last_os_error());
-                }
-            }
-            // The filesystem ruleset: after `no_new_privs` (without which an
-            // unprivileged `landlock_restrict_self` is `EPERM`) and before the
-            // syscall filter, so the filter can never stand between the
-            // child and its own restriction.
-            match (landlock, isolation) {
-                (Landlock::NotRequested, _) => {}
-                (Landlock::Refuse, _) => {
-                    return Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP));
-                }
-                // Its own `/proc` is a new procfs the parent's rule is not on.
-                (Landlock::Restrict(ruleset), Isolation::PidnsThenDrop { uid: _, gid: _ }) => {
-                    ruleset.grant_own_proc()?;
-                    ruleset.restrict_self()?;
-                }
-                (
-                    Landlock::Restrict(ruleset),
-                    Isolation::None | Isolation::NetnsThenDrop { uid: _, gid: _ },
-                ) => ruleset.restrict_self()?,
-            }
-            // The write layer (#2907), a second Landlock domain over the
-            // first: the two intersect, so a read-only workspace stays
-            // readable through the layout and is written by nothing.
-            match writes {
-                Landlock::NotRequested => {}
-                Landlock::Refuse => return Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP)),
-                Landlock::Restrict(ruleset) => ruleset.restrict_self()?,
-            }
-            // The syscall filter, LAST: after the uid drop (std did it before
-            // this hook ran) and after `no_new_privs`. `fprog` borrows the
-            // parent-compiled instructions, and `ErrorKind` errors do not
-            // allocate.
-            match seccomp {
-                Seccomp::NotRequested => {}
-                Seccomp::Refuse => return Err(io::Error::from_raw_os_error(libc::EOPNOTSUPP)),
-                Seccomp::Install(program) => {
-                    let fprog = program.fprog();
-                    if libc::prctl(
-                        libc::PR_SET_SECCOMP,
-                        libc::SECCOMP_MODE_FILTER,
-                        &raw const fprog,
-                    ) != 0
-                    {
-                        return Err(io::Error::last_os_error());
-                    }
-                }
-            }
-            // Under the filter now. A policy that denies exec allows exactly
-            // the pinned `execveat`, which does not return on success: its
-            // descriptor and the NUL-terminated argv/envp arrays (addresses
-            // of `CString`s the pin keeps alive; `usize` and a pointer share
-            // one layout) were built in the parent, and the kernel only reads
-            // them (#2907).
-            match start {
-                Start::ByStd => {}
-                Start::Pinned(pinned) => {
-                    let (fd, argv, envp) = pinned.execveat_args();
-                    libc::syscall(
-                        libc::SYS_execveat,
-                        libc::c_long::from(fd),
-                        c"".as_ptr(),
-                        argv,
-                        envp,
-                        libc::c_long::from(libc::AT_EMPTY_PATH),
-                    );
-                    return Err(io::Error::last_os_error());
-                }
-            }
-        }
-        Ok(())
-    }
-
-    /// Install the self-restriction hook, with `filter` (the denylist plus
-    /// `syscalls`' classes) and the filesystem ruleset compiled, `rlimits`
-    /// converted and any exec pin opened here, in the parent.
-    pub(super) fn install(
-        cmd: &mut std::process::Command,
-        isolation: Isolation,
-        filter: SyscallFilter,
-        filesystem: FilesystemConfinement,
-        layer: WriteLayer<'_>,
-        rlimits: AppliedRlimits,
-        syscalls: SeccompPolicy,
-    ) -> Hook {
-        let limits = hook_limits(rlimits);
-        let mut writes = write_layer(layer);
-        let mut landlock = match filesystem {
-            FilesystemConfinement::NotApplied | FilesystemConfinement::Waived { .. } => {
-                Landlock::NotRequested
-            }
-            FilesystemConfinement::Landlock { abi } => match Ruleset::compile(abi) {
-                Ok(ruleset) => Landlock::Restrict(ruleset),
-                Err(e) => {
-                    tracing::error!(
-                        path = %e.path.display(),
-                        error = %e.error,
-                        abi,
-                        "the Landlock ruleset could not be compiled; refusing the confined spawn"
-                    );
-                    Landlock::Refuse
-                }
-            },
-        };
-        let (mut seccomp, start) = match filter {
-            SyscallFilter::Unfiltered => (Seccomp::NotRequested, Start::ByStd),
-            SyscallFilter::WorkloadDenylist => {
-                match compile(cmd, syscalls, rlimits.limits().nofile) {
-                    Ok((program, start)) => (Seccomp::Install(program), start),
-                    Err(error) => {
-                        tracing::error!(
-                            %error,
-                            derived = %syscalls.canonical(),
-                            "the workload syscall filter could not be built; refusing the confined spawn"
-                        );
-                        (Seccomp::Refuse, Start::ByStd)
-                    }
-                }
-            }
-        };
-        super::hook::pre_exec(cmd, move || {
-            harden_child(
-                isolation,
-                &mut seccomp,
-                &mut landlock,
-                &mut writes,
-                Restrict::Full(&limits),
-                &start,
-            )
-        });
-        Hook::Installed
-    }
-
-    /// The write layer (#2907), compiled in the parent. A layer that cannot
-    /// be compiled refuses the spawn; the reason is logged here and named by
-    /// `preflight_filesystem`.
-    fn write_layer(layer: WriteLayer<'_>) -> Landlock {
-        match layer {
-            WriteLayer::None => Landlock::NotRequested,
-            WriteLayer::ReadOnly { abi, workspace } => {
-                match Ruleset::compile_write_scope(abi, workspace) {
-                    Ok(ruleset) => Landlock::Restrict(ruleset),
-                    Err(e) => {
-                        tracing::error!(
-                            path = %e.path.display(),
-                            error = %e.error,
-                            abi,
-                            "the Landlock write layer could not be compiled; refusing the spawn"
-                        );
-                        Landlock::Refuse
-                    }
-                }
-            }
-        }
-    }
-
-    /// The denylist plus `syscalls`' classes, and who starts the child: a
-    /// policy that denies exec gets a pin at or above `nofile` (the limit the
-    /// hook sets), and the program pins `execveat` to it.
-    fn compile(
-        cmd: &mut std::process::Command,
-        syscalls: SeccompPolicy,
-        nofile: u64,
-    ) -> Result<(Program, Start), String> {
-        let start = if syscalls.denies(SyscallClass::Exec) {
-            Start::Pinned(PinnedExec::prepare(cmd, nofile).map_err(|e| e.to_string())?)
-        } else {
-            Start::ByStd
-        };
-        let pin = match &start {
-            Start::Pinned(p) => Some(p.pin()),
-            Start::ByStd => None,
-        };
-        let program = Program::workload(syscalls, pin).map_err(|e| e.to_string())?;
-        Ok((program, start))
-    }
-
-    /// The runtime's seal (#3461): non-dumpable, confirmed by reading it
-    /// back. Through `rustix`'s safe `prctl` wrappers, so no `unsafe`.
-    pub(super) fn seal_self() -> io::Result<bool> {
-        use rustix::process::{DumpableBehavior, dumpable_behavior, set_dumpable_behavior};
-        set_dumpable_behavior(DumpableBehavior::NotDumpable)?;
-        if matches!(dumpable_behavior()?, DumpableBehavior::NotDumpable) {
-            Ok(true)
-        } else {
-            Err(io::Error::other("the process still reads as dumpable"))
-        }
-    }
-
-    /// The bare tier's one confinement (#3461): every descriptor above stdio
-    /// marked close-on-exec at the child's exec, so a descriptor the runtime
-    /// inherited without close-on-exec (from a careless launcher, or a build
-    /// tool's jobserver) does not pass on to a command the agent runs. No
-    /// `no_new_privs`, no limits, no filter: the tier's stated meaning stands.
-    ///
-    /// Under a read-only workspace (#2907) the same hook also installs the
-    /// write layer `layer` names, and still nothing else.
-    pub(super) fn sweep_inherited(cmd: &mut std::process::Command, layer: WriteLayer<'_>) -> Hook {
-        let mut writes = write_layer(layer);
-        super::hook::pre_exec(cmd, move || {
-            harden_child(
-                Isolation::None,
-                &mut Seccomp::NotRequested,
-                &mut Landlock::NotRequested,
-                &mut writes,
-                Restrict::SweepOnly,
-                &Start::ByStd,
-            )
-        });
-        Hook::Installed
-    }
-}
+mod imp;
 
 #[cfg(all(unix, not(target_os = "linux")))]
 mod imp {
@@ -1754,7 +1797,14 @@ mod imp {
         let isolated = match isolation {
             Isolation::None => false,
             Isolation::NetnsThenDrop { uid: _, gid: _ }
-            | Isolation::PidnsThenDrop { uid: _, gid: _ } => true,
+            | Isolation::PidnsThenDrop { uid: _, gid: _ }
+            | Isolation::PidnsThenUserNetwork {
+                uid: _,
+                gid: _,
+                inner_uid: _,
+                loopback: _,
+                bind: _,
+            } => true,
         };
         match (filter, landlock_required || isolated) {
             (SyscallFilter::Unfiltered, false) => {}
@@ -1771,719 +1821,7 @@ mod imp {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
+mod tests;
 
-    /// A kernel that enforces, and no waiver: the posture every test below
-    /// that is not about Landlock runs under.
-    const LL: LandlockSupport = LandlockSupport::Abi(MIN_LANDLOCK_ABI);
-    const NO: LandlockWaiver = LandlockWaiver::Absent;
-
-    /// An isolated host service (the egress proxy) is separated or refused:
-    /// a non-root runtime cannot make the namespace or the drop, and a uid or
-    /// gid of 0 is no drop at all.
-    #[test]
-    fn an_isolated_service_is_separated_or_refused() {
-        let c = ChildConfinement::decide_isolated(0, 4242, 4243, LL).expect("root can isolate");
-        assert_eq!(c.child_uid(), ChildUid::Distinct(4242));
-        assert_eq!(c.syscall_filter(), SyscallFilter::WorkloadDenylist);
-        assert_eq!(c.filesystem(), FilesystemConfinement::NotApplied);
-        assert!(c.restricts() && c.closes_inherited_fds() && !c.is_unsandboxed());
-        assert!(matches!(
-            ChildConfinement::decide_isolated(1000, 4242, 4243, LL),
-            Err(NucleusError::ChildSeparationUnavailable { .. })
-        ));
-        for (uid, gid) in [(0, 4243), (4242, 0)] {
-            assert!(matches!(
-                ChildConfinement::decide_isolated(0, uid, gid, LL),
-                Err(NucleusError::ChildSharesRuntimeUid { .. })
-            ));
-        }
-    }
-
-    /// The derived policy that adds nothing to the denylist.
-    #[cfg(all(unix, not(target_os = "linux")))]
-    fn nothing_derived() -> SeccompPolicy {
-        SeccompPolicy::derive(
-            &portcullis::PermissionLattice::permissive(),
-            portcullis::NetworkEgress::Declared,
-        )
-    }
-
-    #[cfg(all(unix, not(target_os = "linux")))]
-    #[test]
-    fn a_required_syscall_filter_refuses_the_spawn_off_linux() {
-        let confinement = ChildConfinement::decide(
-            ContainmentMode::HostHardened,
-            1000,
-            UnsandboxedOptIn::Absent,
-            LL,
-            NO,
-        )
-        .expect("the posture requires a filter");
-        let mut cmd = std::process::Command::new("/bin/true");
-        let _ = confinement.apply(
-            &mut cmd,
-            RlimitPolicy::node_ceiling().at_ceiling(),
-            nothing_derived(),
-            &WorkspaceWrites::Writable,
-        );
-        let err = cmd
-            .status()
-            .expect_err("an unavailable filter must prevent exec");
-        assert_eq!(err.kind(), std::io::ErrorKind::Unsupported);
-    }
-
-    /// Owner decision 2 (2026-10-02): a root runtime's `/v1/run` child drops
-    /// to the workload uid in every mode, not only `MicroVM`. Red before the
-    /// decision: `Unsandboxed` and `HostHardened` returned `drop_uid() ==
-    /// None` for runtime uid 0, i.e. a root child.
-    #[test]
-    fn a_root_runtimes_child_drops_in_every_mode() {
-        for mode in [
-            ContainmentMode::Unsandboxed,
-            ContainmentMode::HostHardened,
-            ContainmentMode::MicroVM,
-        ] {
-            let c = ChildConfinement::decide(mode, 0, UnsandboxedOptIn::Absent, LL, NO)
-                .expect("a declared mode confines");
-            assert_eq!(c.drop_uid(), Some(DEFAULT_CHILD_UID), "{mode:?}");
-            assert!(c.restricts(), "{mode:?}");
-            assert!(!c.is_unsandboxed(), "{mode:?}");
-        }
-    }
-
-    /// Owner decision 1 (2026-10-02): a non-root runtime runs a workload at
-    /// its own uid only on an explicit opt-in; without one it refuses BY NAME.
-    /// Red before the decision: declaring `Unsandboxed` alone admitted it.
-    #[test]
-    fn a_bare_tier_workload_needs_the_explicit_opt_in() {
-        assert!(matches!(
-            ChildConfinement::decide_workload(
-                ContainmentMode::Unsandboxed,
-                None,
-                1000,
-                UnsandboxedOptIn::Absent,
-                LL,
-                NO
-            ),
-            Err(NucleusError::UnsandboxedNotOptedIn { runtime_uid: 1000 })
-        ));
-        let c = ChildConfinement::decide_workload(
-            ContainmentMode::Unsandboxed,
-            None,
-            1000,
-            UnsandboxedOptIn::Explicit,
-            LL,
-            NO,
-        )
-        .expect("the opted-in bare tier runs");
-        assert!(c.is_unsandboxed());
-        assert_eq!(c.child_uid(), ChildUid::SharedWithRuntime);
-        // The opt-in is not needed where nothing shares a uid: a root runtime
-        // drops, with or without it.
-        for opt_in in [UnsandboxedOptIn::Absent, UnsandboxedOptIn::Explicit] {
-            let c = ChildConfinement::decide_workload(
-                ContainmentMode::Unsandboxed,
-                None,
-                0,
-                opt_in,
-                LL,
-                NO,
-            )
-            .unwrap();
-            assert_eq!(c.child_uid(), ChildUid::Distinct(DEFAULT_CHILD_UID));
-        }
-    }
-
-    /// The follow-up decision: the `/v1/run` child needs the same opt-in as
-    /// the workload, through the same rule. Declaring `Unsandboxed` on a
-    /// non-root runtime without it is a named refusal; with it, bare; and a
-    /// root runtime drops either way.
-    #[test]
-    fn a_bare_run_child_needs_the_same_opt_in_as_the_workload() {
-        assert!(matches!(
-            ChildConfinement::decide(
-                ContainmentMode::Unsandboxed,
-                1000,
-                UnsandboxedOptIn::Absent,
-                LL,
-                NO
-            ),
-            Err(NucleusError::UnsandboxedNotOptedIn { runtime_uid: 1000 })
-        ));
-        for opt_in in [UnsandboxedOptIn::Absent, UnsandboxedOptIn::Explicit] {
-            assert_eq!(
-                ChildConfinement::decide(ContainmentMode::Unsandboxed, 1000, opt_in, LL, NO).ok(),
-                ChildConfinement::decide_workload(
-                    ContainmentMode::Unsandboxed,
-                    None,
-                    1000,
-                    opt_in,
-                    LL,
-                    NO
-                )
-                .ok(),
-                "{opt_in:?}: the run child and the default workload are one decision"
-            );
-            let c =
-                ChildConfinement::decide(ContainmentMode::Unsandboxed, 0, opt_in, LL, NO).unwrap();
-            assert_eq!(c.drop_uid(), Some(DEFAULT_CHILD_UID));
-        }
-    }
-
-    /// The opt-in reaches only the bare tier: it never turns a refused
-    /// separation in another mode into a same-uid workload.
-    #[test]
-    fn the_opt_in_grants_nothing_outside_the_bare_tier() {
-        for mode in [ContainmentMode::HostHardened, ContainmentMode::MicroVM] {
-            assert!(
-                matches!(
-                    ChildConfinement::decide_workload(
-                        mode,
-                        None,
-                        1000,
-                        UnsandboxedOptIn::Explicit,
-                        LL,
-                        NO
-                    ),
-                    Err(NucleusError::ChildSeparationUnavailable { .. })
-                ),
-                "{mode:?}"
-            );
-        }
-    }
-
-    /// THE finding (A-19): inside a guest the runtime is root, and a MicroVM
-    /// child must leave root. Red on the commit before this module, where the
-    /// Executor handed the spawn home `None` for every mode but HostHardened.
-    #[test]
-    fn a_microvm_child_of_a_root_runtime_drops_to_the_workload_uid_and_is_restricted() {
-        let c = ChildConfinement::decide(
-            ContainmentMode::MicroVM,
-            0,
-            UnsandboxedOptIn::Absent,
-            LL,
-            NO,
-        )
-        .expect("MicroVM confines");
-        assert_eq!(c.drop_uid(), Some(DEFAULT_CHILD_UID));
-        assert_eq!(c.drop_uid(), Some(65534));
-        assert!(c.restricts(), "no_new_privs + rlimits");
-        assert!(c.closes_inherited_fds());
-    }
-
-    /// The MicroVM `/v1/run` child and the default workload are the SAME
-    /// decision, at every runtime uid — including the refusal.
-    #[test]
-    fn the_microvm_child_and_the_default_workload_are_one_decision() {
-        for runtime in [0, 1000] {
-            assert_eq!(
-                ChildConfinement::decide(
-                    ContainmentMode::MicroVM,
-                    runtime,
-                    UnsandboxedOptIn::Absent,
-                    LL,
-                    NO
-                )
-                .ok(),
-                ChildConfinement::decide_workload(
-                    ContainmentMode::MicroVM,
-                    None,
-                    runtime,
-                    UnsandboxedOptIn::Absent,
-                    LL,
-                    NO
-                )
-                .ok(),
-            );
-        }
-    }
-
-    /// #3120 item 2, at the decision: separation wanted and impossible is a
-    /// named refusal, not a same-uid child. Before the fix this returned a
-    /// `CloseInherited` posture — the runtime's uid — for a non-root runtime,
-    /// the state the workload admission refuses.
-    #[test]
-    fn a_non_root_runtime_refuses_a_microvm_child_by_name() {
-        assert!(matches!(
-            ChildConfinement::decide(
-                ContainmentMode::MicroVM,
-                1000,
-                UnsandboxedOptIn::Absent,
-                LL,
-                NO
-            ),
-            Err(NucleusError::ChildSeparationUnavailable {
-                runtime_uid: 1000,
-                child_uid: DEFAULT_CHILD_UID,
-            })
-        ));
-    }
-
-    /// Every mode that wants a separated workload refuses one a non-root
-    /// runtime cannot drop, whatever the uid asked for.
-    #[test]
-    fn a_non_root_runtime_refuses_every_separated_workload_by_name() {
-        for mode in [ContainmentMode::MicroVM, ContainmentMode::HostHardened] {
-            for requested in [None, Some(4242)] {
-                for opt_in in [UnsandboxedOptIn::Absent, UnsandboxedOptIn::Explicit] {
-                    assert!(
-                        matches!(
-                            ChildConfinement::decide_workload(
-                                mode, requested, 1000, opt_in, LL, NO
-                            ),
-                            Err(NucleusError::ChildSeparationUnavailable { .. })
-                        ),
-                        "{mode:?} / {requested:?} / {opt_in:?}"
-                    );
-                }
-            }
-        }
-    }
-
-    /// The bare host tier is reached only by declaring it, and only for the
-    /// default uid: an explicit `workload.uid` is honoured or refused.
-    #[test]
-    fn unsandboxed_is_the_only_same_uid_workload_and_only_by_default() {
-        let c = ChildConfinement::decide_workload(
-            ContainmentMode::Unsandboxed,
-            None,
-            1000,
-            UnsandboxedOptIn::Explicit,
-            LL,
-            NO,
-        )
-        .expect("the declared, opted-in bare tier runs");
-        assert!(c.is_unsandboxed());
-        assert_eq!(c.child_uid(), ChildUid::SharedWithRuntime);
-        // Owner decision 3: an explicit uid is honoured or refused, opt-in or not.
-        for opt_in in [UnsandboxedOptIn::Absent, UnsandboxedOptIn::Explicit] {
-            assert!(matches!(
-                ChildConfinement::decide_workload(
-                    ContainmentMode::Unsandboxed,
-                    Some(4242),
-                    1000,
-                    opt_in,
-                    LL,
-                    NO
-                ),
-                Err(NucleusError::ChildSeparationUnavailable { .. })
-            ));
-        }
-    }
-
-    /// The runtime's own uid is never a boundary, in any mode, root or not.
-    #[test]
-    fn a_workload_asking_for_the_runtimes_uid_is_refused_by_name() {
-        for mode in [
-            ContainmentMode::Unsandboxed,
-            ContainmentMode::HostHardened,
-            ContainmentMode::MicroVM,
-        ] {
-            for opt_in in [UnsandboxedOptIn::Absent, UnsandboxedOptIn::Explicit] {
-                assert!(matches!(
-                    ChildConfinement::decide_workload(mode, Some(1000), 1000, opt_in, LL, NO),
-                    Err(NucleusError::ChildSharesRuntimeUid { uid: 1000 })
-                ));
-                assert!(matches!(
-                    ChildConfinement::decide_workload(mode, Some(0), 0, opt_in, LL, NO),
-                    Err(NucleusError::ChildSharesRuntimeUid { uid: 0 })
-                ));
-            }
-        }
-    }
-
-    /// A root runtime drops an explicit uid to exactly that uid.
-    #[test]
-    fn a_root_runtime_drops_an_explicit_workload_uid() {
-        let c = ChildConfinement::decide_workload(
-            ContainmentMode::MicroVM,
-            Some(4242),
-            0,
-            UnsandboxedOptIn::Absent,
-            LL,
-            NO,
-        )
-        .unwrap();
-        assert_eq!(c.child_uid(), ChildUid::Distinct(4242));
-        assert!(c.restricts());
-    }
-
-    /// #2696 P3b: the syscall filter per mode, at every runtime uid that
-    /// confines, for the `/v1/run` child and the workload alike. `MicroVM` and
-    /// `HostHardened` filter; `Unsandboxed` does not, even when a root runtime
-    /// drops it (owner decision 2: the bare tier means no seccomp). Red before
-    /// P3b: there was no filter in any posture.
-    #[test]
-    fn every_confining_mode_filters_syscalls_and_the_bare_tier_does_not() {
-        for runtime in [0, 1000] {
-            for opt_in in [UnsandboxedOptIn::Absent, UnsandboxedOptIn::Explicit] {
-                for (mode, want) in [
-                    (ContainmentMode::MicroVM, SyscallFilter::WorkloadDenylist),
-                    (
-                        ContainmentMode::HostHardened,
-                        SyscallFilter::WorkloadDenylist,
-                    ),
-                    (ContainmentMode::Unsandboxed, SyscallFilter::Unfiltered),
-                ] {
-                    let run_child = ChildConfinement::decide(mode, runtime, opt_in, LL, NO);
-                    let workload =
-                        ChildConfinement::decide_workload(mode, None, runtime, opt_in, LL, NO);
-                    for (what, got) in [("run child", run_child), ("workload", workload)] {
-                        // A refusal (non-root MicroVM, unopted bare tier) has
-                        // no filter to check; every posture that runs does.
-                        if let Ok(c) = got {
-                            assert_eq!(
-                                c.syscall_filter(),
-                                want,
-                                "{what}: {mode:?} at uid {runtime}, {opt_in:?}"
-                            );
-                        }
-                    }
-                }
-            }
-        }
-        // Non-vacuity: the filtering rows above were actually reached.
-        assert_eq!(
-            ChildConfinement::decide(
-                ContainmentMode::MicroVM,
-                0,
-                UnsandboxedOptIn::Absent,
-                LL,
-                NO
-            )
-            .unwrap()
-            .syscall_filter(),
-            SyscallFilter::WorkloadDenylist
-        );
-        assert_eq!(
-            ChildConfinement::decide(
-                ContainmentMode::HostHardened,
-                1000,
-                UnsandboxedOptIn::Absent,
-                LL,
-                NO
-            )
-            .unwrap()
-            .syscall_filter(),
-            SyscallFilter::WorkloadDenylist
-        );
-        // A root runtime's Unsandboxed child drops its uid and is still
-        // unfiltered.
-        let root_bare = ChildConfinement::decide(
-            ContainmentMode::Unsandboxed,
-            0,
-            UnsandboxedOptIn::Absent,
-            LL,
-            NO,
-        )
-        .unwrap();
-        assert_eq!(root_bare.drop_uid(), Some(DEFAULT_CHILD_UID));
-        assert_eq!(root_bare.syscall_filter(), SyscallFilter::Unfiltered);
-    }
-
-    /// The kernels a MicroVM child must refuse without a waiver: Landlock
-    /// compiled out or disabled at boot (the 6.1.141 guest, #3148), and ABI 1.
-    const BELOW_MINIMUM: [LandlockSupport; 2] =
-        [LandlockSupport::Unavailable, LandlockSupport::Abi(1)];
-
-    /// #2696 P3c, fail closed (A-19): on a kernel that cannot enforce the
-    /// ruleset, a MicroVM child, the workload and the `/v1/run` child alike,
-    /// is REFUSED by name. Red if the absent-waiver arm ever answers anything
-    /// but the refusal (a skipped ruleset is "could not look ⇒ fine").
-    #[test]
-    fn a_microvm_child_on_a_kernel_without_landlock_is_refused_by_name() {
-        for kernel in BELOW_MINIMUM {
-            for requested in [None, Some(4242)] {
-                let workload = ChildConfinement::decide_workload(
-                    ContainmentMode::MicroVM,
-                    requested,
-                    0,
-                    UnsandboxedOptIn::Absent,
-                    kernel,
-                    LandlockWaiver::Absent,
-                );
-                assert!(
-                    matches!(
-                        workload,
-                        Err(NucleusError::LandlockUnavailable {
-                            minimum: MIN_LANDLOCK_ABI,
-                            ..
-                        })
-                    ),
-                    "{kernel:?} / {requested:?}: {workload:?}"
-                );
-            }
-            let run_child = ChildConfinement::decide(
-                ContainmentMode::MicroVM,
-                0,
-                UnsandboxedOptIn::Absent,
-                kernel,
-                LandlockWaiver::Absent,
-            );
-            assert!(
-                matches!(run_child, Err(NucleusError::LandlockUnavailable { .. })),
-                "{kernel:?}: {run_child:?}"
-            );
-        }
-        // The refusal names the way through, so an operator is not left to
-        // guess which flag means "I accept this".
-        let msg = ChildConfinement::decide(
-            ContainmentMode::MicroVM,
-            0,
-            UnsandboxedOptIn::Absent,
-            BELOW_MINIMUM[0],
-            LandlockWaiver::Absent,
-        )
-        .unwrap_err()
-        .to_string();
-        assert!(msg.contains("--allow-workload-without-landlock"), "{msg}");
-    }
-
-    /// The operator's waiver admits the child and SAYS so: the posture is
-    /// `Waived` with the kernel's answer, never `Landlock`, and the uid drop
-    /// and syscall filter are untouched by it.
-    #[test]
-    fn the_waiver_admits_the_child_as_waived_never_as_confined() {
-        for kernel in BELOW_MINIMUM {
-            let c = ChildConfinement::decide_workload(
-                ContainmentMode::MicroVM,
-                None,
-                0,
-                UnsandboxedOptIn::Absent,
-                kernel,
-                LandlockWaiver::Explicit,
-            )
-            .expect("a waived kernel admits");
-            assert_eq!(c.filesystem(), FilesystemConfinement::Waived { kernel });
-            assert_eq!(c.drop_uid(), Some(DEFAULT_CHILD_UID));
-            assert_eq!(c.syscall_filter(), SyscallFilter::WorkloadDenylist);
-        }
-    }
-
-    /// A waiver cannot turn an enforceable ruleset off: on a Landlock kernel
-    /// the child is confined whether or not the operator waived it.
-    #[test]
-    fn a_waiver_does_not_disable_landlock_on_a_kernel_that_has_it() {
-        for abi in [2, 3, 7] {
-            for landlock in [LandlockWaiver::Absent, LandlockWaiver::Explicit] {
-                let c = ChildConfinement::decide(
-                    ContainmentMode::MicroVM,
-                    0,
-                    UnsandboxedOptIn::Absent,
-                    LandlockSupport::Abi(abi),
-                    landlock,
-                )
-                .unwrap();
-                assert_eq!(c.filesystem(), FilesystemConfinement::Landlock { abi });
-            }
-        }
-    }
-
-    /// Only the guest gets the guest layout's ruleset. `HostHardened` and the
-    /// bare tier are not filesystem-confined by it, on any kernel, and a
-    /// kernel without Landlock never refuses them.
-    #[test]
-    fn only_microvm_children_are_held_to_the_guest_ruleset() {
-        for kernel in BELOW_MINIMUM.into_iter().chain([LL]) {
-            for (mode, runtime) in [
-                (ContainmentMode::HostHardened, 0),
-                (ContainmentMode::HostHardened, 1000),
-                (ContainmentMode::Unsandboxed, 0),
-            ] {
-                let c =
-                    ChildConfinement::decide(mode, runtime, UnsandboxedOptIn::Absent, kernel, NO)
-                        .unwrap_or_else(|e| panic!("{mode:?}/{runtime}/{kernel:?}: {e}"));
-                assert_eq!(c.filesystem(), FilesystemConfinement::NotApplied);
-            }
-        }
-    }
-
-    /// The uid boundary is decided first: a non-root runtime is refused for
-    /// the separation it cannot do, whatever its kernel, so the refusal an
-    /// operator sees names the actual first problem.
-    #[test]
-    fn a_non_root_microvm_refusal_names_the_uid_before_the_kernel() {
-        assert!(matches!(
-            ChildConfinement::decide(
-                ContainmentMode::MicroVM,
-                1000,
-                UnsandboxedOptIn::Absent,
-                BELOW_MINIMUM[0],
-                NO
-            ),
-            Err(NucleusError::ChildSeparationUnavailable { .. })
-        ));
-    }
-
-    #[test]
-    fn unconfigured_is_refused_not_passed_through() {
-        assert!(matches!(
-            ChildConfinement::decide(
-                ContainmentMode::Unconfigured,
-                0,
-                UnsandboxedOptIn::Absent,
-                LL,
-                NO
-            ),
-            Err(NucleusError::IsolationNotConfigured)
-        ));
-        assert!(matches!(
-            ChildConfinement::decide_workload(
-                ContainmentMode::Unconfigured,
-                None,
-                0,
-                UnsandboxedOptIn::Explicit,
-                LL,
-                NO
-            ),
-            Err(NucleusError::IsolationNotConfigured)
-        ));
-    }
-
-    /// A non-root `HostHardened` runtime cannot drop, so it self-restricts.
-    #[test]
-    fn host_hardened_restricts_without_a_uid_change() {
-        let c = ChildConfinement::decide(
-            ContainmentMode::HostHardened,
-            1000,
-            UnsandboxedOptIn::Absent,
-            LL,
-            NO,
-        )
-        .unwrap();
-        assert_eq!(c.drop_uid(), None);
-        assert!(c.restricts());
-    }
-
-    /// The bare posture: a non-root runtime under `Unsandboxed`. A root one
-    /// drops instead (owner decision 2).
-    #[test]
-    fn unsandboxed_is_the_one_bare_posture() {
-        let c = ChildConfinement::decide(
-            ContainmentMode::Unsandboxed,
-            1000,
-            UnsandboxedOptIn::Explicit,
-            LL,
-            NO,
-        )
-        .unwrap();
-        assert!(c.is_unsandboxed());
-        assert_eq!(c.drop_uid(), None);
-        assert!(!c.restricts());
-        // #3461: its one step of the hook, where there is a hook.
-        assert_eq!(c.closes_inherited_fds(), cfg!(target_os = "linux"));
-        for mode in [ContainmentMode::HostHardened, ContainmentMode::MicroVM] {
-            assert!(
-                ChildConfinement::decide(mode, 0, UnsandboxedOptIn::Absent, LL, NO)
-                    .is_ok_and(|c| !c.is_unsandboxed()),
-                "{mode:?}"
-            );
-        }
-    }
-
-    /// #3461: the bare posture restricts nothing, yet on Linux its child
-    /// inherits no descriptor above stdio; off Linux it has no hook to do it.
-    #[test]
-    fn the_bare_posture_sweeps_inherited_fds_where_it_can() {
-        let c = ChildConfinement::decide(
-            ContainmentMode::Unsandboxed,
-            1000,
-            UnsandboxedOptIn::Explicit,
-            LL,
-            NO,
-        )
-        .unwrap();
-        assert!(!c.restricts());
-        assert_eq!(c.closes_inherited_fds(), cfg!(target_os = "linux"));
-    }
-
-    /// #2572: only an installed hook claims hardening, and the claim carries
-    /// the limits the hook sets. The declared bare tier cannot claim it, and
-    /// neither can a platform with no hook.
-    #[test]
-    fn only_an_installed_hook_claims_hardening() {
-        let rlimits =
-            RlimitPolicy::for_pod(std::time::Duration::from_secs(60), Some(2)).at_ceiling();
-        // Derives the socket class only, so no exec pin is needed for
-        // `/bin/true` on a host without one.
-        let derived = SeccompPolicy::derive(
-            &portcullis::PermissionLattice::codegen(),
-            portcullis::NetworkEgress::None,
-        );
-        let bare = ChildConfinement::decide(
-            ContainmentMode::Unsandboxed,
-            1000,
-            UnsandboxedOptIn::Explicit,
-            LL,
-            NO,
-        )
-        .unwrap();
-        assert_eq!(
-            bare.apply(
-                &mut std::process::Command::new("/bin/true"),
-                rlimits,
-                derived,
-                &WorkspaceWrites::Writable
-            ),
-            SpawnHardening::Unhardened(Unhardened::DeclaredBareTier)
-        );
-        let restricted = ChildConfinement::decide(
-            ContainmentMode::HostHardened,
-            1000,
-            UnsandboxedOptIn::Absent,
-            LL,
-            NO,
-        )
-        .unwrap();
-        let got = restricted.apply(
-            &mut std::process::Command::new("/bin/true"),
-            rlimits,
-            derived,
-            &WorkspaceWrites::Writable,
-        );
-        #[cfg(target_os = "linux")]
-        match got {
-            SpawnHardening::Hardened(h) => {
-                assert_eq!(h.rlimits(), rlimits);
-                // #2907: the receipt's one record of the derived classes is
-                // what the hook installs, read off the posture's filter.
-                assert_eq!(h.syscalls(), InstalledFilter::WorkloadDenylist { derived });
-            }
-            SpawnHardening::Unhardened(why) => {
-                panic!("a restricted child was not hardened: {why:?}")
-            }
-        }
-        #[cfg(not(target_os = "linux"))]
-        assert_eq!(
-            got,
-            SpawnHardening::Unhardened(Unhardened::NoHookOnThisPlatform)
-        );
-        // A root runtime's bare-tier child drops its uid and is hardened, but
-        // its posture has no filter, so the receipt must not claim the
-        // derived classes were installed.
-        #[cfg(target_os = "linux")]
-        {
-            let root_bare = ChildConfinement::decide(
-                ContainmentMode::Unsandboxed,
-                0,
-                UnsandboxedOptIn::Absent,
-                LL,
-                NO,
-            )
-            .unwrap();
-            match root_bare.apply(
-                &mut std::process::Command::new("/bin/true"),
-                rlimits,
-                derived,
-                &WorkspaceWrites::Writable,
-            ) {
-                SpawnHardening::Hardened(h) => {
-                    assert_eq!(h.syscalls(), InstalledFilter::Unfiltered);
-                }
-                SpawnHardening::Unhardened(why) => panic!("{why:?}"),
-            }
-        }
-    }
-}
+#[cfg(test)]
+mod user_network_tests;
