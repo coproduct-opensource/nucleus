@@ -83,6 +83,7 @@ pub(crate) async fn observe_claim(
     )
     .await?;
     let observed = fetch(&state.http_client, &address, proof.as_deref()).await?;
+    let assigned = assigned_ids(&pod.driver_state);
     let claim = completed_claim(
         &pod.spec,
         id,
@@ -91,6 +92,7 @@ pub(crate) async fn observe_claim(
         state.node_platform.platform(),
         // The same value that chose the key `sign_claim` signs with.
         state.trust_gate.tier.claim_tier(),
+        assigned,
     )?;
     Ok((claim, address))
 }
@@ -150,6 +152,43 @@ pub(crate) fn sign_projection(
     ))
 }
 
+fn assigned_ids(driver: &DriverState) -> Option<(u32, u32)> {
+    match driver {
+        #[cfg(feature = "local-driver")]
+        DriverState::Local(local) => local.subordinate_ids.map(|ids| (ids.uid(), ids.gid())),
+        DriverState::Container(_) | DriverState::Firecracker(_) => None,
+    }
+}
+fn admitted_namespace(
+    workload: &nucleus_spec::WorkloadSpec,
+    backend: Backend,
+    sandbox_tier: SandboxTier,
+    assigned: Option<(u32, u32)>,
+) -> Result<nucleus_spec::NamespaceSetup, ApiError> {
+    let expected_namespace = workload
+        .namespace
+        .admit(
+            workload.uid,
+            crate::spec_posture::namespace_enforcement(Some(backend)),
+        )
+        .map_err(|e| ApiError::Driver(e.to_string()))?
+        .setup();
+    Ok(match (sandbox_tier, assigned) {
+        (SandboxTier::SeparatedLocal, Some((uid, gid)))
+            if backend == Backend::Local
+                && expected_namespace == (nucleus_spec::NamespaceSetup::Runtime {}) =>
+        {
+            nucleus_spec::NamespaceSetup::SubordinateUser { uid, gid }
+        }
+        (SandboxTier::Driver | SandboxTier::InsecureSharedUid, None) => expected_namespace,
+        _ => {
+            return Err(ApiError::Driver(
+                "local separation does not match the node allocation".into(),
+            ));
+        }
+    })
+}
+
 fn completed_claim(
     spec: &nucleus_spec::PodSpec,
     id: Uuid,
@@ -157,6 +196,7 @@ fn completed_claim(
     observed: WorkloadResult,
     node_platform: nucleus_ci_verdict::execution::NodePlatform,
     sandbox_tier: SandboxTier,
+    assigned: Option<(u32, u32)>,
 ) -> Result<ExecutionClaim, ApiError> {
     if backend == Backend::Firecracker {
         require_image_pins(spec)?;
@@ -188,14 +228,12 @@ fn completed_claim(
     // spec this runtime cannot enforce is never signed, and the supervisor's
     // record of what the hook did must be exactly what the spec was admitted
     // for (#3528).
-    let expected_namespace = workload
-        .namespace
-        .admit(
-            workload.uid,
-            crate::spec_posture::namespace_enforcement(Some(backend)),
-        )
-        .map_err(|e| ApiError::Driver(e.to_string()))?
-        .setup();
+    let expected_namespace = admitted_namespace(workload, backend, sandbox_tier, assigned)?;
+    if assigned.is_some() && isolation != WorkloadIsolation::UidIsolated {
+        return Err(ApiError::Driver(
+            "subordinate allocation requires a uid-isolated launch".into(),
+        ));
+    }
     if namespace != expected_namespace {
         return Err(ApiError::Driver(
             "supervisor namespace setup differs from admitted spec".into(),
@@ -415,6 +453,36 @@ mod tests {
     }
 
     #[test]
+    fn separated_local_claim_requires_the_allocated_ids_and_an_isolated_launch() {
+        let spec = spec();
+        let claim = |observed, allocation, isolated| {
+            let mut result = observed_namespace(&spec, observed);
+            if isolated && let WorkloadResult::Exited { isolation, .. } = &mut result {
+                *isolation = WorkloadIsolation::UidIsolated;
+            }
+            completed_claim(
+                &spec,
+                Uuid::nil(),
+                Backend::Local,
+                result,
+                unattested(),
+                SandboxTier::SeparatedLocal,
+                allocation,
+            )
+        };
+        let ns = nucleus_spec::NamespaceSetup::SubordinateUser {
+            uid: 90001,
+            gid: 90002,
+        };
+        let ids = Some((90001, 90002));
+        assert_eq!(claim(ns, ids, true).unwrap().namespace, ns);
+        assert!(claim(ns, Some((90002, 90001)), true).is_err());
+        assert!(claim(ns, None, true).is_err());
+        assert!(claim(ns, ids, false).is_err());
+        assert!(claim(nucleus_spec::NamespaceSetup::Runtime {}, ids, true).is_err());
+    }
+
+    #[test]
     fn the_node_signs_runtime_placement_and_nothing_else() {
         use nucleus_spec::{NamespaceSetup, WorkloadNamespace};
         let claim_for = |spec: &nucleus_spec::PodSpec, observed: NamespaceSetup| {
@@ -425,6 +493,7 @@ mod tests {
                 observed_namespace(spec, observed),
                 unattested(),
                 SandboxTier::Driver,
+                None,
             )
         };
         let runtime = spec();
@@ -490,6 +559,7 @@ mod tests {
                 observed_namespace(spec, observed),
                 unattested(),
                 SandboxTier::Driver,
+                None,
             )
         };
         let admitted = NamespaceSetup::PrivateUserNetwork {
@@ -538,6 +608,7 @@ mod tests {
             observed(&spec),
             unattested(),
             SandboxTier::Driver,
+            None,
         )
         .unwrap();
         assert_eq!(claim.exit_code, Some(23));
@@ -567,7 +638,8 @@ mod tests {
                     Backend::Local,
                     result,
                     unattested(),
-                    SandboxTier::Driver
+                    SandboxTier::Driver,
+                    None,
                 )
                 .is_err()
             );
@@ -585,7 +657,8 @@ mod tests {
                 Backend::Local,
                 observation,
                 unattested(),
-                SandboxTier::Driver
+                SandboxTier::Driver,
+                None,
             )
             .is_err()
         );
@@ -617,7 +690,7 @@ mod tests {
 
     #[tokio::test]
     async fn an_unavailable_supervisor_is_an_error_not_a_pass() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let app = axum::Router::new().route(

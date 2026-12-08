@@ -695,7 +695,7 @@ impl TraceWriter {
 
 fn main() -> Result<()> {
     // Install rustls crypto provider before any TLS connections (via ureq).
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
 
     let args = Args::parse();
     retired::refuse_retired_env(|var| std::env::var_os(var).is_some())?;

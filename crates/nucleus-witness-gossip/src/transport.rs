@@ -27,16 +27,15 @@
 //! trust path. The sole cryptographic trust boundary remains the slice-1
 //! k-of-n cosignature check, unchanged.
 //!
-//! # API mirrors iroh-gossip 0.100.0 verbatim
+//! # Gossip transport API
 //!
-//! - publish: [`iroh_gossip::api::GossipSender::broadcast`] (takes `Bytes`)
-//! - receive: [`iroh_gossip::api::GossipReceiver`] as a `Stream` of
-//!   `Result<`[`iroh_gossip::api::Event`]`, _>`, where
-//!   [`Event::Received`] carries a [`iroh_gossip::api::Message`] whose
+//! - publish: [`iroh_gossip::GossipSender::broadcast`] (takes `Bytes`)
+//! - receive: [`iroh_gossip::GossipReceiver`] as a `Stream` of
+//!   `Result<`[`iroh_gossip::Event`]`, _>`, where
+//!   [`Event::Received`] carries a [`iroh_gossip::Message`] whose
 //!   `content: Bytes` is the raw datagram.
 
-use iroh_gossip::TopicId;
-use iroh_gossip::api::{Event, GossipReceiver, GossipSender};
+use iroh_gossip::{Event, GossipReceiver, GossipSender, TopicId};
 use n0_future::StreamExt;
 
 use crate::SignedWitnessHead;
@@ -105,7 +104,7 @@ pub fn decode_head(bytes: &[u8]) -> Option<SignedWitnessHead> {
 /// Publish a signed witness head to the gossip topic for its `origin`.
 ///
 /// Serializes the head with `postcard` and broadcasts the bytes via
-/// [`iroh_gossip::api::GossipSender::broadcast`]. The `sender` is obtained
+/// [`iroh_gossip::GossipSender::broadcast`]. The `sender` is obtained
 /// from `gossip.subscribe(`[`topic_for`]`(origin), ..).await?.split()`,
 /// so the caller is responsible for subscribing to the matching topic.
 ///
