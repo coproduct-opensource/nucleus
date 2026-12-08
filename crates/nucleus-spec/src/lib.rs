@@ -38,6 +38,7 @@ pub mod vmm_version;
 pub mod workload_admission;
 pub mod workload_egress;
 pub mod workload_result;
+pub mod workspace_review;
 
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -431,6 +432,17 @@ pub struct ResourceSpec {
     /// program identity minted to date unchanged.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub huge_pages: Option<HugePages>,
+    /// Accelerator devices the pod asks for. Absent means none: a pod is never
+    /// given a device it did not name, and zero cannot be written.
+    ///
+    /// A node offers none unless its operator says otherwise, and only a
+    /// driver that can attach one honours the request; every other driver
+    /// refuses the spec at create. A pod that asked for a device is never run
+    /// without it.
+    ///
+    /// Skipped when absent, for the reason `huge_pages` is.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub accelerators: Option<std::num::NonZeroU32>,
 }
 
 /// Network hints for the pod.
@@ -1387,6 +1399,41 @@ pub struct WorkloadSpec {
         skip_serializing_if = "WorkloadNamespace::is_runtime"
     )]
     pub namespace: WorkloadNamespace,
+    /// Show a directory of the work dir, read-only, at an existing empty
+    /// directory of the image, in the workload's private mount namespace.
+    /// MicroVM-only, and only with [`WorkloadNamespace::PrivateUserNetwork`]
+    /// placement; see [`WorkspaceBind`] for what is refused.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub workspace_bind: Option<WorkspaceBind>,
+}
+
+/// A read-only bind the trusted launcher performs for the workload
+/// ([`WorkloadSpec::workspace_bind`]).
+///
+/// Some builds embed the absolute path of their sources, so their bytes match
+/// a pinned digest only when the sources sit at the canonical builder's path.
+/// That path is a directory of the read-only image, and a confined workload
+/// may not mount. The launcher's init, still root inside the workload's own
+/// mount namespace, binds `source` over `target` before it forks the workload.
+/// Only the workload's namespace sees the bind.
+///
+/// Refused at admission: off MicroVM; with [`WorkloadNamespace::Runtime`]
+/// placement (a bind is made only where the workload also has its own user and
+/// network namespaces); a `source` that is not a relative path to a directory
+/// inside the work dir (no `..`, no symlink on the way); a `target` that is not
+/// an existing, empty, non-symlink directory strictly under
+/// [`guest_layout::WORKSPACE_BIND_ROOT`], on a read-only filesystem. The bind
+/// is always read-only, `nosuid`, `nodev` and `noexec`: it adds a second name
+/// for bytes the workload can already read, and no new write or exec path. The
+/// launch receipt records it (`bind=`), and the execution claim commits to that
+/// receipt.
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
+pub struct WorkspaceBind {
+    /// Directory to show, relative to the work dir.
+    pub source: String,
+    /// Absolute path of the empty image directory to show it at.
+    pub target: String,
 }
 
 /// Errors resolving policies.
