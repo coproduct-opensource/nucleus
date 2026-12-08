@@ -359,7 +359,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
+          components: rustc-dev
           cache: ${{ runner.environment == 'github-hosted' }}
+      - name: Check compiled mirror eligibility on a populated fixture
+        run: cargo test --locked -p xtask --bin xtask proof_obligations::tests::cli_checks_the_resolved_mirror_in_its_cargo_target -- --exact --ignored
       - name: Every registered proof obligation still holds
         shell: bash
         run: cargo run -q -p xtask -- proof-obligations
@@ -884,8 +887,8 @@ jobs:
         working-directory: examples/a2a-server
         run: |
           cargo fmt --all -- --check
-          cargo clippy --all-targets --all-features -- -D warnings
-          cargo test --all-features
+          cargo clippy --locked --all-targets --all-features -- -D warnings
+          cargo test --locked --all-features
 
   musl-check:
     name: musl type-check (nucleus-node, nucleus-tool-proxy)
