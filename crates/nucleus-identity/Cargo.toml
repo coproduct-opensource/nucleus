@@ -39,6 +39,7 @@ tokio-stream = { version = "0.1", features = ["net"] }
 # restart. Without it, `SelfSignedCa` can only sign with the `CertificateParams`
 # it built in-memory at construction, which is why the root was ephemeral.
 rcgen = { version = "0.14", features = ["x509-parser"] }
+nucleus-tls-provider = { path = "../nucleus-tls-provider" }
 rustls = { workspace = true }
 x509-parser = { workspace = true }
 ring = "0.17"

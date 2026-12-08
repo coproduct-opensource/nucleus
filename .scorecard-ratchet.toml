@@ -283,11 +283,9 @@ population_floor = 278
 # all seven from its first commit. 46 of 103 = 44.66%.
 # 2026-11-20: nucleus-release-server, which decides what a request is answered from, denies
 # all seven from its first commit, in its library and its binary. 47 of 104 = 45.19%.
-# The Studio verifier adds one crate declaring all seven lints and one bounded
-# checker wrapper. Combined with the release crates above, 48 of 106 = 45.28%.
-floor_bp = 4528
+floor_bp = 4579
 floor_set = "measurement"
-population_floor = 104
+population_floor = 107
 
 [family.life]
 # 7 affine rights, 0 with a validity interval.
@@ -691,9 +689,9 @@ population_floor = 23
 # with the code they excused (155 -> 153). As with #3419, the ratio rises because the
 # denominator shrank, not because anything was discharged; pinned at the measurement.
 # 50/153 = 32.67%.
-floor_bp = 3267
+floor_bp = 3311
 floor_set = "measurement"
-population_floor = 153
+population_floor = 154
 
 [family.mediate]
 # How much of what an agent can call is SEALED: the handler mints an

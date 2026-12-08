@@ -311,8 +311,8 @@ mod tests {
 
     #[tokio::test]
     async fn static_resolver_returns_registered_key_and_errors_on_missing() {
-        // A dummy RSA component pair — only the lookup path is exercised.
-        let key = DecodingKey::from_secret(b"unused");
+        // The resolver only looks up this test key by ID.
+        let key = DecodingKey::from_secret(&[0x42; 32]).expect("valid HMAC test key");
         let resolver = StaticKeyResolver::new().with_key("k1", key);
         assert!(resolver.resolve("iss", "k1").await.is_ok());
         let err = resolver.resolve("iss", "missing").await.unwrap_err();
