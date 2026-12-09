@@ -326,7 +326,11 @@ jobs:
   # that catches regression; the population is pinned both ways. Pure grep.
   ci-assurance-ledger:
     name: The CI assurance ledger cannot outrun its wiring
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    # Activate only after the Mac group and its workflow restriction are enrolled.
+    runs-on: >-
+      ${{ github.event_name == 'merge_group' && vars.CI_MAC_ASSURANCE == 'enabled'
+          && fromJSON('{"group":"nucleus-mac-assurance","labels":"nucleus-mac-assurance-arm64"}')
+          || vars.CI_RUNNER || 'ubuntu-latest' }}
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
