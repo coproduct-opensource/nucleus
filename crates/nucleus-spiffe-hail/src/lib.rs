@@ -512,7 +512,7 @@ mod tests {
     async fn end_to_end_call_over_iroh() -> Result<()> {
         use iroh::{endpoint::presets, protocol::Router, SecretKey};
 
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let ca = SelfSignedCa::new("demo").unwrap();
         let (chain, id, sk) = mint(&ca, "spiffe://demo/ns/default/sa/agent-x").await;
 

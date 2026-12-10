@@ -95,6 +95,7 @@
 # scanner: 198/198 = 100.00%, the population and the floor both pinned to it.
 # 2026-10-13 (signed owner decisions): nucleus-signed-decision and the tool-proxy decision
 # routes add 11 bounded sites; 209/209.
+# Tool response labelling preserves both witness-accepting sites added by the lift; 211/211.
 floor_bp = 10000
 floor_set = "measurement"
 population_floor = 211
@@ -282,9 +283,9 @@ population_floor = 278
 # all seven from its first commit. 46 of 103 = 44.66%.
 # 2026-11-20: nucleus-release-server, which decides what a request is answered from, denies
 # all seven from its first commit, in its library and its binary. 47 of 104 = 45.19%.
-floor_bp = 4519
+floor_bp = 4571
 floor_set = "measurement"
-population_floor = 104
+population_floor = 105
 
 [family.life]
 # 7 affine rights, 0 with a validity interval.
@@ -490,10 +491,9 @@ population_floor = 30
 # exists and carries a `Labeled<` field, and refuses a row naming a NodeKind that
 # is not a variant. Both halves are tested.
 #
-# 2026-09-11: seeded at the measurement. The next lifts are the ones with an
-# obvious tag pair -- McpToolResult and ToolResponse are adversarial, EnvVar and
-# Secret are confidential -- and each is a struct plus a registry row.
-floor_bp = 869
+# 2026-12-06: bounded artifact reads lift ToolResponse as Untrusted/Internal,
+# matching its intrinsic label. Three of 23 non-custom kinds are now lifted.
+floor_bp = 1304
 floor_set = "measurement"
 population_floor = 23
 
@@ -689,9 +689,9 @@ population_floor = 23
 # with the code they excused (155 -> 153). As with #3419, the ratio rises because the
 # denominator shrank, not because anything was discharged; pinned at the measurement.
 # 50/153 = 32.67%.
-floor_bp = 3267
+floor_bp = 3311
 floor_set = "measurement"
-population_floor = 153
+population_floor = 154
 
 [family.mediate]
 # How much of what an agent can call is SEALED: the handler mints an

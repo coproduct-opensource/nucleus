@@ -173,7 +173,7 @@ async fn post(proxy: &Proxy, route: &str, body: Value) -> Value {
 
 #[tokio::test]
 async fn live_memory_write_survives_proxy_restart_and_recall_preserves_label() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
     let root = tempfile::tempdir().unwrap();
     let state = root.path().join("state");
     let workspace = root.path().join("workspace");
@@ -236,7 +236,7 @@ async fn live_memory_write_survives_proxy_restart_and_recall_preserves_label() {
 /// its children even here, so it starts.
 #[tokio::test]
 async fn a_bare_tier_proxy_refuses_a_persistent_journal_by_name() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
     let root = tempfile::tempdir().unwrap();
     let state = root.path().join("state");
     let workspace = root.path().join("workspace");
