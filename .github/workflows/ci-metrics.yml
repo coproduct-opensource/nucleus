@@ -45,7 +45,7 @@ concurrency:
 jobs:
   export:
     name: Push job timings to the collector
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -63,7 +63,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         if: ${{ steps.where.outputs.run == 'true' }}
         with:
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - name: cargo xtask ci-otel
         if: ${{ steps.where.outputs.run == 'true' }}
         env:

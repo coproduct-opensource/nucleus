@@ -48,7 +48,7 @@ permissions:
 jobs:
   scoreboard:
     name: exemplar metrics ratchet
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     # Required, so it must fit the merge queue's check budget (CI-I7).
     timeout-minutes: 15
     steps:
@@ -56,7 +56,8 @@ jobs:
 
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       # Measure and decide in ONE command, so the two cannot run on different
       # trees. The measurement was scripts/exemplar-scoreboard.sh; it is now
       # crates/xtask/src/exemplar_scoreboard.rs, which also excludes a

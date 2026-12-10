@@ -30,7 +30,7 @@ concurrency:
 jobs:
   each-feature:
     name: cargo hack --each-feature
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     if: ${{ github.event.pull_request.draft != true }}
     steps:
@@ -40,10 +40,11 @@ jobs:
           filter: blob:none
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2.87.27
         with:
-          tool: cargo-hack
+          tool: cargo-hack@0.6.45
       # Scope: on pull_request, the crates the diff touches closed under
       # reverse dependencies (scripts/affected-crates.sh); anything else, or a
       # workspace-wide change, is the full run. Outputs: full=true|false and
@@ -86,7 +87,7 @@ jobs:
 
   msrv:
     name: MSRV floor (workspace rust-version)
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     if: ${{ github.event.pull_request.draft != true }}
     steps:
@@ -101,7 +102,8 @@ jobs:
           # features. The Kani floor is lower and is enforced by the
           # `kani-msrv` job below — see the comment in the root Cargo.toml.
           toolchain: "1.95"
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       # nucleus-verifier-service include_str!s the wasm-pack artifact
       # (sdks/verifier-js/pkg/) that only the Tests job builds first;
       # it is excluded here so the MSRV floor checks source, not
@@ -144,7 +146,7 @@ jobs:
   # of one of these crates has moved past Kani's bundled toolchain.
   kani-msrv:
     name: Kani toolchain floor (1.93)
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     if: ${{ github.event.pull_request.draft != true }}
     steps:
@@ -153,6 +155,7 @@ jobs:
         with:
           # Must match the rustc that kani-verifier bundles; bump with Kani.
           toolchain: "1.93"
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - name: Check the Kani-verified crates on Kani's toolchain
         run: cargo +1.93 check -p ck-kernel -p portcullis -p portcullis-core -p nucleus-econ-kernels --locked

@@ -30,7 +30,7 @@ permissions:
 jobs:
   podlist-probe:
     name: the C2 podlist probe is served a lineage-scoped listing on a real guest (x86_64)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: No-op (probe inputs not touched)
