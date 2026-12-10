@@ -42,7 +42,7 @@ permissions:
 jobs:
   vendor-neutrality:
     name: Vendor-neutrality gate
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       pull-requests: write   # for the comment-on-failure step
@@ -90,7 +90,7 @@ jobs:
 
   algorithm-pin:
     name: Algorithm-pin gate
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     permissions:
       contents: read
       pull-requests: write   # for the comment-on-failure step

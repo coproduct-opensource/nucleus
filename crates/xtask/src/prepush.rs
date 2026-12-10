@@ -311,11 +311,14 @@ fn affected_tests(root: &Path) -> Verdict {
     }
     match run_child(cmd, root) {
         Ok(o) if o.status.success() => Verdict::Pass,
-        Ok(o) => Verdict::Fail(format!(
-            "affected: {}\n{}",
-            names.split_whitespace().collect::<Vec<_>>().join(" "),
-            combined(&o)
-        )),
+        Ok(o) => {
+            let failures = String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .filter(|line| line.starts_with("test ") && line.ends_with(" ... FAILED"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            Verdict::Fail(format!("affected: {names}\n{}\n{failures}", combined(&o)))
+        }
         Err(e) => Verdict::CouldNotRun(format!("cannot run cargo test: {e}")),
     }
 }
