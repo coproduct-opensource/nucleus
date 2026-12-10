@@ -36,6 +36,7 @@ use std::fs;
 use std::path::Path;
 
 use anyhow::{Context, Result, bail};
+use semver::Version;
 use serde::Deserialize;
 use serde::de::IgnoredAny;
 
@@ -51,26 +52,9 @@ struct Floor {
 const FLOORS: &[Floor] = &[Floor {
     dir: "examples/openclaw-nucleus-plugin",
     package: "@modelcontextprotocol/sdk",
-    min: Version(1, 31, 0),
+    min: Version::new(1, 31, 0),
     why: "GHSA-6qxp-vccf-f47h",
 }];
-
-#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-struct Version(u64, u64, u64);
-
-impl std::fmt::Display for Version {
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{}.{}.{}", self.0, self.1, self.2)
-    }
-}
-
-/// `1.32.1`, or `1.32.1-rc.0` read as its release. Anything else is an error, never a pass.
-fn version(text: &str) -> Option<Version> {
-    let core = text.split(['-', '+']).next()?;
-    let mut parts = core.split('.').map(|p| p.parse::<u64>().ok());
-    let v = Version(parts.next()??, parts.next()??, parts.next()??);
-    parts.next().is_none().then_some(v)
-}
 
 #[derive(Deserialize)]
 struct Workspace {
@@ -144,13 +128,13 @@ fn failures(
             continue;
         };
         seen += 1;
-        match version(rest) {
-            None => bail!("pnpm-lock.yaml: cannot read the version in {key:?}"),
-            Some(v) if v < floor.min => out.push(format!(
+        match Version::parse(rest) {
+            Err(err) => bail!("pnpm-lock.yaml: cannot read the version in {key:?}: {err}"),
+            Ok(v) if v.cmp_precedence(&floor.min).is_lt() => out.push(format!(
                 "pnpm-lock.yaml resolves {} {v}, below {} ({})",
                 floor.package, floor.min, floor.why
             )),
-            Some(_) => {}
+            Ok(_) => {}
         }
     }
     if seen == 0 {
@@ -257,10 +241,20 @@ mod tests {
     #[test]
     fn an_unreadable_version_is_an_error_not_a_pass() {
         assert!(failures(FLOOR, PACKAGE, Some(WORKSPACE), &lock(true, "latest")).is_err());
-        assert_eq!(version("1.32.1"), Some(Version(1, 32, 1)));
-        assert_eq!(version("1.31.0-rc.1"), Some(Version(1, 31, 0)));
-        assert_eq!(version("1.31"), None);
-        assert!(Version(1, 30, 9) < Version(1, 31, 0));
+        assert!(failures(FLOOR, PACKAGE, Some(WORKSPACE), &lock(true, "1.31.0-")).is_err());
+    }
+
+    #[test]
+    fn compares_the_release_floor_using_semver_precedence() {
+        for (resolved, satisfies_floor) in [
+            ("1.31.0-rc.1", false),
+            ("1.31.0", true),
+            ("1.31.0+build.7", true),
+            ("1.32.0-rc.1", true),
+        ] {
+            let found = failures(FLOOR, PACKAGE, Some(WORKSPACE), &lock(true, resolved)).unwrap();
+            assert_eq!(found.is_empty(), satisfies_floor, "{resolved}: {found:?}");
+        }
     }
 
     /// The committed tree, so a unit-test run reds on the real files too.
