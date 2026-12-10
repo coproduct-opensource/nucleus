@@ -32,11 +32,6 @@ on:
       - "crates/xtask/src/lean_action_builds.rs"
   merge_group:
   workflow_dispatch:
-    inputs:
-      hosted_trial:
-        description: Run this proof job on standard GitHub-hosted Ubuntu
-        type: boolean
-        default: false
 
 concurrency:
   # Supersede a PR's older in-flight runs; NEVER cancel anything else.
@@ -52,7 +47,7 @@ permissions:
 jobs:
   ci-spec-lean:
     name: lake build CiSpec (pipeline + merge-queue theorems)
-    runs-on: ${{ (github.event_name == 'workflow_dispatch' && inputs.hosted_trial && 'ubuntu-24.04') || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -135,7 +130,7 @@ jobs:
       # Only reached when the build above succeeded, so a failed build never
       # becomes the next run's starting point.
       - name: Save Lake build output
-        if: ${{ steps.scope.outputs.relevant == 'true' && github.ref == 'refs/heads/main' && !inputs.hosted_trial && steps.lake-cache.outputs.cache-hit != 'true' }}
+        if: ${{ steps.scope.outputs.relevant == 'true' && github.ref == 'refs/heads/main' && steps.lake-cache.outputs.cache-hit != 'true' }}
         continue-on-error: true
         timeout-minutes: 10
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
