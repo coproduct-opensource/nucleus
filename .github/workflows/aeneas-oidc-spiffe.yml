@@ -230,7 +230,7 @@ jobs:
             lake-v1-nucleus-github-oidc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/nucleus-github-oidc/lean/lean-toolchain', 'crates/nucleus-github-oidc/lean/lake-manifest.json', 'crates/nucleus-github-oidc/lean/lakefile.lean') }}-
 
       # --- Build the theorem + capture the REAL axiom set ---
-      - name: Build Lean project with cached artifacts
+      - name: Install the pinned Lean toolchain
         if: steps.scope.outputs.relevant == 'true'
         uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
         env:
@@ -238,15 +238,30 @@ jobs:
         with:
           lake-package-directory: crates/nucleus-github-oidc/lean
           auto-config: "false"
-          build: "true"
+          build: "false"
           test: "false"
           lint: "false"
-          use-mathlib-cache: "true"
+          use-mathlib-cache: "false"
           use-github-cache: "false"
-          build-args: >-
-            NucleusGithubOidc
-            OidcSpiffeProofs
-            JwtSvidClaimsProofs
+
+      - name: Fetch Mathlib artifacts with one recovery attempt
+        if: steps.scope.outputs.relevant == 'true'
+        working-directory: crates/nucleus-github-oidc/lean
+        env:
+          MATHLIB_CACHE_GET_URL: https://cache.mathlib.org/mathlib4
+        shell: bash
+        run: |
+          if ! lake exe cache get; then
+            echo "::warning::Mathlib cache fetch failed. Retrying with the artifacts already on disk."
+            lake exe cache get
+          fi
+
+      - name: Build Lean project with cached artifacts
+        if: steps.scope.outputs.relevant == 'true'
+        working-directory: crates/nucleus-github-oidc/lean
+        env:
+          LEAN_NUM_THREADS: "4"
+        run: lake build NucleusGithubOidc OidcSpiffeProofs JwtSvidClaimsProofs
 
       # Only reached when the build above succeeded, so a failed build never
       # becomes the next run's starting point.
