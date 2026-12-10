@@ -18,12 +18,14 @@ on:
     paths:
       - "crates/nucleus-github-oidc/**"
       - ".github/workflows/aeneas-oidc-spiffe.yml"
+      - ".github/actions/setup-aeneas/action.yml"
       - "crates/xtask/src/lean_replay/**"
       - "crates/xtask/src/lean_action_builds.rs"
   pull_request:
     paths:
       - "crates/nucleus-github-oidc/**"
       - ".github/workflows/aeneas-oidc-spiffe.yml"
+      - ".github/actions/setup-aeneas/action.yml"
       - "crates/xtask/src/lean_replay/**"
       - "crates/xtask/src/lean_action_builds.rs"
   merge_group:
@@ -55,7 +57,7 @@ jobs:
     # name produced two same-named check runs on every PR, so either gate's
     # result could stand in for the other's (CI-invariant inventory, 2026-09-05).
     name: Scoped Aeneas OIDC→SPIFFE (Rust → Lean 4) + parity tests
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
 
     steps:
@@ -76,7 +78,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.merge_group.base_sha }}
           HEAD: ${{ github.event.merge_group.head_sha }}
-          PATTERN: '^\.github/workflows/aeneas\-oidc\-spiffe\.yml$|^crates/nucleus\-github\-oidc/|^crates/xtask/src/(lean_replay/|lean_action_builds\.rs$)'
+          PATTERN: '^\.github/actions/setup\-aeneas/action\.yml$|^\.github/workflows/aeneas\-oidc\-spiffe\.yml$|^crates/nucleus\-github\-oidc/|^crates/xtask/src/(lean_replay/|lean_action_builds\.rs$)'
         run: |
           set -euo pipefail
           if [ "$EVENT" != "merge_group" ]; then
@@ -126,60 +128,11 @@ jobs:
         if: steps.scope.outputs.relevant == 'true'
         run: cargo test -p nucleus-github-oidc --lib extracted::oidc_spiffe
 
-      # --- Aeneas prebuilt binaries (Charon + Aeneas, no OCaml build) ---
-      - name: Cache Aeneas binary
-        if: runner.environment == 'github-hosted' && (steps.scope.outputs.relevant == 'true')
-        id: cache-aeneas-bin
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
-        with:
-          path: /tmp/aeneas-bin
-          key: aeneas-bin-${{ runner.os }}-${{ runner.arch }}-${{ env.AENEAS_RELEASE }}
-
-      - name: Download Aeneas pre-built binaries
-        if: steps.scope.outputs.relevant == 'true' && (steps.cache-aeneas-bin.outputs.cache-hit != 'true') && runner.environment == 'github-hosted'
-        run: |
-          gh release download "$AENEAS_RELEASE" \
-            --repo AeneasVerif/aeneas \
-            --pattern "aeneas-linux-$(uname -m).tar.gz" \
-            --dir /tmp
-          mkdir -p /tmp/aeneas-bin
-          tar xzf /tmp/aeneas-linux-"$(uname -m)".tar.gz -C /tmp/aeneas-bin
-        env:
-          GH_TOKEN: ${{ github.token }}
-
-      - name: Add Aeneas to PATH
+      - name: Install verified Aeneas and Charon
         if: steps.scope.outputs.relevant == 'true'
-        # Self-hosted: use the baked copy when the image has one, and otherwise
-        # install to the machine's persistent volume.
-        run: |
-          set -euo pipefail
-          if [ "${{ runner.environment }}" = "github-hosted" ]; then
-            echo "/tmp/aeneas-bin" >> "$GITHUB_PATH"
-          elif [ -x /opt/aeneas/aeneas ]; then
-            echo "/opt/aeneas" >> "$GITHUB_PATH"
-          else
-            # Not baked, and on the Fly pool it cannot be: Charon + Aeneas do not
-            # fit under Fly's 8 GB uncompressed rootfs cap, which is why the
-            # image that tried took the pool down (#2719, #2721). The machine's
-            # 40 GB volume has room, so this downloads once per MACHINE rather
-            # than once per job, and falls back to scratch where there is no
-            # volume so the lane never depends on one existing.
-            dir="${AENEAS_CACHE:-/data/cache/aeneas}/$AENEAS_RELEASE"
-            mkdir -p "$dir" 2>/dev/null || dir="${RUNNER_TEMP:-/tmp}/aeneas/$AENEAS_RELEASE"
-            mkdir -p "$dir"
-            if [ ! -x "$dir/aeneas" ]; then
-              tmp="$(mktemp -d)"
-              gh release download "$AENEAS_RELEASE" \
-                --repo AeneasVerif/aeneas \
-                --pattern "aeneas-linux-$(uname -m).tar.gz" \
-                --dir "$tmp"
-              tar xzf "$tmp/aeneas-linux-$(uname -m).tar.gz" -C "$dir"
-              rm -rf "$tmp"
-            fi
-            echo "$dir" >> "$GITHUB_PATH"
-          fi
-        env:
-          GH_TOKEN: ${{ github.token }}
+        uses: ./.github/actions/setup-aeneas
+        with:
+          release: ${{ env.AENEAS_RELEASE }}
 
       - name: Verify tools
         if: steps.scope.outputs.relevant == 'true'

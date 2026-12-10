@@ -23,7 +23,7 @@ permissions:
 jobs:
   changed-crates:
     name: Detect changed crates
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       all: ${{ steps.detect.outputs.all }}
@@ -117,6 +117,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
           cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       # Deliberately NOT overriding rustflags: the default `-D warnings` is the
       # condition that fails the release, so the gate must run under it too.
       - name: Build the crates release.yml publishes
@@ -124,14 +126,14 @@ jobs:
 
   fmt:
     name: Rustfmt
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
           components: rustfmt
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache: false
       - name: cargo fmt
         run: cargo fmt --all -- --check
 
@@ -169,7 +171,7 @@ jobs:
   # protection are untouched.
   text-gates:
     name: Text gates (one pod)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
       verify_strict: ${{ steps.verify_strict.outcome }}
@@ -251,13 +253,14 @@ jobs:
 
   test-helpers-seal:
     name: test-helpers is not reachable from a shipping build
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - name: The discharge seal is not reachable from any shipping build
         shell: bash
         run: scripts/check-test-helpers-not-in-production.sh
@@ -271,7 +274,7 @@ jobs:
   # Pure grep over lakefiles and workflows, so no toolchain and no Lean build.
   lean-lib-coverage:
     name: Every lean_lib is type-checked by something
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -281,41 +284,28 @@ jobs:
 
   declassify-value-bound:
     name: Declassification is value-bound, single-use, and live
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - name: A token releases only the committed value, once, on the live graph
         shell: bash
         run: scripts/check-declassify-value-bound.sh
 
   ci-spec:
     name: CI configuration is sound (CI-1)
-    # The GATE pool, not the build pool. This job's verdict is a function of workflow
-    # YAML, ci/required-checks.txt and ci/merge-queue.toml -- `crates/ci-spec/src/lib.rs`
-    # says it outright: "It reads YAML; it does not run anything." What it spends is a
-    # cargo build of xtask, and that build was MEASURED at 449 MB of target directory
-    # against roughly 6 GB of headroom on the gate pool's 8 GB rootfs after the ~1.78 GB
-    # image -- an order of magnitude of margin, so `requires_volume`'s ENOSPC failure mode
-    # (`ld terminated with signal 7`, then four ejected required checks) is not in reach.
-    #
-    # What it buys: the build pool is eight volume-pinned machines, the only part of the
-    # fleet that costs money while idle and the only one that strands on a 412 when a zone
-    # fills. Holding one of those eight for ~65 seconds to decide a YAML question is the
-    # scarce resource paying for the cheap one. The gate pool floats to any zone with room.
-    #
-    # The trade, stated because it is real: shared-cpu-8x is slower than performance-8x, so
-    # the ~65 s may grow. Compare `cargo xtask ci-timings` for this label before and after.
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - name: Every merge-queue invariant holds over the workflow model
         shell: bash
         run: scripts/check-ci-spec.sh
@@ -326,7 +316,7 @@ jobs:
   # that catches regression; the population is pinned both ways. Pure grep.
   ci-assurance-ledger:
     name: The CI assurance ledger cannot outrun its wiring
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -353,26 +343,77 @@ jobs:
   # the owner's to make. Until then a red here is visible and does not block the queue.
   proof-obligations:
     name: Proof Obligations
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
           components: rustc-dev
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - name: Check compiled mirror eligibility on a populated fixture
         run: cargo test --locked -p xtask --bin xtask proof_obligations::tests::cli_checks_the_resolved_mirror_in_its_cargo_target -- --exact --ignored
       - name: Every registered proof obligation still holds
         shell: bash
         run: cargo run -q -p xtask -- proof-obligations
 
+  verifier-sdk:
+    name: Build and verify the embedded Wasm SDK
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    if: github.event.pull_request.draft != true
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Exercise SDK verification and consumer failure handling
+        run: ruby ci/verifier-sdk-gates.rb
+      - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        with:
+          target: wasm32-unknown-unknown
+          cache-targets: false
+          cache-bin: false
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
+      - uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2.87.27
+        with:
+          tool: wasm-pack@0.13.1
+      - name: Build from the source path used by the canonical Linux verifier
+        id: build
+        shell: bash
+        run: |
+          canonical=/home/runner/_work/nucleus/nucleus
+          mkdir -p "$(dirname "$canonical")"
+          git worktree add --quiet --detach "$canonical" "$GITHUB_SHA"
+          cd "$canonical"
+          wasm-pack build sdks/verifier-js --target web --release
+          echo "dir=$canonical/sdks/verifier-js/pkg" >> "$GITHUB_OUTPUT"
+      - name: Verify both embedded SDK digests
+        shell: bash
+        working-directory: /home/runner/_work/nucleus/nucleus
+        run: |
+          for artifact in sdks/verifier-js/pkg/nucleus_verifier_wasm{.js,_bg.wasm}; do
+            digest=$(sha256sum "$artifact")
+            if ! grep -Fxq "$digest" crates/nucleus-verifier-service/embedded-wasm.pins; then
+              echo "::error::Canonical SDK digest is outside the checked-in pins: $digest"
+              exit 1
+            fi
+          done
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
+        with:
+          name: verifier-sdk-${{ github.sha }}
+          path: ${{ steps.build.outputs.dir }}
+          if-no-files-found: error
+          retention-days: 1
+          overwrite: true
+
   workspace-tests:
     name: Workspace build + tests (one pod)
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
-    needs: changed-crates
-    if: ${{ (needs.changed-crates.outputs.all == 'true' || needs.changed-crates.outputs.crates != '') && github.event.pull_request.draft != true }}
+    needs: [changed-crates, verifier-sdk]
+    if: ${{ !cancelled() && (needs.changed-crates.outputs.all == 'true' || needs.changed-crates.outputs.crates != '') && github.event.pull_request.draft != true }}
     outputs:
       tests: ${{ steps.tests.outcome }}
       sdk: ${{ steps.sdk.outcome }}
@@ -387,22 +428,15 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
           target: wasm32-unknown-unknown
-          cache: ${{ runner.environment == 'github-hosted' }}
-      # PREREQUISITE, not boilerplate. `nucleus-verifier-service` vendors the
-      # wasm SDK with `include_str!`/`include_bytes!` on sdks/verifier-js/pkg/*,
-      # which only `wasm-pack build` produces. Without it the workspace does not
-      # compile and every step below reds for a reason that is not its own.
-      # Pinned prebuilt binary with a checksum, not `curl … init.sh | sh`: that
-      # piped an unpinned remote script straight into a shell on every run, so
-      # the bytes CI executed were whatever the installer held that day and
-      # there was no point at which they could be checked. 0.13.1 is the version
-      # docs.yml already pins. install-action is the same SHA-pinned action this
-      # workflow uses for cargo-nextest.
-      - uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2.87.27
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
+      - name: Require the verified SDK producer
+        if: needs.verifier-sdk.result != 'success'
+        run: exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          tool: wasm-pack@0.13.1
-      - name: Build wasm SDK (vendored into verifier-service via include_bytes!)
-        run: wasm-pack build sdks/verifier-js --target web --release
+          name: verifier-sdk-${{ github.sha }}
+          path: sdks/verifier-js/pkg
       - name: "Scope the run (pull_request: affected crates; otherwise the workspace)"
         id: affected
         env:
@@ -536,7 +570,7 @@ jobs:
   # nothing else in this job has written to — cargo's outputs are gitignored).
   live-path-gates:
     name: Live-path gates (one pod)
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     needs: changed-crates
     if: ${{ github.event.pull_request.draft != true }}
@@ -554,7 +588,8 @@ jobs:
           fetch-depth: 2
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - name: A token clears its node for its signed sinks and only those
         id: declassify
         continue-on-error: true
@@ -654,7 +689,7 @@ jobs:
   # a job that failed before reaching its steps fails EVERY context it carries.
   test:
     name: Tests
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
@@ -670,7 +705,7 @@ jobs:
 
   doctests:
     name: Doctests
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
@@ -685,7 +720,7 @@ jobs:
 
   owasp-gauntlet:
     name: OWASP LLM Security Gauntlet
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
@@ -700,7 +735,7 @@ jobs:
 
   policy-kernel-parity:
     name: Policy-kernel model↔Rust parity (K4)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
@@ -783,27 +818,25 @@ jobs:
 
   clippy:
     name: Clippy
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
+    needs: verifier-sdk
     timeout-minutes: 15
-    if: ${{ github.event.pull_request.draft != true }}
+    if: ${{ !cancelled() && github.event.pull_request.draft != true }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
           components: clippy
           target: wasm32-unknown-unknown
-          cache: ${{ runner.environment == 'github-hosted' }}
-      # Pinned prebuilt binary with a checksum, not `curl … init.sh | sh`: that
-      # piped an unpinned remote script straight into a shell on every run, so
-      # the bytes CI executed were whatever the installer held that day and
-      # there was no point at which they could be checked. 0.13.1 is the version
-      # docs.yml already pins. install-action is the same SHA-pinned action this
-      # workflow uses for cargo-nextest.
-      - uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2.87.27
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
+      - name: Require the verified SDK producer
+        if: needs.verifier-sdk.result != 'success'
+        run: exit 1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
-          tool: wasm-pack@0.13.1
-      - name: Build wasm SDK (vendored into verifier-service via include_bytes!)
-        run: wasm-pack build sdks/verifier-js --target web --release
+          name: verifier-sdk-${{ github.sha }}
+          path: sdks/verifier-js/pkg
       - name: cargo clippy
         run: cargo clippy --all-targets --all-features -- -D warnings
       # …and once WITHOUT them, crate-scoped (#2746).
@@ -827,7 +860,7 @@ jobs:
 
   a2a-example:
     name: A2A example server (examples/a2a-server)
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     if: ${{ github.event.pull_request.draft != true }}
     # examples/a2a-server is its own workspace (root Cargo.toml `exclude`), so
@@ -880,7 +913,8 @@ jobs:
         if: ${{ steps.skip.outcome == 'skipped' || steps.skip.outputs.run == 'true' }}
         with:
           components: rustfmt, clippy
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
           cache-workspaces: examples/a2a-server
       - name: cargo fmt + clippy + test (examples/a2a-server)
         if: ${{ steps.skip.outcome == 'skipped' || steps.skip.outputs.run == 'true' }}
@@ -901,7 +935,7 @@ jobs:
     # On the self-hosted arm64 pool the x86_64 musl C toolchain (`ring`'s build
     # script) comes from zig via cargo-zigbuild — both baked into the runner
     # image; hosted x86 runners keep musl-tools' x86_64-linux-musl-gcc.
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     if: ${{ github.event.pull_request.draft != true }}
     steps:
@@ -941,7 +975,8 @@ jobs:
         if: ${{ steps.skip.outcome == 'skipped' }}
         with:
           target: x86_64-unknown-linux-musl
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - name: Install musl-gcc (hosted x86 only)
         if: ${{ steps.skip.outcome == 'skipped' && runner.environment == 'github-hosted' }}
         run: sudo apt-get update && sudo apt-get install -y musl-tools
@@ -985,7 +1020,7 @@ jobs:
     # like Tests. On the 3 GiB gate pool it only ever passed with a warm
     # sccache; the first cold run on a fresh node (2026-09-06) was OOM-killed
     # at 10 min and the job hung as "in progress" with a dead runner.
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     needs: changed-crates
     if: ${{ needs.changed-crates.outputs.all == 'true' || needs.changed-crates.outputs.crates != '' }}
@@ -994,7 +1029,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
           toolchain: 1.96.1, nightly
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - name: install cargo-fuzz
         # 0.13.2, not 0.13.1, and no pinned compiler.
         #
