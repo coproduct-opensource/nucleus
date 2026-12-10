@@ -37,16 +37,13 @@ on:
       - "crates/xtask/src/lean_axiom_audit/**"
       - "crates/xtask/src/lean_tier.rs"
       - "crates/xtask/src/lean_action_builds.rs"
+  # UNFILTERED, on purpose: `lake build + sorry-ban (proven tier)` is a required context
+  # (2026-11-29), and a required context needs exactly one producer on every pull request.
+  # A `paths:` filter here would need a `-noop` twin, and a PR touching one file inside and
+  # one outside fires both under one name (#3329). The job asks `ci-scope` first, with the
+  # one list in ci/scope/portcullis-core-proven-lean.paths, on pull_request and merge_group
+  # alike; out of scope, it stops after that step. ci-spec CI-I5-SCOPE-* holds the shape.
   pull_request:
-    paths:
-      - "scripts/check-lean-external-state.py"
-      - "scripts/lean-axiom-audit.sh"
-      - "crates/portcullis-core/lean/**"
-      - ".github/workflows/portcullis-core-proven-lean.yml"
-      - "crates/xtask/src/lean_replay/**"
-      - "crates/xtask/src/lean_axiom_audit/**"
-      - "crates/xtask/src/lean_tier.rs"
-      - "crates/xtask/src/lean_action_builds.rs"
   merge_group:
   workflow_dispatch:
 
@@ -71,48 +68,25 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-      # WHY THIS EXISTS: `paths:` under `merge_group:` is accepted by the YAML
-      # schema and then IGNORED by GitHub — path filtering is not supported for
-      # merge_group events. So the scoping declared above holds on pull_request
-      # and is silently dropped in the merge queue, where the queue's
-      # speculative batches multiply it by the queue depth. A README-only PR
-      # was running the full Lean proof suite, once per queue entry.
-      #
-      # This restores the declared intent for merge_group only. On every other
-      # event GitHub's own `paths:` already decided, so the gate says yes and
-      # changes nothing.
+      - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # master
+        with:
+          toolchain: stable
+      # One decider for pull_request and merge_group alike (`paths:` under
+      # merge_group is ignored by GitHub, and the pull_request filter is gone so
+      # the required context reports on every PR). The list is
+      # ci/scope/portcullis-core-proven-lean.paths. This replaced a shell regex
+      # that had to be kept equal to `paths:` by hand (2026-11-29).
       - name: Is this change in scope?
-        id: scope
+        id: relevance
         env:
-          # Never interpolate ${{ }} into a run script (zizmor
-          # template-injection hardening) — pass through env.
+          # Never interpolate ${{ }} into a run script (zizmor hardening).
+          SCOPE_PATHS: ci/scope/portcullis-core-proven-lean.paths
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.merge_group.base_sha }}
-          HEAD: ${{ github.event.merge_group.head_sha }}
-          PATTERN: '^crates/portcullis-core/lean/|^\.github/workflows/portcullis-core-proven-lean\.yml$|^scripts/(check-lean-external-state\.py|lean-axiom-audit\.sh)$|^crates/xtask/src/(lean_replay/|lean_axiom_audit/|lean_tier\.rs$|lean_action_builds\.rs$)'
-        run: |
-          set -euo pipefail
-          if [ "$EVENT" != "merge_group" ]; then
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
-            echo "$EVENT: GitHub's own paths: filter already applied."
-            exit 0
-          fi
-          if [ -z "${BASE:-}" ] || [ -z "${HEAD:-}" ]; then
-            # Fail OPEN: an unknown range must run the proofs, never skip them.
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
-            echo "merge_group with no base/head sha — running to be safe."
-            exit 0
-          fi
-          if git diff --name-only "$BASE" "$HEAD" | grep -qE "$PATTERN"; then
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
-            echo "in scope — running."
-          else
-            echo "relevant=false" >> "$GITHUB_OUTPUT"
-            echo "no file in this merge group matches $PATTERN — skipping the"
-            echo "expensive steps. This job still reports, so it remains usable"
-            echo "as a required status check."
-          fi
-
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        # Skips the rest of the job only when a non-empty diff touches nothing in the list; a
+        # missing range or a failed diff RUNS it. A broken list fails the job (exit 2).
+        run: cargo run -q --locked -p ci-scope
 
       # Reuse the previous run's Lake output. Lake decides freshness by content-hash
       # traces, not mtimes, so an older .lake is sound: what changed rebuilds, the
@@ -122,7 +96,7 @@ jobs:
       # its checkout plus build is ~8 GB, most of the repository's cache quota.
       - name: Restore Lake build output
         id: lake-cache
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         continue-on-error: true
         timeout-minutes: 10
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -138,7 +112,7 @@ jobs:
             lake-v1-portcullis-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/portcullis-core/lean/lean-toolchain', 'crates/portcullis-core/lean/lake-manifest.json', 'crates/portcullis-core/lean/lakefile.lean') }}-
 
       - name: Build Lean project with cached artifacts
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
         env:
           LEAN_NUM_THREADS: "4"
@@ -232,7 +206,7 @@ jobs:
       # Only reached when the build above succeeded, so a failed build never
       # becomes the next run's starting point.
       - name: Save Lake build output
-        if: ${{ steps.scope.outputs.relevant == 'true' && github.ref == 'refs/heads/main' && steps.lake-cache.outputs.cache-hit != 'true' }}
+        if: ${{ steps.relevance.outputs.relevant == 'true' && github.ref == 'refs/heads/main' && steps.lake-cache.outputs.cache-hit != 'true' }}
         continue-on-error: true
         timeout-minutes: 10
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -243,7 +217,7 @@ jobs:
           key: ${{ steps.lake-cache.outputs.cache-primary-key }}
 
       - name: Proof-hole scan (no sorry/admit outside the research manifest)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         working-directory: crates/portcullis-core/lean
         run: |
           # Comment-aware sorry/admit counter: strips /- -/ block comments and
@@ -302,7 +276,7 @@ jobs:
           echo "OK: every proof hole is confined to the research tier declared in CONJECTURES.md."
 
       - name: Per-theorem axiom audit (every declaration under every proven-tier root)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         # Replaces the three hand-written PrintAxioms files (#2567), whose theorem
         # list was maintained by hand — a theorem nobody added was never audited.
         # The roots are read from THIS workflow's explicit Lean-action build inputs, so the
@@ -319,7 +293,7 @@ jobs:
           echo "auditing $n roots"
           scripts/lean-axiom-audit.sh crates/portcullis-core/lean "$roots"
       - name: The axiom audit goes red on axiom / admit / native_decide fixtures
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         run: scripts/lean-axiom-audit.sh crates/portcullis-core/lean --self-test
       # Second kernel pass (#2592): leanchecker reads back every proven-tier .olean
       # this job just built and replays its constants through the kernel again —
@@ -328,10 +302,10 @@ jobs:
       # Lean-action build, the lakefile and the lake manifest; a run that replays
       # nothing is red, not green.
       - name: leanchecker replays the proven tier (second kernel pass)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         run: cargo run -q -p xtask -- lean-replay --workflow .github/workflows/portcullis-core-proven-lean.yml
       - name: The replay goes red on a forged proof term (and green on its sound twin)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         run: cargo run -q -p xtask -- lean-replay --self-test crates/portcullis-core/lean
       # Closure axiom audit (#3302, part of #2555). The per-library audit above
       # reports each built library's OWN declarations; this one reports every
@@ -342,8 +316,8 @@ jobs:
       # Tier and modules are derived from this workflow's Lean-action build and the
       # lakefile; a run that audits nothing is red, not green.
       - name: Closure axiom audit (every declaration the proven build compiles)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         run: cargo run -q -p xtask -- lean-axiom-audit --workflow .github/workflows/portcullis-core-proven-lean.yml
       - name: The closure axiom audit goes red on a sorry fixture (and green on clean theorems)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         run: cargo run -q -p xtask -- lean-axiom-audit --self-test crates/portcullis-core/lean
