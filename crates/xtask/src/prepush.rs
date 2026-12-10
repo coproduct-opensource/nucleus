@@ -95,6 +95,19 @@ fn last_lines(s: &str, n: usize) -> String {
     lines[lines.len().saturating_sub(n)..].join("\n")
 }
 
+/// Cargo can finish a failed parallel build with warnings from unrelated crates.
+fn first_cargo_error(stderr: &str) -> String {
+    let mut lines = stderr.lines();
+    let Some(message) = lines.find(|line| line.starts_with("error[") || line.starts_with("error:"))
+    else {
+        return String::new();
+    };
+    match lines.next().map(str::trim_start) {
+        Some(location) if location.starts_with("-->") => format!("{message}\n{location}"),
+        _ => message.to_owned(),
+    }
+}
+
 fn combined(out: &Output) -> String {
     let mut s = String::from_utf8_lossy(&out.stdout).into_owned();
     s.push_str(&String::from_utf8_lossy(&out.stderr));
@@ -320,7 +333,11 @@ fn affected_tests(root: &Path) -> Verdict {
                 .filter(|line| line.starts_with("test ") && line.ends_with(" ... FAILED"))
                 .collect::<Vec<_>>()
                 .join("\n");
-            Verdict::Fail(format!("affected: {names}\n{}\n{failures}", combined(&o)))
+            let diagnostic = first_cargo_error(&String::from_utf8_lossy(&o.stderr));
+            Verdict::Fail(format!(
+                "affected: {names}\n{}\n{failures}\n{diagnostic}",
+                combined(&o)
+            ))
         }
         Err(e) => Verdict::CouldNotRun(format!("cannot run cargo test: {e}")),
     }
@@ -476,6 +493,20 @@ mod tests {
             Verdict::CouldNotRun(_)
         ));
         assert!(matches!(classify_audit(None, ""), Verdict::CouldNotRun(_)));
+    }
+
+    #[test]
+    fn cargo_failure_keeps_the_first_error_and_source_location() {
+        let stderr = "warning: unused import\nerror[E0063]: missing field `parent`\n  --> src/tests.rs:335:9\nwarning: unused constant";
+        assert_eq!(
+            first_cargo_error(stderr),
+            "error[E0063]: missing field `parent`\n--> src/tests.rs:335:9"
+        );
+        assert_eq!(
+            first_cargo_error("error: linker failed"),
+            "error: linker failed"
+        );
+        assert_eq!(first_cargo_error("warning: unused constant"), "");
     }
 
     #[test]
