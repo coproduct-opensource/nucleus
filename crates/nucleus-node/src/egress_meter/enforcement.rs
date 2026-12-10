@@ -13,11 +13,15 @@ impl EgressMeter {
         if matches!(refusal, portcullis::EgressRefusal::CeilingExhausted { .. })
             && let Some(operation) = crate::broker::parse_operation(label)
         {
-            self.observe_eval_refusal(operation);
+            self.sample_refusal(operation, "byte_ceiling");
         }
     }
 
     pub(crate) fn observe_eval_refusal(&self, operation: Operation) {
+        self.sample_refusal(operation, "policy");
+    }
+
+    fn sample_refusal(&self, operation: Operation, gate: &'static str) {
         let Some(sample) = self.eval_sample.get() else {
             return;
         };
@@ -28,18 +32,18 @@ impl EgressMeter {
         // Try once per process, including on I/O failure, so a guest that repeats
         // a denied request cannot exhaust the host's signer, log or storage.
         *saved = true;
-        if let Err(error) = self.write_refusal(operation) {
+        if let Err(error) = self.write_refusal(operation, gate) {
             tracing::warn!(%error, pod = %self.pod_id, "could not sample broker policy refusal");
         }
     }
 
-    fn write_refusal(&self, operation: Operation) -> std::io::Result<()> {
+    fn write_refusal(&self, operation: Operation, gate: &str) -> std::io::Result<()> {
         let dest = self
             .pod_dir
             .join(nucleus_spec::live_boot::EVAL_CELL_HOST_DECISIONS);
         let decision = json!({
             "version": 1, "sequence": 1, "previous_record_sha256": "", "pod_id": self.pod_id,
-            "operation": operation, "host": "denied", "guest": null, "enforced": "denied",
+            "refusal_gate": gate, "operation": operation, "host": "denied", "guest": null, "enforced": "denied",
         });
         let canonical = serde_json_canonicalizer::to_vec(&decision)?;
         let signature = self.signer.sign_enforced_decision(&canonical);

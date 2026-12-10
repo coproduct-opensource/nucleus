@@ -855,7 +855,7 @@ pub(crate) mod serving_tests {
         assert_eq!(
             decision,
             &serde_json::json!({"version":1,"pod_id":pod.to_string(),"sequence":1,
-          "previous_record_sha256":"","operation":"web_fetch","host":"denied","guest":null,"enforced":"denied"})
+          "previous_record_sha256":"","refusal_gate":"policy","operation":"web_fetch","host":"denied","guest":null,"enforced":"denied"})
         );
         let canonical = serde_json_canonicalizer::to_vec(decision).unwrap();
         let key = crate::egress_meter::test_authority().root_pubkey_hex();

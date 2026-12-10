@@ -119,6 +119,7 @@ x509-parser = { workspace = true }
 rmcp = { version = "3.10", features = ["server", "macros", "transport-io"], optional = true }
 schemars = { version = "1", optional = true }
 tokio-rustls = { workspace = true }
+nucleus-tls-provider = { path = "../nucleus-tls-provider" }
 rustls = { workspace = true }
 
 # OpenTelemetry permission telemetry (optional)
@@ -130,7 +131,7 @@ tracing-opentelemetry = { workspace = true, optional = true }
 # Remote audit sink (optional, S3-compatible)
 aws-sdk-s3 = { workspace = true, optional = true }
 aws-config = { workspace = true, optional = true }
-nix = { version = "0.31", default-features = false, features = ["fs", "process", "user"] }
+nix = { version = "0.32", default-features = false, features = ["fs", "process", "user"] }
 p256 = { version = "0.14", features = ["ecdsa"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]

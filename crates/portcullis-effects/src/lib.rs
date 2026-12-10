@@ -1794,7 +1794,7 @@ mod tests {
             clippy::let_underscore_must_use,
             reason = "ADR 0007 C-5: idempotent process-global init; Err means another test installed it first"
         )]
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
 
         let fx = PolicyEnforced {
             inner: RecordingEffects::new(),
@@ -1843,7 +1843,7 @@ mod tests {
             clippy::let_underscore_must_use,
             reason = "ADR 0007 C-5: idempotent process-global init; Err means another test installed it first"
         )]
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
 
         NetEffect::fetch(
             &fx,
@@ -2419,7 +2419,7 @@ mod tests {
             clippy::let_underscore_must_use,
             reason = "ADR 0007 C-5: idempotent process-global init; Err means another test installed it first"
         )]
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let fx = production_effects_concrete(CapabilityLattice::bottom());
         let client = reqwest::Client::new();
         let url: reqwest::Url = "https://example.com/".parse().unwrap();

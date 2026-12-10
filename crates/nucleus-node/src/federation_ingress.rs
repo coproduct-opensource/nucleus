@@ -1111,7 +1111,7 @@ mod tests {
 
     /// As `fixture_with`, with `a_extra` added to runtime-a's own `[[caller]]` table.
     fn fixture_parts(a_extra: &str, extra_caller: &str) -> Fixture {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let (a, b) = (Issuer::new(ISS_A, "key-a"), Issuer::new(ISS_B, "key-b"));
         let dir = tempfile::tempdir().unwrap();
         let toml = format!(
@@ -1655,7 +1655,7 @@ ceiling = {{ profile = "read_only" }}
     async fn a_federated_tenant_is_held_to_the_nodes_own_root() {
         // A certificate for A's principal minted under ANOTHER anchor the
         // operator trusts is refused for a federated tenant.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let f = fixture();
         let other = ring::signature::Ed25519KeyPair::from_pkcs8(
             ring::signature::Ed25519KeyPair::generate_pkcs8(&SystemRandom::new())
@@ -1718,7 +1718,7 @@ ceiling = {{ profile = "read_only" }}
 
     #[test]
     fn a_binding_in_the_nodes_own_trust_domain_does_not_load() {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let a = Issuer::new(ISS_A, "key-a");
         let bad = |extra: &str| {
             format!(

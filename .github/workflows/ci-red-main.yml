@@ -27,7 +27,7 @@ concurrency:
 jobs:
   watch:
     name: Open an issue per red workflow on main; close it when green
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - name: Reconcile issues with the latest push-to-main conclusions

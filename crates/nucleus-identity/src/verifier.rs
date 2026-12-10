@@ -50,7 +50,7 @@ impl TrustDomainVerifier {
         Ok(Self {
             trust_domain: trust_domain.into(),
             root_store,
-            crypto_provider: Arc::new(rustls::crypto::ring::default_provider()),
+            crypto_provider: Arc::new(nucleus_tls_provider::ring_provider()),
         })
     }
 
@@ -62,7 +62,7 @@ impl TrustDomainVerifier {
         Self {
             trust_domain: trust_domain.into(),
             root_store,
-            crypto_provider: Arc::new(rustls::crypto::ring::default_provider()),
+            crypto_provider: Arc::new(nucleus_tls_provider::ring_provider()),
         }
     }
 
@@ -187,7 +187,7 @@ impl IdentityVerifier {
             expected_identities,
             root_store,
             trust_anchors,
-            crypto_provider: Arc::new(rustls::crypto::ring::default_provider()),
+            crypto_provider: Arc::new(nucleus_tls_provider::ring_provider()),
             key_usage: KeyUsage::server_auth(),
         })
     }
@@ -200,7 +200,7 @@ impl IdentityVerifier {
             expected_identities: vec![],
             root_store,
             trust_anchors,
-            crypto_provider: Arc::new(rustls::crypto::ring::default_provider()),
+            crypto_provider: Arc::new(nucleus_tls_provider::ring_provider()),
             key_usage: KeyUsage::server_auth(),
         })
     }
@@ -221,7 +221,7 @@ impl IdentityVerifier {
             expected_identities,
             root_store,
             trust_anchors,
-            crypto_provider: Arc::new(rustls::crypto::ring::default_provider()),
+            crypto_provider: Arc::new(nucleus_tls_provider::ring_provider()),
             key_usage: KeyUsage::server_auth(),
         }
     }
@@ -240,7 +240,7 @@ impl IdentityVerifier {
             expected_identities,
             root_store,
             trust_anchors,
-            crypto_provider: Arc::new(rustls::crypto::ring::default_provider()),
+            crypto_provider: Arc::new(nucleus_tls_provider::ring_provider()),
             key_usage: KeyUsage::client_auth(),
         })
     }

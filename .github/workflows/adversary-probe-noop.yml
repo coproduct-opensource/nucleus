@@ -22,7 +22,7 @@ permissions:
 jobs:
   adversary-probe-falsifier:
     name: adversary probe distinguishes contained / breach / inconclusive
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - name: No-op (probe inputs not touched)
