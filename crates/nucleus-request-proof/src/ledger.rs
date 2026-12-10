@@ -231,6 +231,36 @@ mod durable_tests {
     use super::{Batch, open};
 
     #[test]
+    fn spent_proof_survives_a_writer_process_exiting_without_drop() {
+        const CHILD: &str = "NUCLEUS_REPLAY_TEST_WRITER";
+        if std::env::var_os(CHILD).is_some() {
+            let mut ledger = open(std::path::Path::new(".")).expect("open child ledger");
+            let mut batch = Batch::new();
+            batch.put(b"seen/proof/restart", b"retired");
+            ledger
+                .commit("thumb", "verified-request-proof", batch)
+                .expect("commit");
+            std::process::exit(73);
+        }
+        let dir = tempfile::tempdir().expect("test directory");
+        let status = std::process::Command::new(std::env::current_exe().expect("test binary"))
+            .args([
+                "--exact",
+                "ledger::durable_tests::spent_proof_survives_a_writer_process_exiting_without_drop",
+            ])
+            .env(CHILD, "1")
+            .current_dir(dir.path())
+            .status()
+            .expect("run writer");
+        assert_eq!(status.code(), Some(73));
+        let ledger = open(dir.path()).expect("verify chain and reacquire writer lock");
+        assert_eq!(
+            ledger.get(b"seen/proof/restart").expect("read spent proof"),
+            Some(b"retired".to_vec())
+        );
+    }
+
+    #[test]
     fn a_closed_ledgers_commits_are_on_disk_with_their_principal() {
         let dir = tempfile::tempdir().expect("tempdir");
         {
