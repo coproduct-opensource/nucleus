@@ -49,7 +49,7 @@ jobs:
   # diff, or its real verification steps for relevant changes.
   changed-crates:
     name: Detect Changed Crates
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       all: ${{ steps.detect.outputs.all }}
@@ -152,7 +152,7 @@ jobs:
   # Layer 1: LLVM source-based code coverage with threshold enforcement
   llvm-cov:
     name: Code Coverage (llvm-cov)
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     needs: changed-crates
     if: github.event.pull_request.draft != true
@@ -166,10 +166,13 @@ jobs:
         if: ${{ needs.changed-crates.outputs.all == 'true' || needs.changed-crates.outputs.crates != '' }}
         with:
           components: llvm-tools-preview
-          cache: ${{ runner.environment == 'github-hosted' }}
-      - name: Install cargo-llvm-cov (baked into the self-hosted image)
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
+      - name: Install pinned cargo-llvm-cov
         if: ${{ needs.changed-crates.outputs.all == 'true' || needs.changed-crates.outputs.crates != '' }}
-        run: command -v cargo-llvm-cov >/dev/null || cargo install cargo-llvm-cov --locked
+        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2.87.27
+        with:
+          tool: cargo-llvm-cov@0.9.0
       - name: Workspace coverage (threshold gate)
         if: ${{ needs.changed-crates.outputs.all == 'true' || needs.changed-crates.outputs.crates != '' }}
         # `shell: bash` gives `-eo pipefail`. GitHub's default `run` shell is
@@ -272,7 +275,7 @@ jobs:
   # shards holds a full 607-mutant run at ~76 a shard.
   mutants-plan:
     name: Mutation Testing plan
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     needs: changed-crates
     if: ${{ github.event.pull_request.draft != true && needs.changed-crates.outputs.mutate == 'true' }}
@@ -288,14 +291,13 @@ jobs:
           filter: blob:none
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache: ${{ runner.environment == 'github-hosted' }}
-      # The self-hosted image bakes it (docker/Dockerfile.runner
-      # CARGO_MUTANTS_VERSION); this is the hosted-runner fallback, pinned to the
-      # same version so the two environments run the same tool. It was unpinned,
-      # which both floated the version and — because nothing baked it — spent
-      # ~0.9m of a 1.4m job installing on every run of the SCARCEST pool.
-      - name: Install cargo-mutants (baked into the self-hosted image)
-        run: command -v cargo-mutants >/dev/null || cargo install cargo-mutants --version "$CARGO_MUTANTS_VERSION" --locked
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
+      # Planning, shard execution and the final verdict use the same pinned version.
+      - name: Install pinned cargo-mutants
+        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2.87.27
+        with:
+          tool: cargo-mutants@${{ env.CARGO_MUTANTS_VERSION }}
       # A full run of the six modules is ~30 min of a gate runner and ran on
       # every rebase of every PR. On pull_request and merge_group only the
       # mutants overlapping the change are tried (`--in-diff`, cargo-mutants'
@@ -384,7 +386,7 @@ jobs:
     # --jobs 2: 478 s; --jobs 3: 452 s; --jobs 4: 460 s, peak memory 7.7 GiB.
     # 3 is the knee. Each job copies the tree and builds in its own target dir,
     # so memory scales with J; 32 GiB holds it.
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 45
     needs: [changed-crates, mutants-plan]
     if: ${{ github.event.pull_request.draft != true && needs.mutants-plan.outputs.run == 'true' }}
@@ -398,9 +400,12 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache: ${{ runner.environment == 'github-hosted' }}
-      - name: Install cargo-mutants (baked into the self-hosted image)
-        run: command -v cargo-mutants >/dev/null || cargo install cargo-mutants --version "$CARGO_MUTANTS_VERSION" --locked
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
+      - name: Install pinned cargo-mutants
+        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2.87.27
+        with:
+          tool: cargo-mutants@${{ env.CARGO_MUTANTS_VERSION }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: mutants-plan
@@ -450,7 +455,7 @@ jobs:
 
   mutants:
     name: Mutation Testing
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     needs: [changed-crates, mutants-plan, mutants-shard]
     # always(): a failed, cancelled or skipped upstream must reach the decision,
@@ -466,7 +471,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         if: ${{ always() && !(needs.changed-crates.result == 'success' && needs.changed-crates.outputs.mutate != 'true') }}
         with:
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: ${{ always() && needs.mutants-plan.outputs.run == 'true' }}
         with:
@@ -499,7 +505,7 @@ jobs:
   # conformance suite survives. Here we gate Kani proof harnesses and report counts.
   proof-ratchet:
     name: Proof Count Ratchet
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     needs: changed-crates
     steps:
