@@ -54,6 +54,10 @@ jobs:
         with:
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
+          cache-targets: false
+          cache-bin: false
       - name: Install pinned cargo-deny
-        run: cargo install cargo-deny --version 0.20.2 --locked
+        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2.87.27
+        with:
+          tool: cargo-deny@0.20.2
       - run: cargo deny check advisories bans licenses sources

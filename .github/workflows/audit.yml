@@ -31,33 +31,10 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae # v2.9.1
+      - name: Install pinned cargo-audit
+        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2.87.27
         with:
-          save-if: ${{ github.ref == 'refs/heads/main' }}
-      # Work around a broken transitive dependency: `actions-rust-lang/audit`
-      # installs cargo-audit via `cargo install cargo-audit --vers 0.22.0`
-      # with no `--locked`, so it re-resolves cargo-audit's own dependency
-      # tree against whatever is newest on crates.io today rather than the
-      # tree cargo-audit 0.22.0 shipped and tested against. tinyvec 1.13.0
-      # (a transitive dep, several hops down) fails to compile under
-      # `no_std` — `TinyVec::Heap` calls the `vec!` macro but the crate only
-      # imports the `alloc::vec` MODULE, not the macro — breaking every
-      # audit run repo-wide since it was published, independent of any
-      # change in this repo. `cargo install` skips reinstalling a version
-      # that's already present, so installing it ourselves with `--locked`
-      # (cargo-audit's own vetted lockfile, which predates the broken
-      # tinyvec release) here makes the action's own install step a no-op.
-      # Safe to remove once upstream re-locks past the tinyvec fix, or once
-      # actions-rust-lang/audit exposes a `--locked` passthrough itself.
-      - name: Pre-install cargo-audit with its own locked dependency tree
-        run: cargo +stable install cargo-audit --version 0.22.0 --locked --no-default-features
-        shell: bash
-      # `cargo audit` directly, not `actions-rust-lang/audit`: on GitHub-hosted
-      # runners the action's Python wrapper crashed decoding cargo-audit's
-      # stderr (`UnicodeDecodeError: 'utf-8' codec can't decode byte 0xb7`) —
-      # the gate was red for the wrapper, not for an advisory. The pre-install
-      # above pins cargo-audit 0.22.0 with its own locked tree; this runs it.
-      # `--deny warnings` is what the action's `denyWarnings: true` did.
+          tool: cargo-audit@0.22.0
       - name: cargo audit (deny warnings)
         shell: bash
         run: cargo +stable audit --deny warnings
