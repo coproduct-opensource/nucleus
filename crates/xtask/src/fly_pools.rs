@@ -67,33 +67,13 @@ pub fn pools_json(manager_toml: &str) -> Result<String> {
     bail!("{MANAGER_TOML}: no POOLS assignment")
 }
 
-/// How a `runs-on:` variable is expected to resolve.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RunnerVar {
-    /// It must name a label some pool in `POOLS` declares.
-    Pool,
-    /// It names a runner provisioned outside the Fly manager, with the reason.
-    Outside(&'static str),
-}
-
-/// Every `vars.*` a `runs-on:` in this repository may use.
-///
-/// The VALUES live in GitHub's repository variables, which a checkout cannot read — so this is not
-/// "the variable is set to the right label", which needs the API. It is the question a checkout
-/// CAN answer and that nothing asked: **is this a runner anybody decided on?** A workflow routing
-/// jobs at `vars.CI_HEAVY_RUNNER` is syntactically perfect, passes actionlint, and queues forever
-/// against a pool nobody deployed; GitHub reports a job waiting for a runner exactly the way it
-/// reports a busy pool, which is why it reads as capacity and gets waited on rather than fixed.
-const RUNNER_VARS: &[(&str, RunnerVar)] = &[
-    ("CI_BUILD_RUNNER", RunnerVar::Pool),
-    ("CI_RUNNER", RunnerVar::Pool),
-    (
-        "CI_MACOS_RUNNER",
-        RunnerVar::Outside("Apple hardware; no Fly pool can host it"),
-    ),
+/// Runner variables with a dedicated hardware requirement. The retired Linux pools have no
+/// variable routes. A typo or reintroduction of a retired label must fail this check.
+const RUNNER_VARS: &[(&str, &str)] = &[
+    ("CI_MACOS_RUNNER", "operator-selected Apple hardware"),
     (
         "ARM64_METAL_RUNNER",
-        RunnerVar::Outside("bare-metal arm64 with KVM and vsock, provisioned per-fork"),
+        "arm64 with KVM and vsock, provisioned per-fork",
     ),
 ];
 
@@ -295,25 +275,11 @@ fn routing(root: &Path, pools: &[ci_fly_runner::PoolSpec]) -> Result<()> {
         }
 
         for v in &vars {
-            let Some((_, kind)) = RUNNER_VARS.iter().find(|(n, _)| n == v) else {
+            if !RUNNER_VARS.iter().any(|(name, _)| name == v) {
                 println!(
-                    "  FAIL  {}:{} routes at `vars.{v}`, which is not a runner variable this \
-                     repository has decided on. Add it to RUNNER_VARS as a pool label or as a \
-                     runner provisioned elsewhere, with the reason — a variable nobody declared \
-                     is a pool nobody deployed, and the job waits for it the same way it waits \
-                     for a busy one.",
+                    "  FAIL  {}:{} routes at undeclared runner variable `vars.{v}`",
                     s.file, s.line
                 );
-                failures += 1;
-                continue;
-            };
-            if let RunnerVar::Outside(_) = kind {
-                continue;
-            }
-            // `Pool`: nothing here can read the variable's value, and saying so is better than
-            // implying it was checked. What IS decided is that a pool exists to be named.
-            if pools.is_empty() {
-                println!("  FAIL  vars.{v} must name a pool, and POOLS declares none");
                 failures += 1;
             }
         }
@@ -340,12 +306,9 @@ fn routing(root: &Path, pools: &[ci_fly_runner::PoolSpec]) -> Result<()> {
         );
     }
     println!(
-        "ok: {} `runs-on:` site(s), all routable — {} pool variable(s), {} guarded against an unset variable, {} listed exception(s)",
+        "ok: {} `runs-on:` site(s), all routable — {} hardware variable(s), {} guarded against an unset variable, {} listed exception(s)",
         sites.len(),
-        RUNNER_VARS
-            .iter()
-            .filter(|(_, k)| *k == RunnerVar::Pool)
-            .count(),
+        RUNNER_VARS.len(),
         guarded,
         OUTSIDE_LABELS.len()
     );
@@ -613,8 +576,8 @@ fn readme_site_counts(root: &Path, joined: &str) -> Result<()> {
 
     let mut wrong = Vec::new();
     for (claim, actual, what) in [
-        ("`runs-on` sites)", build, "build"),
-        (" sites), opt-in", gate, "gate"),
+        (" build `runs-on` sites)", build, "build"),
+        (" gate `runs-on` sites)", gate, "gate"),
     ] {
         // The number immediately before the claim phrase, e.g. "(27 `runs-on` sites)".
         let Some(before) = joined
