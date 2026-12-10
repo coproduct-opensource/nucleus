@@ -21,6 +21,7 @@ on:
       - "crates/portcullis-core/lean/CertChainMonotoneExtracted.lean"
       - "crates/portcullis-core/lean/generated-certchain/**"
       - ".github/workflows/aeneas-certchain.yml"
+      - ".github/actions/setup-aeneas/action.yml"
   pull_request:
     paths:
       - "crates/portcullis-core/src/certchain.rs"
@@ -29,6 +30,7 @@ on:
       - "crates/portcullis-core/lean/CertChainMonotoneExtracted.lean"
       - "crates/portcullis-core/lean/generated-certchain/**"
       - ".github/workflows/aeneas-certchain.yml"
+      - ".github/actions/setup-aeneas/action.yml"
   workflow_dispatch:
 
 concurrency:
@@ -46,7 +48,7 @@ env:
 jobs:
   aeneas-certchain:
     name: Scoped Aeneas (certificate chain) + parity + monotonicity theorem
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
 
     steps:
@@ -82,58 +84,10 @@ jobs:
           cargo test -p portcullis-core --all-features certchain
           cargo test -p portcullis --lib chain_attenuates_agrees_with_verify_certificate
 
-      - name: Cache Aeneas binary
-        id: cache-aeneas-bin
-        if: ${{ runner.environment == 'github-hosted' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+      - name: Install verified Aeneas and Charon
+        uses: ./.github/actions/setup-aeneas
         with:
-          path: /tmp/aeneas-bin
-          key: aeneas-bin-${{ runner.os }}-${{ runner.arch }}-${{ env.AENEAS_RELEASE }}
-
-      - name: Download Aeneas pre-built binaries
-        if: steps.cache-aeneas-bin.outputs.cache-hit != 'true' && runner.environment == 'github-hosted'
-        run: |
-          gh release download "$AENEAS_RELEASE" \
-            --repo AeneasVerif/aeneas \
-            --pattern "aeneas-linux-$(uname -m).tar.gz" \
-            --dir /tmp
-          mkdir -p /tmp/aeneas-bin
-          tar xzf /tmp/aeneas-linux-"$(uname -m)".tar.gz -C /tmp/aeneas-bin
-        env:
-          GH_TOKEN: ${{ github.token }}
-
-      - name: Add Aeneas to PATH
-        # Self-hosted: use the baked copy when the image has one, and otherwise
-        # install to the machine's persistent volume.
-        run: |
-          set -euo pipefail
-          if [ "${{ runner.environment }}" = "github-hosted" ]; then
-            echo "/tmp/aeneas-bin" >> "$GITHUB_PATH"
-          elif [ -x /opt/aeneas/aeneas ]; then
-            echo "/opt/aeneas" >> "$GITHUB_PATH"
-          else
-            # Not baked, and on the Fly pool it cannot be: Charon + Aeneas do not
-            # fit under Fly's 8 GB uncompressed rootfs cap, which is why the
-            # image that tried took the pool down (#2719, #2721). The machine's
-            # 40 GB volume has room, so this downloads once per MACHINE rather
-            # than once per job, and falls back to scratch where there is no
-            # volume so the lane never depends on one existing.
-            dir="${AENEAS_CACHE:-/data/cache/aeneas}/$AENEAS_RELEASE"
-            mkdir -p "$dir" 2>/dev/null || dir="${RUNNER_TEMP:-/tmp}/aeneas/$AENEAS_RELEASE"
-            mkdir -p "$dir"
-            if [ ! -x "$dir/aeneas" ]; then
-              tmp="$(mktemp -d)"
-              gh release download "$AENEAS_RELEASE" \
-                --repo AeneasVerif/aeneas \
-                --pattern "aeneas-linux-$(uname -m).tar.gz" \
-                --dir "$tmp"
-              tar xzf "$tmp/aeneas-linux-$(uname -m).tar.gz" -C "$dir"
-              rm -rf "$tmp"
-            fi
-            echo "$dir" >> "$GITHUB_PATH"
-          fi
-        env:
-          GH_TOKEN: ${{ github.token }}
+          release: ${{ env.AENEAS_RELEASE }}
 
       - name: Verify tools
         run: |

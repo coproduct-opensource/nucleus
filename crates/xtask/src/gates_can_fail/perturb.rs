@@ -649,8 +649,8 @@ pub fn perturb_gatehouse_bin_dir_dropped(_: &Path, t: &str) -> Perturbed {
 pub fn perturb_runs_on_undeclared_var(_: &Path, t: &str) -> Perturbed {
     ok(perl_first(
         t,
-        r"(runs-on: \$\{\{ vars\.)CI_RUNNER",
-        "${1}CI_HEAVY_RUNNER",
+        r"(?m)^([ \t]+runs-on:)[ \t]+[^\n]+",
+        "${1} $${{ vars.CI_HEAVY_RUNNER || 'ubuntu-24.04' }}",
     ))
 }
 

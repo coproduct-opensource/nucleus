@@ -36,7 +36,7 @@ permissions:
 jobs:
   manifest-guards:
     name: Manifest Guards
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     # 15 since this job began building xtask for `pin-parity`, matching every other
     # job that runs `cargo run -p xtask` (ci-assurance, ck-admit, line-ratchet).
     timeout-minutes: 15
@@ -47,7 +47,8 @@ jobs:
 
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
 
       - name: Cargo metadata smoke (whole workspace parses, empty stderr)
         run: |
