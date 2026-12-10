@@ -561,6 +561,18 @@ impl WorkloadLaunch {
             }
         }
 
+        // Both guarantees or neither: a subordinate-id child (Program C, C2) in
+        // its own PID namespace (#3344) is not composed, so the plan is
+        // refused rather than spawned without one of them.
+        if pids == nucleus::PidNamespace::Own && confinement.subordinate().is_some() {
+            return Err(Refused(
+                "this workload would run at subordinate host ids in its own PID namespace, \
+                 and that combination is not supported: refusing rather than dropping either \
+                 the PID namespace or the subordinate ids"
+                    .to_string(),
+            ));
+        }
+
         Ok(AdmittedWorkloadPlan {
             command: self.command,
             args: self.args,
@@ -2403,3 +2415,6 @@ mod pidns_tests;
 #[cfg(test)]
 #[path = "workload_companion_tests.rs"]
 mod companion_tests;
+
+#[cfg(all(test, target_os = "linux"))]
+mod subordinate_canary_tests;

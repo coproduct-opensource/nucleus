@@ -20,7 +20,7 @@ permissions:
 jobs:
   check:
     name: Check line ceiling
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     # 15, matching every other job that runs `cargo run -p xtask` (ci-assurance,
     # ck-admit): the gate is milliseconds of work behind a cargo build of the
     # xtask tree, and 5 was sized for a shell script that needed no toolchain.
@@ -33,7 +33,7 @@ jobs:
 
   ratchet-down:
     name: Ratchet ceiling down
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:

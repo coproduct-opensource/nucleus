@@ -260,7 +260,7 @@ fn create_client(args: &NodeArgs) -> Result<HttpClient> {
     // defensively (and idempotently: `install_default` errors if one is
     // already installed, hence `let _ =`) doing it here too means this
     // function works correctly wherever it's called from, including tests.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
 
     // The node's certificate names it by SPIFFE ID, not by hostname, so
     // hostname verification cannot identify it; `node_tls` checks the chain
@@ -519,7 +519,7 @@ mod tests {
 
         // `rustls-no-provider`: the client refuses to build without one, whichever
         // test in this binary happens to run first.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let client = HttpClient(reqwest::Client::builder().timeout(short).build().unwrap());
         let (status, _) = client
             .send(reqwest::Method::POST, &url, &[], b"{}", long)

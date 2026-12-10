@@ -1,0 +1,12 @@
+[package]
+name = "nucleus-tls-provider"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "The ring-backed rustls provider used by Nucleus TLS clients and servers"
+
+[dependencies]
+rustls = { workspace = true }
+
+[lints]
+workspace = true

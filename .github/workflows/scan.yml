@@ -23,7 +23,7 @@ jobs:
     # Compile-class: `cargo build -p nucleus-audit --release` before the scan.
     # On the gate pool (0.5 CPU request, 2 CPU limit) it was 11 pool-minutes
     # per PR — the second-largest named consumer in the CI metrics.
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     # Required context: without a timeout the job inherits GitHub's 360-minute
     # default, which is the whole merge-queue check budget (ci-spec I7).
     timeout-minutes: 20
@@ -34,7 +34,8 @@ jobs:
 
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
 
       - name: Build nucleus-audit
         run: cargo build -p nucleus-audit --release
@@ -120,7 +121,7 @@ jobs:
   # Test the standalone scan action (downloads pre-built binary from releases)
   scan-action:
     name: Scan Action (integration)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     # Only run on main — the action downloads from releases, so it needs a published version
     if: github.ref == 'refs/heads/main'
     steps:

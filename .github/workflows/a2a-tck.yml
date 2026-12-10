@@ -46,7 +46,7 @@ jobs:
   tck:
     continue-on-error: true
     name: a2a-tck --level must (jsonrpc + http_json)
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     # ADVISORY — the target does not pass --level must yet (79.5% MUST at
     # a2a-tck@29063fe; full breakdown in the uploaded compatibility report).
@@ -67,7 +67,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
           cache-workspaces: examples/a2a-server
       - name: Build the transport-conformance target
         working-directory: examples/a2a-server
