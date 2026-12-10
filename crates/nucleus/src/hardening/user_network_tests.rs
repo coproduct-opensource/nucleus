@@ -332,7 +332,11 @@ fn the_hook_records_the_bind_it_makes() {
     assert!(bind.canonical().ends_with(":ro"), "{}", bind.canonical());
     for none in [
         Isolation::None,
-        Isolation::NetnsThenDrop { uid: 7, gid: 7 },
+        Isolation::NetnsThenDrop {
+            uid: 7,
+            gid: 7,
+            parent: 1,
+        },
         Isolation::PidnsThenDrop { uid: 7, gid: 7 },
         Isolation::PidnsThenUserNetwork {
             uid: DEFAULT_CHILD_UID,
