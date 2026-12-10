@@ -107,6 +107,9 @@ ci.yml::policy-kernel-parity::Report | UNCOVERED: relay of a consolidated step's
 ci.yml::declassify-sink-scope-enforced::Report | UNCOVERED: relay of a consolidated step's outcome to this required context; the relayed step carries the falsifier
 ci.yml::cross-pod-lineage::Report | UNCOVERED: relay of a consolidated step's outcome to this required context; the relayed step carries the falsifier
 ci.yml::c1-inbound-fences-enforced::Report | UNCOVERED: relay of a consolidated step's outcome to this required context; the relayed step carries the falsifier
+ci.yml::clippy::Require the verified SDK producer | falsified by ci/verifier-sdk-gates.rb in verifier-sdk
+ci.yml::verifier-sdk::Verify both embedded SDK digests | falsified by ci/verifier-sdk-gates.rb in verifier-sdk
+ci.yml::workspace-tests::Require the verified SDK producer | falsified by ci/verifier-sdk-gates.rb in verifier-sdk
 ci.yml::gates-can-fail::Report | UNCOVERED: relay of a consolidated step's outcome to this required context; the relayed step carries the falsifier
 ci.yml::verify-strict::Report | UNCOVERED: no falsifier yet
 ci.yml::sandbox-trusted-base-gate::Report | UNCOVERED: no falsifier yet
