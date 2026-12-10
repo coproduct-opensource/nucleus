@@ -1,0 +1,11 @@
+crates/nucleus-github-oidc/**
+.github/workflows/aeneas-oidc-spiffe.yml
+.github/actions/setup-aeneas/action.yml
+crates/xtask/src/lean_replay/**
+crates/xtask/src/lean_action_builds.rs
+ci/scope/aeneas-oidc-spiffe.paths
+crates/ci-scope/**
+crates/xtask/src/lean_tier.rs
+Cargo.toml
+Cargo.lock
+rust-toolchain.toml

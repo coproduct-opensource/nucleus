@@ -21,13 +21,13 @@ on:
       - ".github/actions/setup-aeneas/action.yml"
       - "crates/xtask/src/lean_replay/**"
       - "crates/xtask/src/lean_action_builds.rs"
+      - "ci/scope/aeneas-oidc-spiffe.paths"
+      - "crates/ci-scope/**"
+      - "crates/xtask/src/lean_tier.rs"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
   pull_request:
-    paths:
-      - "crates/nucleus-github-oidc/**"
-      - ".github/workflows/aeneas-oidc-spiffe.yml"
-      - ".github/actions/setup-aeneas/action.yml"
-      - "crates/xtask/src/lean_replay/**"
-      - "crates/xtask/src/lean_action_builds.rs"
   merge_group:
   workflow_dispatch:
 
@@ -65,48 +65,26 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-      # `paths:` under `merge_group:` parses and is then IGNORED by GitHub, so
-      # the scoping declared above holds on pull_request and is silently dropped
-      # in the merge queue -- where speculative batches multiply it by the queue
-      # depth. This restores the declared intent for merge_group only; the
-      # PATTERN is DERIVED from the paths above and ci/merge-group-scope-parity.sh
-      # fails if they ever disagree.
+      # One producer reports the OIDC check, including on mixed-path PRs.
       - name: Is this change in scope?
-        id: scope
+        id: relevance
         env:
-          # Never interpolate ${{ }} into a run script (zizmor hardening).
+          SCOPE_PATHS: ci/scope/aeneas-oidc-spiffe.paths
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.merge_group.base_sha }}
-          HEAD: ${{ github.event.merge_group.head_sha }}
-          PATTERN: '^\.github/actions/setup\-aeneas/action\.yml$|^\.github/workflows/aeneas\-oidc\-spiffe\.yml$|^crates/nucleus\-github\-oidc/|^crates/xtask/src/(lean_replay/|lean_action_builds\.rs$)'
-        run: |
-          set -euo pipefail
-          if [ "$EVENT" != "merge_group" ]; then
-            echo "relevant=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          if [ -z "${BASE:-}" ] || [ -z "${HEAD:-}" ]; then
-            # Fail OPEN: an unknown range must run, never skip.
-            echo "relevant=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          if git diff --name-only "$BASE" "$HEAD" | grep -qE "$PATTERN"; then
-            echo "relevant=true" >> "$GITHUB_OUTPUT"; echo "in scope -- running."
-          else
-            echo "relevant=false" >> "$GITHUB_OUTPUT"
-            echo "nothing in this merge group matches; skipping the expensive"
-            echo "steps. The job still reports, so it stays required-check safe."
-          fi
-
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        run: cargo run -q --locked -p ci-scope
 
       # --- Rust nightly for Charon MIR extraction ---
       - name: Install Rust nightly for Charon
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: ${{ env.CHARON_NIGHTLY }}
           components: rustc-dev,llvm-tools-preview,rust-src
 
       - name: Rust / cargo cache (Charon target dir)
-        if: ${{ runner.environment == 'github-hosted' && (steps.scope.outputs.relevant == 'true') }}
+        if: ${{ runner.environment == 'github-hosted' && (steps.relevance.outputs.relevant == 'true') }}
         uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae # v2.9.1
         with:
           key: charon-oidc-${{ env.CHARON_NIGHTLY }}-${{ env.AENEAS_RELEASE }}
@@ -119,30 +97,30 @@ jobs:
       # charset, and pin the lossy-collapse SPIFFE-id COLLISION. They close the
       # production↔extracted gap the Lean theorems then build on.
       - name: Stable toolchain (for cargo test)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
 
       - name: Parity + collision tests (extracted slice ≡ production derivation)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         run: cargo test -p nucleus-github-oidc --lib extracted::oidc_spiffe
 
       - name: Install verified Aeneas and Charon
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         uses: ./.github/actions/setup-aeneas
         with:
           release: ${{ env.AENEAS_RELEASE }}
 
       - name: Verify tools
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         run: |
           which charon && charon version || true
           which aeneas && aeneas -version || true
 
       # --- SCOPED Charon extraction: only the derivation subgraph ---
       - name: Charon scoped MIR extraction
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         working-directory: crates/nucleus-github-oidc
         run: |
           # `charon cargo` exits 0 and emits NOTHING when cargo has nothing to
@@ -163,7 +141,7 @@ jobs:
           charon cargo --preset aeneas $STARTS
 
       - name: Aeneas Lean 4 translation (scoped slice)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         run: |
           mkdir -p crates/nucleus-github-oidc/lean/ci-generated
           LLBC="$(find crates/nucleus-github-oidc . -maxdepth 2 -name 'nucleus_github_oidc.llbc' -print -quit)"
@@ -180,7 +158,7 @@ jobs:
       # import path needs no retargeting (this crate's generated lib namespace is
       # `NucleusGithubOidc`, already what Funs.lean imports).
       - name: Canonicalize generated/ from the fresh extraction
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         run: |
           DST=crates/nucleus-github-oidc/lean/generated/NucleusGithubOidc
           SRC=crates/nucleus-github-oidc/lean/ci-generated
@@ -197,7 +175,7 @@ jobs:
           echo "generated/ canonicalized from the fresh extraction; theorem builds against it."
 
       - name: Dump FULL canonical generated defs (to audit the proof against)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         run: |
           echo "CANONICAL-TYPES-START"
           cat crates/nucleus-github-oidc/lean/generated/NucleusGithubOidc/Types.lean
@@ -214,7 +192,7 @@ jobs:
       # its checkout plus build is ~8 GB, most of the repository's cache quota.
       - name: Restore Lake build output
         id: lake-cache
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         continue-on-error: true
         timeout-minutes: 10
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -231,7 +209,7 @@ jobs:
 
       # --- Build the theorem + capture the REAL axiom set ---
       - name: Install the pinned Lean toolchain
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
         env:
           LEAN_NUM_THREADS: "4"
@@ -245,7 +223,7 @@ jobs:
           use-github-cache: "false"
 
       - name: Fetch Mathlib artifacts with one recovery attempt
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         working-directory: crates/nucleus-github-oidc/lean
         env:
           MATHLIB_CACHE_GET_URL: https://cache.mathlib.org/mathlib4
@@ -257,7 +235,7 @@ jobs:
           fi
 
       - name: Build Lean project with cached artifacts
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
         env:
           LEAN_NUM_THREADS: "4"
@@ -277,7 +255,7 @@ jobs:
       # Only reached when the build above succeeded, so a failed build never
       # becomes the next run's starting point.
       - name: Save Lake build output
-        if: ${{ steps.scope.outputs.relevant == 'true' && github.ref == 'refs/heads/main' && steps.lake-cache.outputs.cache-hit != 'true' }}
+        if: ${{ steps.relevance.outputs.relevant == 'true' && github.ref == 'refs/heads/main' && steps.lake-cache.outputs.cache-hit != 'true' }}
         continue-on-error: true
         timeout-minutes: 10
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -288,7 +266,7 @@ jobs:
           key: ${{ steps.lake-cache.outputs.cache-primary-key }}
 
       - name: Replay build messages for axiom-profile checks (extracted core + theorems)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         working-directory: crates/nucleus-github-oidc/lean
         # `shell: bash` is LOAD-BEARING. GitHub's default `run` shell is
         # `bash -e {0}` — `-e` WITHOUT pipefail — so `lake build X | tee log`
@@ -304,7 +282,7 @@ jobs:
 
 
       - name: Assert clean axiom set (no sorryAx / opaque axioms)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         working-directory: crates/nucleus-github-oidc/lean
         shell: bash
         run: |
@@ -331,7 +309,7 @@ jobs:
           echo "No sorryAx / opaque-External axiom detected in the axiom audit."
 
       - name: Reject sorry (proof holes)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         working-directory: crates/nucleus-github-oidc/lean
         run: |
           # Match `sorry`/`admit` as actual tactic/term USAGE (preceded by `:=`,
@@ -352,8 +330,8 @@ jobs:
       # Lean-action build, the lakefile and the lake manifest; a run that replays
       # nothing is red, not green.
       - name: leanchecker replays the proven tier (second kernel pass)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         run: cargo run -q -p xtask -- lean-replay --workflow .github/workflows/aeneas-oidc-spiffe.yml
       - name: The replay goes red on a forged proof term (and green on its sound twin)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         run: cargo run -q -p xtask -- lean-replay --self-test crates/nucleus-github-oidc/lean
