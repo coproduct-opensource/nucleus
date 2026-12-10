@@ -692,18 +692,26 @@ mod tests {
             sites.len(),
             super::MIN_SITES
         );
-        // The block-scalar site must come through as one expression, not as the bare `>-`.
-        assert!(
-            sites
-                .iter()
-                .any(|s| s.expr.contains("needs.scope.outputs.relevant")),
-            "the `runs-on: >-` block scalar was not joined"
-        );
         // And a bare literal must survive as itself, or the 79 bare sites go unchecked.
         assert!(
             sites.iter().any(|s| s.expr == "ubuntu-latest"),
             "bare literal sites were dropped"
         );
+    }
+
+    #[test]
+    fn folded_runner_expression_ends_at_the_next_job_key() {
+        let root = tempfile::tempdir().unwrap();
+        let workflows = root.path().join(".github/workflows");
+        std::fs::create_dir_all(&workflows).unwrap();
+        std::fs::write(
+            workflows.join("probe.yml"),
+            "jobs:\n  probe:\n    runs-on: >-\n      ${{ vars.CI_RUNNER\n      || 'ubuntu-latest' }}\n    timeout-minutes: 5\n",
+        )
+        .unwrap();
+        let sites = super::runs_on_sites(root.path()).unwrap();
+        assert_eq!(sites.len(), 1);
+        assert_eq!(sites[0].expr, "${{ vars.CI_RUNNER || 'ubuntu-latest' }}");
     }
 
     /// Exactly one site in this repository routes at a variable with no literal fallback, and it
