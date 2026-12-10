@@ -258,10 +258,21 @@ jobs:
 
       - name: Build Lean project with cached artifacts
         if: steps.scope.outputs.relevant == 'true'
-        working-directory: crates/nucleus-github-oidc/lean
+        uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
         env:
           LEAN_NUM_THREADS: "4"
-        run: lake build NucleusGithubOidc OidcSpiffeProofs JwtSvidClaimsProofs
+        with:
+          lake-package-directory: crates/nucleus-github-oidc/lean
+          auto-config: "false"
+          build: "true"
+          test: "false"
+          lint: "false"
+          use-mathlib-cache: "false"
+          use-github-cache: "false"
+          build-args: >-
+            NucleusGithubOidc
+            OidcSpiffeProofs
+            JwtSvidClaimsProofs
 
       # Only reached when the build above succeeded, so a failed build never
       # becomes the next run's starting point.
