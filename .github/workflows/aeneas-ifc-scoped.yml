@@ -579,7 +579,7 @@ jobs:
         working-directory: crates/portcullis-core/lean
         shell: bash
         run: |
-          LOGS="/tmp/lake-ifc.log /tmp/lake-auth-ifc.log /tmp/lake-deriv-ifc.log /tmp/lake-prov-ifc.log /tmp/lake-mediation.log /tmp/lake-egress.log /tmp/lake-credential.log /tmp/lake-capquantale.log /tmp/lake-identity.log /tmp/lake-channel.log /tmp/lake-declass.log /tmp/lake-link.log /tmp/lake-tls.log /tmp/lake-decision.log"
+          LOGS="/tmp/lake-ifc.log /tmp/lake-auth-ifc.log /tmp/lake-deriv-ifc.log /tmp/lake-prov-ifc.log /tmp/lake-mediation.log /tmp/lake-egress.log /tmp/lake-credential.log /tmp/lake-capquantale.log /tmp/lake-identity.log /tmp/lake-channel.log /tmp/lake-declass.log /tmp/lake-link.log /tmp/lake-tls.log /tmp/lake-decision.log /tmp/lake-gauntlet.log"
 
           # NON-VACUITY FIRST. Every check below is "the log does not contain a
           # bad string", and an EMPTY log satisfies all of them — which is
