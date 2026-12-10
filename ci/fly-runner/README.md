@@ -61,21 +61,10 @@ checkout, toolchain or executable); a gate pool Machine has no volume.
 
 | pool | label | Machine | jobs |
 |---|---|---|---|
-| build | `nucleus-fly-build` | performance-8x, 32 GB, one volume each (7 × 40 GB + 17 × 20 GB); size 24, standby 24 | everything on `CI_BUILD_RUNNER`: workspace tests, clippy, live-path gates, hack, llvm-cov, mutation testing (its plan, each shard and the decision), dylint, the A2A example (26 `runs-on` sites) |
-| gate | `nucleus-fly-gate` | shared-cpu-8x, 16 GB, no volume; size 40, standby 40 | everything on `CI_RUNNER` (42 sites), opt-in |
+| build | `nucleus-fly-build` | performance-8x, 32 GB, one volume each (7 × 40 GB + 17 × 20 GB); size 24, standby 24 | Historical build pool (0 build `runs-on` sites) |
+| gate | `nucleus-fly-gate` | shared-cpu-8x, 16 GB, no volume; size 40, standby 40 | Historical gate pool (0 gate `runs-on` sites) |
 
-Routing is the two repository variables the workflows already read:
-
-```sh
-gh variable set CI_BUILD_RUNNER --repo coproduct-opensource/nucleus --body nucleus-fly-build
-# second lever, after the build pool has run a day of jobs cleanly:
-gh variable set CI_RUNNER --repo coproduct-opensource/nucleus --body nucleus-fly-gate
-```
-
-The build pool alone removes the jobs that hold a hosted slot for 6 to 12 minutes; the short
-jobs left on hosted runners then flow. The gate pool takes the rest. Jobs that hard-code
-`ubuntu-latest` (63 sites) or `ubuntu-24.04` (16) stay hosted; those are the ones that need
-Docker, CodeQL or a hosted-only tool.
+Public Linux CI selects standard GitHub-hosted runners in the workflow files. The table records the retained manager configuration. The following measurements describe its historical operation.
 
 **Measured after the fact, 2026-09-12.** The consolidation below was justified by
 an estimate (~38 minutes of slot wait per merged PR). The merge group on main's
@@ -164,9 +153,7 @@ a 27-minute group that is up to about 4 merges an hour while nothing goes red. C
 
 ## Rollback
 
-Unset `CI_BUILD_RUNNER` (and `CI_RUNNER`): new jobs use hosted runners; jobs already queued
-on a pool label keep it until their run is re-created. `fly machine stop` the manager to stop
-new starts; running jobs finish on their own. Destroy the worker Machines and volumes only when
+The public Linux workflows route directly to GitHub. Jobs already queued against an old label keep it until GitHub creates a new run. Destroy the worker Machines and volumes only when
 abandoning the pool (stopped Machines and volumes keep billing storage). No branch protection,
 required context or queue setting is touched by any of this.
 

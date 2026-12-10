@@ -41,7 +41,7 @@ permissions:
 jobs:
   admit:
     name: Constitutional Gate (in-repo)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     env:
       CARGO_TERM_COLOR: never
@@ -84,7 +84,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         if: steps.scope.outputs.relevant == 'true'
         with:
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - name: Extract base manifest + changed files
         if: steps.scope.outputs.relevant == 'true'
         # Pass github.base_ref via env (never interpolate ${{ }} into a run
