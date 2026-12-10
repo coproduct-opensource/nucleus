@@ -1,0 +1,118 @@
+name: Hosted Lean benchmark
+on: workflow_dispatch
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  benchmark:
+    name: Hosted Lean benchmark (${{ matrix.package }})
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - package: ci/lean
+            workflow: ci-spec-lean
+            job: ci-spec-lean
+            edit: CiSpecBite.lean
+          - package: crates/portcullis-core/lean
+            workflow: research-lean-build
+            job: research-lean-build
+            edit: CechCohomology.lean
+    env:
+      LEAN_NUM_THREADS: "4"
+      PACKAGE: ${{ matrix.package }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+
+      - name: Record revision and production targets
+        env:
+          WORKFLOW: ${{ matrix.workflow }}
+          JOB: ${{ matrix.job }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          ruby -ryaml -e '
+            steps = YAML.load_file(ARGV[0]).fetch("jobs").fetch(ARGV[1]).fetch("steps")
+            build = steps.fetch(steps.index { |s| s["name"] == "Build Lean project with cached artifacts" })
+            args = build.fetch("with").fetch("build-args").split
+            abort "invalid build targets" unless args.any? && args.all? { |a| a.match?(/\A[A-Za-z][A-Za-z0-9_.]*\z/) }
+            puts args
+          ' ".github/workflows/$WORKFLOW.yml" "$JOB" > "$RUNNER_TEMP/targets"
+          created=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID" --jq .created_at)
+          echo "Run created: $created; checkout complete: $(date -u +%FT%TZ); commit: $(git rev-parse HEAD)" >> "$GITHUB_STEP_SUMMARY"
+          cat "$RUNNER_TEMP/targets"
+
+      - name: Install pinned Lean toolchain
+        uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee
+        with:
+          lake-package-directory: ${{ matrix.package }}
+          auto-config: "false"
+          build: "false"
+          test: "false"
+          lint: "false"
+          use-mathlib-cache: "false"
+          use-github-cache: "false"
+
+      - name: Hydrate official Mathlib artifacts
+        if: matrix.workflow == 'research-lean-build'
+        working-directory: ${{ matrix.package }}
+        env:
+          MATHLIB_CACHE_GET_URL: https://cache.mathlib.org/mathlib4
+        shell: bash
+        run: /usr/bin/time -v lake exe cache get
+
+      - name: Measure cold, warm and one-module builds
+        id: measure
+        working-directory: ${{ matrix.package }}
+        env:
+          EDIT: ${{ matrix.edit }}
+        shell: bash
+        run: |
+          mapfile -t targets < "$RUNNER_TEMP/targets"
+          for phase in cold warm changed; do
+            if [[ "$phase" == changed ]]; then
+              printf '\nprivate theorem hostedBenchmarkProbe : True := by trivial\n' >> "$EDIT"
+            fi
+            echo "### $phase" >> "$GITHUB_STEP_SUMMARY"
+            # Include the initial sample even for a sub-second warm build.
+            sample() { df -Pk . | awk 'NR == 2 {print $4}'; }
+            sample > "$RUNNER_TEMP/free"
+            (while sleep 2; do sample >> "$RUNNER_TEMP/free"; done) &
+            sampler=$!
+            trap 'kill "$sampler" 2>/dev/null || true' EXIT
+            status=0
+            /usr/bin/time -f 'elapsed_seconds=%e max_process_rss_KiB=%M' -o "$RUNNER_TEMP/timing" \
+              lake build "${targets[@]}" || status=$?
+            kill "$sampler" 2>/dev/null || true
+            wait "$sampler" 2>/dev/null || true
+            trap - EXIT
+            sample >> "$RUNNER_TEMP/free"
+            cat "$RUNNER_TEMP/timing" >> "$GITHUB_STEP_SUMMARY"
+            echo "minimum_sampled_free_KiB=$(sort -n "$RUNNER_TEMP/free" | head -1) exit=$status" >> "$GITHUB_STEP_SUMMARY"
+            if ((status)); then exit "$status"; fi
+          done
+
+      - name: Report queue and execution times
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+          JOB_NAME: Hosted Lean benchmark (${{ matrix.package }})
+          BUILD_OUTCOME: ${{ steps.measure.outcome }}
+        shell: bash
+        run: |
+          jobs=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs")
+          row=$(jq -er --arg name "$JOB_NAME" '.jobs[] | select(.name == $name) | [.created_at,.started_at] | @tsv' <<< "$jobs")
+          IFS=$'\t' read -r created started <<< "$row"
+          queued_at=$(date -d "$created" +%s)
+          started_at=$(date -d "$started" +%s)
+          end=$(date +%s)
+          echo "Queue wait: $((started_at-queued_at)) s. Execution through final build: $((end-started_at)) s. Build outcome: $BUILD_OUTCOME." >> "$GITHUB_STEP_SUMMARY"
+          if [[ "$BUILD_OUTCOME" == success ]]; then
+            echo "Job creation to final green build: $((end-queued_at)) s." >> "$GITHUB_STEP_SUMMARY"
+          fi

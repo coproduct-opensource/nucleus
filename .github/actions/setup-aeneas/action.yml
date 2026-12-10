@@ -1,0 +1,46 @@
+name: Install Aeneas and Charon
+description: Verify and extract the pinned Linux x86_64 proof tools
+inputs:
+  release:
+    description: Aeneas release used by the extraction workflow
+    required: true
+runs:
+  using: composite
+  steps:
+    - name: Restore the release archive
+      id: archive
+      continue-on-error: true
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/aeneas-linux-x86_64.tar.gz
+        key: aeneas-archive-x86_64-${{ hashFiles('.github/actions/setup-aeneas/action.yml') }}
+
+    - name: Verify the archive and install the tools
+      shell: bash
+      env:
+        RELEASE: ${{ inputs.release }}
+      run: |
+        test "$RUNNER_OS/$RUNNER_ARCH" = Linux/X64
+        test "$RELEASE" = nightly-2026.06.10
+        cd "$RUNNER_TEMP"
+        archive=aeneas-linux-x86_64.tar.gz
+        digest=0d2e6682029b66a7f5f60f53b89e51e382fe95331bf051569509794abc69f86b
+        verify() { echo "$digest  $archive" | sha256sum -c -; }
+        if [[ ! -f "$archive" ]] || ! verify; then
+          curl --fail --location --retry 3 --output "$archive" \
+            "https://github.com/AeneasVerif/aeneas/releases/download/$RELEASE/$archive"
+          verify
+        fi
+        mkdir -p aeneas-bin
+        tar xzf "$archive" -C aeneas-bin
+        test -x aeneas-bin/aeneas
+        test -x aeneas-bin/charon
+        echo "$RUNNER_TEMP/aeneas-bin" >> "$GITHUB_PATH"
+
+    - name: Save verified archive from main
+      if: github.ref == 'refs/heads/main' && steps.archive.outputs.cache-hit != 'true'
+      continue-on-error: true
+      uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+      with:
+        path: ${{ runner.temp }}/aeneas-linux-x86_64.tar.gz
+        key: aeneas-archive-x86_64-${{ hashFiles('.github/actions/setup-aeneas/action.yml') }}

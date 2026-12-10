@@ -84,7 +84,7 @@ struct OutsideIdp {
 
 impl OutsideIdp {
     async fn start() -> Self {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let addr: SocketAddr = listener.local_addr().unwrap();
         let issuer = format!("http://{addr}/tenant");
@@ -188,7 +188,10 @@ struct Op {
 }
 
 fn op(idp: &OutsideIdp) -> Op {
-    let keys = tempfile::tempdir().unwrap();
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    let keys = builder.tempdir().unwrap();
     let store: Arc<dyn JwtKeyStore> = Arc::new(
         KeyringKeyStore::open_or_create(keys.path(), FILE, RotationPolicy::default()).unwrap(),
     );
@@ -583,7 +586,7 @@ app_name = "web" => "#,
 
 #[test]
 fn a_binding_for_this_ops_own_issuer_is_refused() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
     for own in [OP_ISSUER.to_string(), format!("{OP_ISSUER}/")] {
         let rules = FederationRules::parse_toml(&config(&own)).unwrap();
         let msg = format!(
@@ -631,7 +634,7 @@ fn an_outside_token_must_name_this_op_as_audience_by_construction() {
 /// rule, one scope. A typo in it fails here rather than at deploy.
 #[test]
 fn the_shipped_coproduct_one_config_loads_and_grants_only_admin_data() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
     let rules =
         FederationRules::parse_toml(include_str!("../deploy/federation.coproduct-one.toml"))
             .expect("the shipped config parses");
