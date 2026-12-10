@@ -298,21 +298,6 @@ jobs:
 
   ci-spec:
     name: CI configuration is sound (CI-1)
-    # The GATE pool, not the build pool. This job's verdict is a function of workflow
-    # YAML, ci/required-checks.txt and ci/merge-queue.toml -- `crates/ci-spec/src/lib.rs`
-    # says it outright: "It reads YAML; it does not run anything." What it spends is a
-    # cargo build of xtask, and that build was MEASURED at 449 MB of target directory
-    # against roughly 6 GB of headroom on the gate pool's 8 GB rootfs after the ~1.78 GB
-    # image -- an order of magnitude of margin, so `requires_volume`'s ENOSPC failure mode
-    # (`ld terminated with signal 7`, then four ejected required checks) is not in reach.
-    #
-    # What it buys: the build pool is eight volume-pinned machines, the only part of the
-    # fleet that costs money while idle and the only one that strands on a 412 when a zone
-    # fills. Holding one of those eight for ~65 seconds to decide a YAML question is the
-    # scarce resource paying for the cheap one. The gate pool floats to any zone with room.
-    #
-    # The trade, stated because it is real: shared-cpu-8x is slower than performance-8x, so
-    # the ~65 s may grow. Compare `cargo xtask ci-timings` for this label before and after.
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
@@ -382,6 +367,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+      - name: Exercise SDK verification and consumer failure handling
+        run: ruby ci/verifier-sdk-gates.rb
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
           target: wasm32-unknown-unknown
@@ -401,6 +388,11 @@ jobs:
           git worktree add --quiet --detach "$canonical" "$GITHUB_SHA"
           cd "$canonical"
           wasm-pack build sdks/verifier-js --target web --release
+          echo "dir=$canonical/sdks/verifier-js/pkg" >> "$GITHUB_OUTPUT"
+      - name: Verify both embedded SDK digests
+        shell: bash
+        working-directory: /home/runner/_work/nucleus/nucleus
+        run: |
           for artifact in sdks/verifier-js/pkg/nucleus_verifier_wasm{.js,_bg.wasm}; do
             digest=$(sha256sum "$artifact")
             if ! grep -Fxq "$digest" crates/nucleus-verifier-service/embedded-wasm.pins; then
@@ -408,7 +400,6 @@ jobs:
               exit 1
             fi
           done
-          echo "dir=$canonical/sdks/verifier-js/pkg" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: verifier-sdk-${{ github.sha }}
