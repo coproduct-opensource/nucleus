@@ -23,7 +23,7 @@ permissions:
 jobs:
   changed-crates:
     name: Detect changed crates
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     outputs:
       all: ${{ steps.detect.outputs.all }}
@@ -126,14 +126,14 @@ jobs:
 
   fmt:
     name: Rustfmt
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
           components: rustfmt
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache: false
       - name: cargo fmt
         run: cargo fmt --all -- --check
 
@@ -171,7 +171,7 @@ jobs:
   # protection are untouched.
   text-gates:
     name: Text gates (one pod)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
       verify_strict: ${{ steps.verify_strict.outcome }}
@@ -253,13 +253,14 @@ jobs:
 
   test-helpers-seal:
     name: test-helpers is not reachable from a shipping build
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - name: The discharge seal is not reachable from any shipping build
         shell: bash
         run: scripts/check-test-helpers-not-in-production.sh
@@ -273,7 +274,7 @@ jobs:
   # Pure grep over lakefiles and workflows, so no toolchain and no Lean build.
   lean-lib-coverage:
     name: Every lean_lib is type-checked by something
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -283,13 +284,14 @@ jobs:
 
   declassify-value-bound:
     name: Declassification is value-bound, single-use, and live
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - name: A token releases only the committed value, once, on the live graph
         shell: bash
         run: scripts/check-declassify-value-bound.sh
@@ -311,13 +313,14 @@ jobs:
     #
     # The trade, stated because it is real: shared-cpu-8x is slower than performance-8x, so
     # the ~65 s may grow. Compare `cargo xtask ci-timings` for this label before and after.
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - name: Every merge-queue invariant holds over the workflow model
         shell: bash
         run: scripts/check-ci-spec.sh
@@ -328,7 +331,7 @@ jobs:
   # that catches regression; the population is pinned both ways. Pure grep.
   ci-assurance-ledger:
     name: The CI assurance ledger cannot outrun its wiring
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -355,14 +358,15 @@ jobs:
   # the owner's to make. Until then a red here is visible and does not block the queue.
   proof-obligations:
     name: Proof Obligations
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
           components: rustc-dev
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - name: Check compiled mirror eligibility on a populated fixture
         run: cargo test --locked -p xtask --bin xtask proof_obligations::tests::cli_checks_the_resolved_mirror_in_its_cargo_target -- --exact --ignored
       - name: Every registered proof obligation still holds
@@ -656,7 +660,7 @@ jobs:
   # a job that failed before reaching its steps fails EVERY context it carries.
   test:
     name: Tests
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
@@ -672,7 +676,7 @@ jobs:
 
   doctests:
     name: Doctests
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
@@ -687,7 +691,7 @@ jobs:
 
   owasp-gauntlet:
     name: OWASP LLM Security Gauntlet
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
@@ -702,7 +706,7 @@ jobs:
 
   policy-kernel-parity:
     name: Policy-kernel model↔Rust parity (K4)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
