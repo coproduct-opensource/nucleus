@@ -257,6 +257,9 @@ fn fmt_gate(root: &Path) -> Verdict {
 type Gate = (&'static str, fn(&Path) -> Verdict);
 
 const GATES: &[Gate] = &[
+    ("CI specification", |root| {
+        xtask_gate(root, &["ci-spec", "check"])
+    }),
     ("exemplar ratchet", exemplar_ratchet),
     ("cargo-audit (RUSTSEC)", cargo_audit),
     ("scorecard", |root| xtask_gate(root, &["scorecard"])),
@@ -486,6 +489,7 @@ mod tests {
     fn the_owner_named_gates_and_fmt_are_all_listed() {
         let names: Vec<&str> = GATES.iter().map(|(n, _)| *n).collect();
         for want in [
+            "CI specification",
             "exemplar",
             "cargo-audit",
             "scorecard",
