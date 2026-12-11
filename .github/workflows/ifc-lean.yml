@@ -71,9 +71,18 @@ jobs:
             echo "merge_group with no base/head sha — running to be safe."
             exit 0
           fi
-          if git diff --name-only "$BASE" "$HEAD" | grep -qE "$PATTERN"; then
+          # Only a complete diff can establish that this check is out of scope.
+          paths="$RUNNER_TEMP/merge-scope.paths"
+          if ! git diff --no-renames --name-only -z "$BASE" "$HEAD" -- > "$paths"; then
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          if grep -zEq "$PATTERN" "$paths"; then
             echo "relevant=true" >> "$GITHUB_OUTPUT"
             echo "in scope — running."
+          elif [ "$?" -ne 1 ]; then
+            echo "::warning::scope pattern evaluation failed; running the full check"
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
           else
             echo "relevant=false" >> "$GITHUB_OUTPUT"
             echo "no file in this merge group matches $PATTERN — skipping the"
