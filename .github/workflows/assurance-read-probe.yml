@@ -1,0 +1,19 @@
+name: Hosted assurance read probe
+on:
+  push:
+    branches: [studio/ci/arm64-kvm-capability]
+    paths: [.github/workflows/assurance-read-probe.yml]
+permissions:
+  contents: read
+jobs:
+  read:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - name: Read main branch policy with the job token
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api graphql -f query='{repository(owner:"coproduct-opensource",name:"nucleus"){ref(qualifiedName:"refs/heads/main"){branchProtectionRule{pattern requiresStrictStatusChecks requiresStatusChecks}}}}' |
+            jq -e '.data.repository.ref.branchProtectionRule | select(.requiresStatusChecks == true and (.requiresStrictStatusChecks | type == "boolean"))'
