@@ -316,9 +316,15 @@ jobs:
         if: steps.relevance.outputs.relevant == 'true'
         run: cargo run -q -p xtask -- lean-axiom-audit --self-test crates/portcullis-core/lean
 
-      # Publish the main-branch cache after proof replay and axiom checks pass.
+      # Seed a cold cache or refresh this job's older source revision. A sibling
+      # Lake archive can serve the build directly and costs another 2.5 GiB to copy.
       - name: Save Lake build output
-        if: ${{ steps.relevance.outputs.relevant == 'true' && github.ref == 'refs/heads/main' && steps.lake-cache.outputs.cache-hit != 'true' }}
+        if: >-
+          success() && steps.relevance.outputs.relevant == 'true' &&
+          github.ref == 'refs/heads/main' && steps.lake-cache.outcome == 'success' &&
+          steps.lake-cache.outputs.cache-hit != 'true' &&
+          (steps.lake-cache.outputs.cache-matched-key == '' ||
+           contains(steps.lake-cache.outputs.cache-matched-key, format('-{0}-', github.job)))
         continue-on-error: true
         timeout-minutes: 10
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
