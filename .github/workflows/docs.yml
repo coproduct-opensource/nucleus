@@ -54,10 +54,13 @@ jobs:
       # --- In-browser verifier demo, published at /verify/ ---
       # Real fixtures (generated + self-verified by the example) + the Rust
       # verifier compiled to WASM. No fake data; reproducible from source.
+      - name: Install wasm-pack
+        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2.87.27
+        with:
+          tool: wasm-pack@0.13.1
       - name: Build verifier WASM + real fixtures
         run: |
           rustup target add wasm32-unknown-unknown
-          cargo install wasm-pack --locked --version 0.13.1
           cargo run -p nucleus-envelope --example emit_demo_bundle -- sdks/verifier-js/demo-fixtures
           wasm-pack build sdks/verifier-js --target web --release
       - name: Assemble /verify into the docs site
