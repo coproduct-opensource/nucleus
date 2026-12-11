@@ -1,0 +1,38 @@
+name: Hosted ARM64 guest prerequisites
+on:
+  push:
+    branches: [studio/ci/arm64-kvm-capability]
+    paths: [.github/workflows/arm64-kvm-capability.yml]
+permissions: {}
+jobs:
+  probe:
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 2
+    steps:
+      - name: Check architecture, KVM API and vhost-vsock
+        shell: bash
+        run: |
+          set -eu
+          test "$(uname -m)" = aarch64
+          sudo modprobe vhost_vsock || echo "vhost_vsock module did not load"
+          sudo python3 - <<'PY'
+          import fcntl, os, sys
+          errors = []
+          for path in ("/dev/kvm", "/dev/vhost-vsock"):
+              try:
+                  fd = os.open(path, os.O_RDWR)
+                  try:
+                      if path == "/dev/kvm":
+                          version = fcntl.ioctl(fd, 0xAE00)
+                          print(f"KVM API version {version}")
+                          if version != 12:
+                              errors.append(f"unexpected KVM API version {version}")
+                      print(f"{path} opened")
+                  finally:
+                      os.close(fd)
+              except OSError as error:
+                  errors.append(str(error))
+          for error in errors:
+              print(error, file=sys.stderr)
+          sys.exit(bool(errors))
+          PY
