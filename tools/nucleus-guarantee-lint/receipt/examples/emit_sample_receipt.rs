@@ -13,13 +13,14 @@
 //!   anchor_hash.txt      — the anchor hash (convenience)
 
 use nucleus_guarantee_receipt::{PROFILE_ID, Receipt};
-use rand_core::OsRng;
 
 fn main() {
     let out = std::env::args().nth(1).unwrap_or_else(|| "testdata/sample".to_string());
     std::fs::create_dir_all(&out).unwrap();
 
-    let key = ed25519_dalek::SigningKey::generate(&mut OsRng);
+    let mut seed = [0; 32];
+    getrandom::fill(&mut seed).expect("generate sample signing key");
+    let key = ed25519_dalek::SigningKey::from_bytes(&seed);
     let pubkey = key.verifying_key();
 
     let source = "fn clean_add(a: u64, b: u64) -> u64 {\n    a + b\n}";

@@ -7,7 +7,6 @@
 //! No real/private key is read or committed.
 
 use nucleus_guarantee_receipt::{PROFILE_ID, Receipt, load_verifying_key, verify_receipt};
-use rand_core::OsRng;
 
 fn tmp_dir(tag: &str) -> std::path::PathBuf {
     let mut d = std::env::temp_dir();
@@ -23,7 +22,9 @@ fn tmp_dir(tag: &str) -> std::path::PathBuf {
 fn writes_json_plus_hex_sig_and_verifies_back() {
     let dir = tmp_dir("roundtrip");
 
-    let key = ed25519_dalek::SigningKey::generate(&mut OsRng);
+    let mut seed = [0; 32];
+    getrandom::fill(&mut seed).expect("generate test signing key");
+    let key = ed25519_dalek::SigningKey::from_bytes(&seed);
     let pubkey_hex = hex::encode(key.verifying_key().to_bytes());
 
     let receipt = Receipt::build(
@@ -57,7 +58,9 @@ fn writes_json_plus_hex_sig_and_verifies_back() {
 #[test]
 fn ineligible_receipt_on_disk_records_failed_rule() {
     let dir = tmp_dir("ineligible");
-    let key = ed25519_dalek::SigningKey::generate(&mut OsRng);
+    let mut seed = [0; 32];
+    getrandom::fill(&mut seed).expect("generate test signing key");
+    let key = ed25519_dalek::SigningKey::from_bytes(&seed);
     let pubkey = key.verifying_key();
 
     let receipt = Receipt::build(
