@@ -72,7 +72,7 @@ statement = """An unclassified write (a body-carrying method) to a forge upstrea
 falsifier = [
   "crates/nucleus-cred-protocol/src/egress.rs::a_forge_write_is_what_the_operator_declared_or_refused",
 ]
-status = "stated; enforced by Rust tests; not proved"
+status = "proved"
 
 [[decision]]
 id = "operation_for"
