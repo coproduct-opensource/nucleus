@@ -395,14 +395,14 @@ mod tests {
     #[test]
     fn the_local_action_callers_pass_only_declared_inputs() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let declared = declared_inputs(
-            &fs::read_to_string(root.join(".github/actions/gatehouse/action.yml")).unwrap(),
-        );
-        assert!(!declared.is_empty());
         for s in steps(&root).expect("parses") {
-            if !s.uses.starts_with("./.github/actions/gatehouse") {
+            let Some(path) = s.uses.strip_prefix("./.github/actions/") else {
                 continue;
-            }
+            };
+            let declared = declared_inputs(
+                &fs::read_to_string(root.join(".github/actions").join(path).join("action.yml"))
+                    .unwrap(),
+            );
             for k in &s.with {
                 assert!(
                     declared.contains(k) || UNIVERSAL.contains(&k.as_str()),
