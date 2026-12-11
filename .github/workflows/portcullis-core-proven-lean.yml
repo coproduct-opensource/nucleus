@@ -130,7 +130,9 @@ jobs:
           SEGMENT_DOWNLOAD_TIMEOUT_MINS: "5"
         with:
           path: |
-            crates/portcullis-core/lean/.lake
+            crates/portcullis-core/lean/.lake/*
+            !crates/portcullis-core/lean/.lake/packages
+            crates/portcullis-core/lean/.lake/packages/*
             !crates/portcullis-core/lean/.lake/packages/mathlib
           key: lake-v1-portcullis-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/portcullis-core/lean/lean-toolchain', 'crates/portcullis-core/lean/lake-manifest.json', 'crates/portcullis-core/lean/lakefile.lean') }}-${{ github.job }}-${{ hashFiles('crates/portcullis-core/lean/**/*.lean', '!crates/portcullis-core/lean/.lake/**') }}
           restore-keys: |
@@ -238,7 +240,9 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            crates/portcullis-core/lean/.lake
+            crates/portcullis-core/lean/.lake/*
+            !crates/portcullis-core/lean/.lake/packages
+            crates/portcullis-core/lean/.lake/packages/*
             !crates/portcullis-core/lean/.lake/packages/mathlib
           key: ${{ steps.lake-cache.outputs.cache-primary-key }}
 
