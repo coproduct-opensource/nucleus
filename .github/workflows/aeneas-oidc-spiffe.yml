@@ -18,6 +18,7 @@ on:
     paths:
       - "crates/nucleus-github-oidc/**"
       - ".github/workflows/aeneas-oidc-spiffe.yml"
+      - ".github/actions/hydrate-mathlib/action.yml"
       - ".github/actions/setup-aeneas/action.yml"
       - "crates/xtask/src/lean_replay/**"
       - "crates/xtask/src/lean_action_builds.rs"
@@ -208,6 +209,12 @@ jobs:
             lake-v1-nucleus-github-oidc-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/nucleus-github-oidc/lean/lean-toolchain', 'crates/nucleus-github-oidc/lean/lake-manifest.json', 'crates/nucleus-github-oidc/lean/lakefile.lean') }}-
 
       # --- Build the theorem + capture the REAL axiom set ---
+      - name: Hydrate Mathlib artifacts
+        if: steps.relevance.outputs.relevant == 'true'
+        uses: ./.github/actions/hydrate-mathlib
+        with:
+          package: crates/nucleus-github-oidc/lean
+
       - name: Build Lean project with cached artifacts
         if: steps.relevance.outputs.relevant == 'true'
         uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
@@ -219,7 +226,7 @@ jobs:
           build: "true"
           test: "false"
           lint: "false"
-          use-mathlib-cache: "true"
+          use-mathlib-cache: "false"
           use-github-cache: "false"
           build-args: >-
             NucleusGithubOidc

@@ -9,3 +9,4 @@ crates/xtask/src/lean_tier.rs
 Cargo.toml
 Cargo.lock
 rust-toolchain.toml
+.github/actions/hydrate-mathlib/action.yml

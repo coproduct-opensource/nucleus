@@ -33,6 +33,7 @@ on:
       - "scripts/lean-axiom-audit.sh"
       - "crates/portcullis-core/lean/**"
       - ".github/workflows/portcullis-core-proven-lean.yml"
+      - ".github/actions/hydrate-mathlib/action.yml"
       - "crates/xtask/src/lean_replay/**"
       - "crates/xtask/src/lean_axiom_audit/**"
       - "crates/xtask/src/lean_tier.rs"
@@ -111,6 +112,12 @@ jobs:
             lake-v1-portcullis-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/portcullis-core/lean/lean-toolchain', 'crates/portcullis-core/lean/lake-manifest.json', 'crates/portcullis-core/lean/lakefile.lean') }}-${{ github.job }}-
             lake-v1-portcullis-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/portcullis-core/lean/lean-toolchain', 'crates/portcullis-core/lean/lake-manifest.json', 'crates/portcullis-core/lean/lakefile.lean') }}-
 
+      - name: Hydrate Mathlib artifacts
+        if: steps.relevance.outputs.relevant == 'true'
+        uses: ./.github/actions/hydrate-mathlib
+        with:
+          package: crates/portcullis-core/lean
+
       - name: Build Lean project with cached artifacts
         if: steps.relevance.outputs.relevant == 'true'
         uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
@@ -122,7 +129,7 @@ jobs:
           build: "true"
           test: "false"
           lint: "false"
-          use-mathlib-cache: "true"
+          use-mathlib-cache: "false"
           use-github-cache: "false"
           build-args: >-
             PortcullisCoreBridge
