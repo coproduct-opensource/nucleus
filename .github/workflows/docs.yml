@@ -35,7 +35,9 @@ jobs:
         with:
           node-version: "24"
       - name: Install mdBook
-        run: cargo install mdbook --locked
+        uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2.87.27
+        with:
+          tool: mdbook@0.5.4
       - name: Build docs
         run: mdbook build docs
       - name: Build slides
