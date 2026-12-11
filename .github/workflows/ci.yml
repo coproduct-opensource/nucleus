@@ -236,20 +236,32 @@ jobs:
         id: governor_keys
         continue-on-error: true
         run: scripts/check-declassify-governor-keys-sealed.sh
+      - name: Test the text gate verdict
+        run: ruby ci/test-text-gate-verdict.rb
       - name: Outcomes
         if: always()
         run: |
-          echo "- verify_strict: ${{ steps.verify_strict.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- sandbox_trusted_base: ${{ steps.sandbox_trusted_base.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- failclosed: ${{ steps.failclosed.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- mediation: ${{ steps.mediation.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- north_star: ${{ steps.north_star.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- extracted_callsites: ${{ steps.extracted_callsites.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- task_compiler: ${{ steps.task_compiler.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- ingest_hash: ${{ steps.ingest_hash.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- kani_divergence: ${{ steps.kani_divergence.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- sealed_home: ${{ steps.sealed_home.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- governor_keys: ${{ steps.governor_keys.outcome }}" >> "$GITHUB_STEP_SUMMARY"
+          failed=0
+          while IFS=: read -r gate outcome; do
+            printf -- '- %s: %s\n' "$gate" "$outcome" >> "$GITHUB_STEP_SUMMARY"
+            case "$outcome" in
+              success) ;;
+              *) echo "::error::$gate reported '$outcome'"; failed=1 ;;
+            esac
+          done <<'OUTCOMES'
+          verify_strict:${{ steps.verify_strict.outcome }}
+          sandbox_trusted_base:${{ steps.sandbox_trusted_base.outcome }}
+          failclosed:${{ steps.failclosed.outcome }}
+          mediation:${{ steps.mediation.outcome }}
+          north_star:${{ steps.north_star.outcome }}
+          extracted_callsites:${{ steps.extracted_callsites.outcome }}
+          task_compiler:${{ steps.task_compiler.outcome }}
+          ingest_hash:${{ steps.ingest_hash.outcome }}
+          kani_divergence:${{ steps.kani_divergence.outcome }}
+          sealed_home:${{ steps.sealed_home.outcome }}
+          governor_keys:${{ steps.governor_keys.outcome }}
+          OUTCOMES
+          exit "$failed"
 
   test-helpers-seal:
     name: test-helpers is not reachable from a shipping build
