@@ -570,9 +570,13 @@ jobs:
           D: ${{ steps.doctests.outcome }}
           O: ${{ steps.owasp.outcome }}
           K: ${{ steps.k4.outcome }}
+          EXPECT_OWASP: ${{ (steps.affected.outputs.full == 'true' || contains(steps.affected.outputs.list, ' portcullis ')) && 'success' || 'skipped' }}
+          EXPECT_K4: ${{ (steps.affected.outputs.full == 'true' || contains(steps.affected.outputs.list, ' nucleus-policy-kernel ')) && 'success' || 'skipped' }}
         run: |
           echo "tests=$T sdk=$S doctests=$D owasp=$O k4=$K"
           echo "- tests: $T · sdk: $S · doctests: $D · owasp: $O · k4: $K" >> "$GITHUB_STEP_SUMMARY"
+          [[ "$T" == success && "$S" == success && "$D" == success &&
+             "$O" == "$EXPECT_OWASP" && "$K" == "$EXPECT_K4" ]]
 
   # ── The live-path gates, ONCE per pod ─────────────────────────────────────
   #
@@ -691,7 +695,9 @@ jobs:
           L: ${{ steps.lineage.outcome }}
           C: ${{ steps.c1.outcome }}
           G: ${{ steps.gates.outcome }}
-        run: echo "declassify=$D lineage=$L c1=$C gates=$G"
+        run: |
+          echo "declassify=$D lineage=$L c1=$C gates=$G" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ "$D" == success && "$L" == success && "$C" == success && "$G" == success ]]
 
   # ── Status contexts (branch protection names these; keep the names) ──────
   #
