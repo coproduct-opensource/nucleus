@@ -234,20 +234,32 @@ jobs:
         id: governor_keys
         continue-on-error: true
         run: scripts/check-declassify-governor-keys-sealed.sh
+      - name: Test the text gate verdict
+        run: ruby ci/test-text-gate-verdict.rb
       - name: Outcomes
         if: always()
         run: |
-          echo "- verify_strict: ${{ steps.verify_strict.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- sandbox_trusted_base: ${{ steps.sandbox_trusted_base.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- failclosed: ${{ steps.failclosed.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- mediation: ${{ steps.mediation.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- north_star: ${{ steps.north_star.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- extracted_callsites: ${{ steps.extracted_callsites.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- task_compiler: ${{ steps.task_compiler.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- ingest_hash: ${{ steps.ingest_hash.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- kani_divergence: ${{ steps.kani_divergence.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- sealed_home: ${{ steps.sealed_home.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- governor_keys: ${{ steps.governor_keys.outcome }}" >> "$GITHUB_STEP_SUMMARY"
+          failed=0
+          while IFS=: read -r gate outcome; do
+            printf -- '- %s: %s\n' "$gate" "$outcome" >> "$GITHUB_STEP_SUMMARY"
+            case "$outcome" in
+              success) ;;
+              *) echo "::error::$gate reported '$outcome'"; failed=1 ;;
+            esac
+          done <<'OUTCOMES'
+          verify_strict:${{ steps.verify_strict.outcome }}
+          sandbox_trusted_base:${{ steps.sandbox_trusted_base.outcome }}
+          failclosed:${{ steps.failclosed.outcome }}
+          mediation:${{ steps.mediation.outcome }}
+          north_star:${{ steps.north_star.outcome }}
+          extracted_callsites:${{ steps.extracted_callsites.outcome }}
+          task_compiler:${{ steps.task_compiler.outcome }}
+          ingest_hash:${{ steps.ingest_hash.outcome }}
+          kani_divergence:${{ steps.kani_divergence.outcome }}
+          sealed_home:${{ steps.sealed_home.outcome }}
+          governor_keys:${{ steps.governor_keys.outcome }}
+          OUTCOMES
+          exit "$failed"
 
   test-helpers-seal:
     name: test-helpers is not reachable from a shipping build
@@ -555,9 +567,13 @@ jobs:
           D: ${{ steps.doctests.outcome }}
           O: ${{ steps.owasp.outcome }}
           K: ${{ steps.k4.outcome }}
+          EXPECT_OWASP: ${{ (steps.affected.outputs.full == 'true' || contains(steps.affected.outputs.list, ' portcullis ')) && 'success' || 'skipped' }}
+          EXPECT_K4: ${{ (steps.affected.outputs.full == 'true' || contains(steps.affected.outputs.list, ' nucleus-policy-kernel ')) && 'success' || 'skipped' }}
         run: |
           echo "tests=$T sdk=$S doctests=$D owasp=$O k4=$K"
           echo "- tests: $T · sdk: $S · doctests: $D · owasp: $O · k4: $K" >> "$GITHUB_STEP_SUMMARY"
+          [[ "$T" == success && "$S" == success && "$D" == success &&
+             "$O" == "$EXPECT_OWASP" && "$K" == "$EXPECT_K4" ]]
 
   # ── The live-path gates, ONCE per pod ─────────────────────────────────────
   #
@@ -671,12 +687,15 @@ jobs:
         run: scripts/check-gates-can-fail.sh --for-event "$EVENT_NAME" "$MERGE_BASE"
       - name: Outcomes
         if: always()
+        shell: bash
         env:
           D: ${{ steps.declassify.outcome }}
           L: ${{ steps.lineage.outcome }}
           C: ${{ steps.c1.outcome }}
           G: ${{ steps.gates.outcome }}
-        run: echo "declassify=$D lineage=$L c1=$C gates=$G"
+        run: |
+          echo "declassify=$D lineage=$L c1=$C gates=$G" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ "$D" == success && "$L" == success && "$C" == success && "$G" == success ]]
 
   # ── Status contexts (branch protection names these; keep the names) ──────
   #
