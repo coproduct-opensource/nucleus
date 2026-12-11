@@ -74,13 +74,6 @@ const RUNNER_VARS: &[(&str, &str)] = &[(
     "arm64 with KVM and vsock, provisioned per-fork",
 )];
 
-/// Self-hosted labels a `runs-on:` may name as a LITERAL without a pool declaring them. Listed
-/// rather than omitted, each with the reason, and shrink-only.
-const OUTSIDE_LABELS: &[(&str, &str)] = &[(
-    "nucleus-k3s",
-    "runner-smoke.yml's default target: a k3s runner the smoke test provisions for itself",
-)];
-
 /// GitHub-hosted label families. A `runs-on:` naming one of these needs no pool.
 const HOSTED_PREFIXES: &[&str] = &["ubuntu-", "macos-", "windows-", "self-hosted"];
 
@@ -282,7 +275,7 @@ fn routing(root: &Path, pools: &[ci_fly_runner::PoolSpec]) -> Result<()> {
         }
 
         for l in &lits {
-            if is_hosted(l) || OUTSIDE_LABELS.iter().any(|(n, _)| n == l) {
+            if is_hosted(l) {
                 continue;
             }
             if pools.iter().any(|p| p.label == *l) {
@@ -290,7 +283,7 @@ fn routing(root: &Path, pools: &[ci_fly_runner::PoolSpec]) -> Result<()> {
             }
             println!(
                 "  FAIL  {}:{} can route to the literal label {l:?}, which is not a GitHub-hosted \
-                 family, not a label {MANAGER_TOML} declares, and not a listed exception.",
+                 family or a label {MANAGER_TOML} declares.",
                 s.file, s.line
             );
             failures += 1;
@@ -303,11 +296,10 @@ fn routing(root: &Path, pools: &[ci_fly_runner::PoolSpec]) -> Result<()> {
         );
     }
     println!(
-        "ok: {} `runs-on:` site(s), all routable — {} hardware variable(s), {} guarded against an unset variable, {} listed exception(s)",
+        "ok: {} `runs-on:` site(s), all routable — {} hardware variable(s), {} guarded against an unset variable",
         sites.len(),
         RUNNER_VARS.len(),
-        guarded,
-        OUTSIDE_LABELS.len()
+        guarded
     );
     Ok(())
 }
