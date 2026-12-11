@@ -244,11 +244,8 @@ enum Command {
         #[arg(long, default_value = ".gatehouse/plan-gates.json")]
         plan: std::path::PathBuf,
     },
-    /// The cheap tree-only gates, before a push: exemplar ratchet, cargo-audit, scorecard,
-    /// line ratchet, and the required gatehouse `fmt` gate (its command read from
-    /// `.gatehouse/gates/fmt.json`). Each gets Pass / Fail / CouldNotRun; anything but Pass
-    /// exits non-zero.
-    /// See crates/xtask/src/prepush.rs.
+    /// Run the CI specification, ratchets, audit, scorecard, Gatehouse formatting and affected
+    /// crate tests before pushing. Any failed or unavailable gate exits non-zero.
     Prepush,
     /// A SHA of this repo pinned by this repo must still match the working tree.
     SelfPin,
