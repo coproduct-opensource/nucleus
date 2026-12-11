@@ -135,7 +135,7 @@ jobs:
           components: rustfmt
           cache: false
       - name: cargo fmt
-        run: cargo fmt --all -- --check
+        run: cargo fmt-check
 
   # ── The grep-only gates, ONCE per pod ─────────────────────────────────────
   #
