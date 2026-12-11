@@ -233,19 +233,6 @@ jobs:
             OidcSpiffeProofs
             JwtSvidClaimsProofs
 
-      # Only reached when the build above succeeded, so a failed build never
-      # becomes the next run's starting point.
-      - name: Save Lake build output
-        if: ${{ steps.relevance.outputs.relevant == 'true' && github.ref == 'refs/heads/main' && steps.lake-cache.outputs.cache-hit != 'true' }}
-        continue-on-error: true
-        timeout-minutes: 10
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            crates/nucleus-github-oidc/lean/.lake
-            !crates/nucleus-github-oidc/lean/.lake/packages/mathlib
-          key: ${{ steps.lake-cache.outputs.cache-primary-key }}
-
       - name: Replay build messages for axiom-profile checks (extracted core + theorems)
         if: steps.relevance.outputs.relevant == 'true'
         working-directory: crates/nucleus-github-oidc/lean
@@ -316,3 +303,15 @@ jobs:
       - name: The replay goes red on a forged proof term (and green on its sound twin)
         if: steps.relevance.outputs.relevant == 'true'
         run: cargo run -q -p xtask -- lean-replay --self-test crates/nucleus-github-oidc/lean
+
+      # Publish the main-branch cache after proof replay and axiom checks pass.
+      - name: Save Lake build output
+        if: ${{ steps.relevance.outputs.relevant == 'true' && github.ref == 'refs/heads/main' && steps.lake-cache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            crates/nucleus-github-oidc/lean/.lake
+            !crates/nucleus-github-oidc/lean/.lake/packages/mathlib
+          key: ${{ steps.lake-cache.outputs.cache-primary-key }}
