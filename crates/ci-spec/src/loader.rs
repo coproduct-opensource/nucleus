@@ -180,6 +180,7 @@ pub fn parse_workflow(path: &str, text: &str) -> Result<Workflow> {
                     .unwrap_or(scursor);
                     scursor = sline;
                     steps.push(Step {
+                        timeout_minutes: get(st, "timeout-minutes").and_then(Value::as_u64),
                         name: sname,
                         id: scalar_string(get(st, "id")),
                         run,

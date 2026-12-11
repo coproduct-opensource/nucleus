@@ -244,11 +244,8 @@ enum Command {
         #[arg(long, default_value = ".gatehouse/plan-gates.json")]
         plan: std::path::PathBuf,
     },
-    /// The cheap tree-only gates, before a push: exemplar ratchet, cargo-audit, scorecard,
-    /// line ratchet, and the required gatehouse `fmt` gate (its command read from
-    /// `.gatehouse/gates/fmt.json`). Each gets Pass / Fail / CouldNotRun; anything but Pass
-    /// exits non-zero.
-    /// See crates/xtask/src/prepush.rs.
+    /// Run the CI specification, ratchets, audit, scorecard, Gatehouse formatting and affected
+    /// crate tests before pushing. Any failed or unavailable gate exits non-zero.
     Prepush,
     /// A SHA of this repo pinned by this repo must still match the working tree.
     SelfPin,
@@ -304,9 +301,7 @@ enum Command {
     /// ci/coverage-floor.txt, so moving a coverage floor has to be written down. Decided
     /// from two committed files; measures no coverage.
     CoverageFloor,
-    /// A gate's own timeout must fire before the job running it is killed, or a gate
-    /// that overruns is reported as `cancelled` and carries no verdict. Decided from the
-    /// workflow and the action definition alone.
+    /// Require job timeouts across GitHub workflows and reject stale exceptions.
     GateBudget,
     /// A `run:` block that pipes without `pipefail` discards the exit status of every command
     /// but the last. Decided from workflow YAML alone; reads no source tree.

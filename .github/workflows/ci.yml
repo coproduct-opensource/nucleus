@@ -571,7 +571,7 @@ jobs:
     name: Live-path gates (one pod)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    needs: changed-crates
+    # This job scopes its own probes from Git. Change detection is separately required.
     if: ${{ github.event.pull_request.draft != true }}
     outputs:
       declassify: ${{ steps.declassify.outcome }}
