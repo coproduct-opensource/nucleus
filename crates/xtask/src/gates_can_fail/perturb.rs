@@ -589,8 +589,8 @@ pub fn perturb_portability_bsd_only(_: &Path, t: &str) -> Perturbed {
 pub fn perturb_action_inputs_undeclared_key(_: &Path, t: &str) -> Perturbed {
     ok(perl_first(
         t,
-        r"(?m)^(\s*)(scope: \$\{\{ matrix\.scope \}\})$",
-        "${1}${2}\n${1}tarjets: wasm32-unknown-unknown",
+        r"(?m)^(\s*)(release: \$\{\{ env\.AENEAS_RELEASE \}\})$",
+        "${1}${2}\n${1}releaze: invalid-input",
     ))
 }
 

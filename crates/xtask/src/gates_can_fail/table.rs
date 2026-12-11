@@ -270,7 +270,7 @@ pub fn probes() -> Vec<Probe> {
         },
         Probe {
             family: xtask("action-inputs"),
-            target: ".github/workflows/gatehouse-shadow.yml",
+            target: ".github/workflows/aeneas.yml",
             desc: "a `with:` key the action does not declare",
             perturb: pert!(perturb_action_inputs_undeclared_key),
         },
