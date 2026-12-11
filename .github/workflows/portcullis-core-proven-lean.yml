@@ -69,9 +69,7 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-      - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # master
-        with:
-          toolchain: stable
+      # Cargo uses the workspace rust-toolchain.toml for scope detection and the audit cache.
       # One decider for pull_request and merge_group alike (`paths:` under
       # merge_group is ignored by GitHub, and the pull_request filter is gone so
       # the required context reports on every PR). The list is
