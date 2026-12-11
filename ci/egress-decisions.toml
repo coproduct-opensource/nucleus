@@ -28,11 +28,9 @@ when it is built."""
 falsifier = [
   "crates/nucleus-cred-protocol/src/egress.rs::a_forge_write_is_what_the_operator_declared_or_refused",
   "crates/nucleus-cred-protocol/src/egress.rs::a_push_is_classified_by_what_it_does",
+  "crates/nucleus-cred-protocol/src/egress.rs::a_declaration_cannot_turn_a_push_into_a_fetch",
   "crates/nucleus-cred-protocol/src/egress.rs::an_effect_table_is_valid_or_refused",
 ]
-# Gap, 2026-10-31: no fixture table DECLARES the push service (`git-receive-pack`) as another
-# operation, so "whatever the table says" is falsified only for tables that are silent about it.
-# Moving the push check after the table lookup in `operation_for` would pass these tests.
 status = "stated; enforced by Rust tests; not proved"
 
 [[law]]
