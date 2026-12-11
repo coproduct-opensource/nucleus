@@ -265,6 +265,9 @@ jobs:
 
       - name: Build the guest and host binaries
         if: steps.relevance.outputs.relevant == 'true'
+        env:
+          RUSTC_WRAPPER: ${{ steps.sccache.outputs.wrapper }}
+          CARGO_INCREMENTAL: '0'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq musl-tools e2fsprogs
