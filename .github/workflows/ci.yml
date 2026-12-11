@@ -108,9 +108,7 @@ jobs:
   # coverage, not a matrix.
   darwin-build:
     name: Build (macOS, release crates)
-    # CI_MACOS_RUNNER names the self-hosted macOS runner registered on the
-    # owner's Apple-silicon machine (deploy/k8s/ci-runner/README.md); unset, hosted.
-    runs-on: ${{ vars.CI_MACOS_RUNNER || 'macos-15' }}
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -325,8 +323,7 @@ jobs:
         run: scripts/check-ci-assurance-ledger.sh
       # The second half of "a gate CI does not run enforces nothing": a gate CI RUNS,
       # that goes red, and that the merge queue merges past anyway also enforces nothing.
-      # The queue gates on ci/required-checks.txt and nothing else, and six of the eight
-      # non-NOT-YET claims have a falsifier outside it -- including two PROVED rows.
+      # The remaining population is pinned in ci/assurance-required-ratchet.txt.
       # Ratcheted rather than driven to zero: whether a given check should be required is a
       # judgement about cost, and this only makes the gap visible and un-growable.
       - name: A claim's falsifier produces a required context
@@ -572,7 +569,7 @@ jobs:
     name: Live-path gates (one pod)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    needs: changed-crates
+    # This job scopes its own probes from Git. Change detection is separately required.
     if: ${{ github.event.pull_request.draft != true }}
     outputs:
       declassify: ${{ steps.declassify.outcome }}
@@ -821,7 +818,7 @@ jobs:
     runs-on: ubuntu-24.04
     needs: verifier-sdk
     timeout-minutes: 15
-    if: ${{ !cancelled() && github.event.pull_request.draft != true }}
+    if: ${{ always() && github.event.pull_request.draft != true }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0

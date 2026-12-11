@@ -10,29 +10,14 @@ name: podlist-probe
 #
 # Boot-gated like quickstart-boot.yml: x86_64 hosted runners have /dev/kvm; the
 # job REFUSES a runner without it rather than skipping, so runner unavailability
-# is red, never green. The noop twin (podlist-probe-noop.yml) passes only when
-# the declared paths are untouched on a pull_request; in the merge queue this
-# workflow runs and decides scope itself from the group's diff.
+# is red. One job reports the result on every PR and merge group. Its scope
+# decision runs the guest on any matching path or unavailable diff.
 #
 # What this does not cover: aarch64 Firecracker (no hosted arm64 runner has
 # KVM; the weekly metal job in quickstart-boot.yml does) and Apple Silicon's
 # `vz` driver, which is a different driver and not Firecracker coverage.
 on:
   pull_request:
-    paths:
-      - "crates/nucleus-podlist-probe/**"
-      - "crates/nucleus-node/**"
-      - "crates/nucleus-tool-proxy/**"
-      - "crates/nucleus-guest-init/**"
-      - "examples/openclaw-demo/podlist-probe-pod.yaml"
-      - "crates/nucleus-cli/src/host_evidence_live/**"
-      - "crates/xtask/src/host_evidence_live.rs"
-      - "scripts/firecracker/build-rootfs.sh"
-      - "scripts/cross-build.sh"
-      - ".github/workflows/podlist-probe.yml"
-  # `paths:` under merge_group is ignored by GitHub; the scope step re-derives
-  # it from the group's diff (ci/merge-group-scope-parity.sh keeps the two in
-  # agreement).
   merge_group:
   push:
     branches: [main]
@@ -58,42 +43,31 @@ jobs:
           fetch-depth: 0
           filter: blob:none
       - name: Is this change in scope?
-        id: scope
+        id: relevance
         env:
-          # Never interpolate ${{ }} into a run script (zizmor hardening).
+          SCOPE_PATHS: ci/scope/podlist-probe.paths
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.merge_group.base_sha }}
-          HEAD: ${{ github.event.merge_group.head_sha }}
-          PATTERN: '^\.github/workflows/podlist\-probe\.yml$|^crates/nucleus\-podlist\-probe/|^crates/nucleus\-node/|^crates/nucleus\-tool\-proxy/|^crates/nucleus\-guest\-init/|^examples/openclaw\-demo/podlist\-probe\-pod\.yaml$|^crates/nucleus\-cli/src/host_evidence_live/|^crates/xtask/src/host_evidence_live\.rs$|^scripts/firecracker/build\-rootfs\.sh$|^scripts/cross\-build\.sh$'
-        run: |
-          set -euo pipefail
-          if [ "$EVENT" != "merge_group" ]; then
-            echo "relevant=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          if [ -z "${BASE:-}" ] || [ -z "${HEAD:-}" ]; then
-            # Fail OPEN: an unknown range must run, never skip.
-            echo "relevant=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          if git diff --name-only "$BASE" "$HEAD" | grep -qE "$PATTERN"; then
-            echo "relevant=true" >> "$GITHUB_OUTPUT"; echo "in scope -- running."
-          else
-            echo "relevant=false" >> "$GITHUB_OUTPUT"
-            echo "nothing in this merge group touches the probe's inputs; skipping (the PR that touched them ran it)"
-          fi
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        run: cargo run -q --locked -p ci-scope
       - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         with:
           toolchain: stable
           targets: x86_64-unknown-linux-musl
+      - name: Restore the x86 compiler cache
+        id: sccache
+        if: steps.relevance.outputs.relevant == 'true'
+        uses: ./.github/actions/musl-compiler-cache
       - name: This runner must actually have KVM and vsock (refuse, never skip)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         run: |
           test -e /dev/kvm || { echo "::error::no /dev/kvm on this runner — the probe cannot boot; this is RED, not a skip"; exit 1; }
           sudo chmod 666 /dev/kvm
           sudo modprobe vhost_vsock
           test -e /dev/vhost-vsock || { echo "::error::no /dev/vhost-vsock"; exit 1; }
       - name: Build the host, guest and probe binaries (musl)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq musl-tools e2fsprogs
@@ -107,15 +81,18 @@ jobs:
           cargo build --release --target x86_64-unknown-linux-musl \
             -p nucleus-cli -p nucleus-node -p nucleus-podlist-probe $rootfs_pkgs \
             --features nucleus-guest-init/ci-podlist-probe
+      - name: Report compiler cache usage
+        if: always() && steps.sccache.outputs.enabled == 'true'
+        run: sccache --show-stats
       - name: Build the podlist guest rootfs (probe baked, orchestrator pod spec)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         run: |
           POD_SPEC="$PWD/examples/openclaw-demo/podlist-probe-pod.yaml" \
           PODLIST_PROBE_BIN="$PWD/target/x86_64-unknown-linux-musl/release/nucleus-podlist-probe" \
             ARCH=x86_64 bash ./scripts/firecracker/build-rootfs.sh
           test -s build/firecracker/x86_64/rootfs.ext4
       - name: Install this build as the Tier 2 host (firecracker, jailer, kernel)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         run: |
           # Stage the guest image and node BEFORE `nucleus setup`: with
           # --artifacts local the installer RENAMES the working-tree rootfs
@@ -131,7 +108,7 @@ jobs:
           sudo cp "$kernel" "$HOME/fc/vmlinux"; sudo chown "$(id -u)" "$HOME/fc/vmlinux"
           ls -la "$HOME/fc"
       - name: Boot A, its child C and sibling B on one node; both A's and B's views are scoped
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         # All logic is in `cargo xtask cross-pod-live`
         # (crates/nucleus-cli/src/host_evidence_live/cross_pod.rs). Its last line
         # is this lane's C2 verdict.
@@ -139,6 +116,6 @@ jobs:
           cargo xtask cross-pod-live --bin-dir "$HOME/fc" \
             --kernel "$HOME/fc/vmlinux" --rootfs "$HOME/fc/podlist-rootfs.ext4" --sudo
       - name: Show the guest logs on failure
-        if: failure() && steps.scope.outputs.relevant == 'true'
+        if: failure() && steps.relevance.outputs.relevant == 'true'
         run: |
           find "$HOME/fc" -name '*.log' -exec sh -c 'echo "== $1 =="; tail -80 "$1"' _ {} \; 2>/dev/null || true

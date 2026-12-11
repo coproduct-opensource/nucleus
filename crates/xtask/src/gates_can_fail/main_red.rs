@@ -145,18 +145,6 @@ pub fn status_of(mut cmd: Command) -> i32 {
     }
 }
 
-/// Run and keep the combined output.
-pub fn output_of(mut cmd: Command) -> (i32, String) {
-    match cmd.output() {
-        Ok(o) => {
-            let mut text = String::from_utf8_lossy(&o.stdout).into_owned();
-            text.push_str(&String::from_utf8_lossy(&o.stderr));
-            (exit_code(o.status), text)
-        }
-        Err(e) => (127, e.to_string()),
-    }
-}
-
 fn exit_code(s: std::process::ExitStatus) -> i32 {
     use std::os::unix::process::ExitStatusExt;
     s.code().unwrap_or_else(|| 128 + s.signal().unwrap_or(0))

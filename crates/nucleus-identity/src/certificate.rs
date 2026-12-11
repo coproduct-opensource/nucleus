@@ -86,7 +86,12 @@ impl WorkloadCertificate {
 
     /// Checks if this certificate is expired.
     pub fn is_expired(&self) -> bool {
-        Utc::now() >= self.expiry
+        self.is_expired_at(Utc::now())
+    }
+
+    /// Checks expiry at the supplied instant, using the same boundary as live checks.
+    pub fn is_expired_at(&self, now: DateTime<Utc>) -> bool {
+        now >= self.expiry
     }
 
     /// Checks if this certificate will expire within the given duration.
