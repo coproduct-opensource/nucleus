@@ -37,8 +37,8 @@
 # `exemplar metrics ratchet`, is already decided locally: the gate-of-gates probe table carries
 # it (`probe_xtask_generated scoreboard-ratchet`), and `--baseline-only` runs that probe green
 # on the tree as it stands -- which is exactly the run that went red on every merge group.
-# PINNED = 41
-# NOT-LOCAL = 14
+# PINNED = 56
+# NOT-LOCAL = 16
 
 # --- decided locally, in the fast gauntlet -----------------------------------
 Tests <- prepush: cargo test
@@ -55,7 +55,20 @@ Proof Count Ratchet <- prepush: check-kani-proof-count
 Kani <- prepush: check-kani-divergence
 Kani (constitutional kernel) <- prepush: check-kani-divergence
 The CI assurance ledger cannot outrun its wiring <- prepush: ci-spec check
-gatehouse/required <- prepush: check-gate-defs-match-plan
+Rustfmt <- prepush: cargo fmt --check
+Clippy <- prepush --full: cargo clippy --all-targets --all-features -D warnings
+Ed25519 verify_strict gate (M-3) <- prepush: check-verify-strict
+Sandbox trusted-base gate <- prepush: check-sandbox-trusted-base
+Fail-closed verifier gate <- prepush: check-failclosed-verifiers
+Mediation backstop gate (North Star) <- prepush: check-mediation
+The North Star status table cannot outrun its wiring <- prepush: check-north-star-ledger
+Extracted predicates have live call sites (C8) <- prepush: check-extracted-callsites
+The task compiler is offline by construction <- prepush: check-task-compiler-offline
+No-unwitnessed-ingest gate (InputsAuthorized) <- prepush: check-ingest-hashed
+cfg(kani) divergences are inventoried and ratcheted <- prepush: check-kani-divergence
+Sealed-home integrity gate (North Star) <- prepush: check-sealed-home
+Governor trusted-key set is not workload-writable <- prepush: check-declassify-governor-keys-sealed
+CI configuration is sound (CI-1) <- prepush: ci-spec check
 cargo hack --each-feature <- prepush: cargo hack check --each-feature
 MSRV floor (workspace rust-version) <- prepush: cargo hack check --each-feature
 exemplar metrics ratchet <- prepush: check-gates-can-fail.sh --baseline-only
@@ -101,3 +114,5 @@ lake build CiSpec (pipeline + merge-queue theorems) <- prepush: lake build (ci/l
 lake build Ck (monotonicity-gate soundness proofs) <- prepush: lake build (crates/ck-policy/lean)
 lake build Nucleus (econ proofs + golden seal) <- prepush: lake build (crates/nucleus-econ-kernels/lean)
 lake build Nucleus (rubric scoring proofs) <- prepush: lake build (crates/nucleus-rubric/lean)
+a real nucleus pod boots and is enforced (x86_64) <- NOT-LOCAL: real guest boot requires x86_64 KVM and vsock
+lake build + sorry-ban (proven tier) <- NOT-LOCAL: full hosted kernel replay and per-theorem axiom audit

@@ -91,24 +91,25 @@
 # reads -- one producer on pull_request, merge_group and push alike, skipped only on an observed,
 # non-empty, out-of-scope diff. ci-spec's CI-I5-SCOPE-* rules hold that shape. Branch protection
 # gains the context after merge (owner toggle); `live-parity` reports the gap until then.
-# 2026-11-29, 42 -> 43: `lake build + sorry-ban (proven tier)` (portcullis-core-proven-lean.yml)
-# becomes required. It built and scanned the proven tier on every PR and in every merge group
-# (38 of 40 runs green from 2026-11-19 to 11-23; the 2 reds were real: a PR adding 17 `sorry`
-# holes to a proven-tier file) and blocked nothing, so FlowProofs, the IFC semilattice, Declassify,
-# DecidePure, Compartment and the Statements/ proofs could regress while FORMAL_METHODS.md said
-# "CI: Every PR". To join, the workflow drops its pull_request `paths:` (CI-I5-SCOPE-FILTER), its -noop twin
-# (portcullis-core-proven-lean-noop.yml) is deleted, and it asks `ci-scope` with
-# ci/scope/portcullis-core-proven-lean.paths -- one producer per event (the 10-08 shape above;
-# the twin straddled the same way #3329 did). Its proof-hole scan was driven red locally on a planted `sorry` in
-# FlowProofs.lean (1 hole, exit 1; clean tree exit 0). NOT added: `Aeneas (Rust → Lean 4)`
-# (aeneas.yml, whole-crate extraction drift for generated/PortcullisCore): it has no `merge_group:`
-# trigger, so as a required context it would never report in the queue; it needs merge_group plus a
-# ci-scope step first. Branch protection gains the context after merge (owner toggle); `live-parity`
-# reports the gap until then.
-# PINNED = 43
+# 2026-12-10: restore the native hosted checks and retire the Gatehouse App.
+# Add the scoped proven-tier kernel build and proof audit after the hosted migration.
+# PINNED = 56
 
-# --- the gatehouse App ---
-gatehouse/required @app 4853870
+# --- restored GitHub Actions checks ---
+Rustfmt
+Clippy
+Ed25519 verify_strict gate (M-3)
+Sandbox trusted-base gate
+Fail-closed verifier gate
+Mediation backstop gate (North Star)
+The North Star status table cannot outrun its wiring
+Extracted predicates have live call sites (C8)
+The task compiler is offline by construction
+No-unwitnessed-ingest gate (InputsAuthorized)
+cfg(kani) divergences are inventoried and ratcheted
+Sealed-home integrity gate (North Star)
+Governor trusted-key set is not workload-writable
+CI configuration is sound (CI-1)
 
 # --- ci.yml -------------------------------------------------------------
 Detect changed crates
