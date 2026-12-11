@@ -28,3 +28,6 @@ require mathlib from git
 lean_lib «NucleusCredProtocol» where
   roots := #[`NucleusCredProtocol.Types, `NucleusCredProtocol.Funs]
   srcDir := "generated"
+
+@[default_target]
+lean_lib ForgeWrite
