@@ -13,7 +13,7 @@
 # An obligation that is present but does not hold (sorry/admit/native_decide in the proof, a
 # vacuous statement, a signature that is not the pinned one, a missing def or parity test, an
 # axiom in the proof file) makes the command fail, naming it. L5 has a checked obligation for operation_for.
-# L1 remains open for that decision, so the measured value is 0 of 10. The public summary is docs/egress-as-olog.md.
+# L1 remains open for that decision, while admitted_by discharges its membership obligation (1 of 10). The public summary is docs/egress-as-olog.md.
 #
 # A law's `falsifier` names existing Rust tests (`path::test_fn`) that would fail if the law broke;
 # the command checks each one is a `fn` in a tracked file. A law no decision cites must have status
@@ -118,6 +118,21 @@ crate = "nucleus-spec"
 file = "crates/nucleus-spec/src/lib.rs"
 fn = "CredentialedEgressSpec::admitted_by"
 laws = ["Pa.Egress.1.L3"]
+
+[[decision.obligation]]
+law = "Pa.Egress.1.L3"
+lean = "crates/nucleus-cred-protocol/lean/Admission.lean"
+theorem = "admission_requires_whole_entry"
+statement = """{T : Type} [DecidableEq T]
+    (eqImpl : core.cmp.PartialEq T T)
+    (lawful : ∀ a b, eqImpl.eq a b = ok (decide (a = b)))
+    (entry : T) (ceiling : Slice T) :
+    extracted.admission.admitted_by eqImpl entry ceiling
+      ⦃ accepted => accepted = true → entry ∈ ceiling.val ⦄"""
+extracted = "crates/nucleus-cred-protocol/lean/generated/NucleusCredProtocol/Funs.lean"
+lean_def = "extracted.admission.admitted_by"
+parity = "crates/nucleus-spec/src/credentialed_egress_fixity_tests.rs"
+parity_test = "admission_matches_extracted_lean"
 
 [[decision]]
 id = "credentialed_egress_clamp"

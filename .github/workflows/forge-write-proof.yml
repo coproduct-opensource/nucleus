@@ -1,4 +1,4 @@
-name: Forge write proof
+name: Broker egress proofs
 
 on:
   pull_request:
@@ -6,6 +6,8 @@ on:
       - 'crates/nucleus-cred-protocol/lean/**'
       - 'crates/nucleus-cred-protocol/src/**'
       - 'crates/nucleus-cred-protocol/tests/forge_write.rs'
+      - 'crates/nucleus-spec/src/lib.rs'
+      - 'crates/nucleus-spec/src/credentialed_egress_fixity_tests.rs'
       - '.github/workflows/forge-write-proof.yml'
   push:
     branches: [main]
@@ -13,6 +15,8 @@ on:
       - 'crates/nucleus-cred-protocol/lean/**'
       - 'crates/nucleus-cred-protocol/src/**'
       - 'crates/nucleus-cred-protocol/tests/forge_write.rs'
+      - 'crates/nucleus-spec/src/lib.rs'
+      - 'crates/nucleus-spec/src/credentialed_egress_fixity_tests.rs'
       - '.github/workflows/forge-write-proof.yml'
   workflow_dispatch:
 
@@ -21,19 +25,24 @@ permissions:
 
 jobs:
   proof:
-    name: Check the extracted forge write decision
+    name: Check extracted egress decisions
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
-      - name: Check the shared cases against the Rust classifier
-        run: cargo test --locked -p nucleus-cred-protocol --test forge_write
+      - name: Check the shared cases against the Rust decisions
+        shell: bash
+        run: |
+          cargo test --locked -p nucleus-cred-protocol --test forge_write
+          admission_test=credentialed_egress_fixity::admission_matches_extracted_lean
+          cargo test --locked -p nucleus-spec --lib "$admission_test" -- --exact --list | grep -Fx "$admission_test: test"
+          cargo test --locked -p nucleus-spec --lib "$admission_test" -- --exact
       - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee
         with:
           lake-package-directory: crates/nucleus-cred-protocol/lean
           auto-config: 'false'
           build: 'true'
-          build-args: ForgeWrite
+          build-args: ForgeWrite Admission
           test: 'false'
           lint: 'false'
           use-mathlib-cache: 'true'

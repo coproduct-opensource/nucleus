@@ -1,0 +1,15 @@
+{
+  "entries": [
+    {"name": "fixture", "upstream": "https://example.invalid", "credential_env": "TEST_ONLY", "header": "authorization", "value_prefix": "Bearer ", "effects": {"kind": "api", "effects": []}},
+    {"name": "fixture", "upstream": "https://example.invalid", "credential_env": "TEST_ONLY", "header": "authorization", "value_prefix": "Bearer ", "effects": {"kind": "forge", "effects": []}},
+    {"name": "fixture", "upstream": "https://example.invalid", "credential_env": "TEST_ONLY", "header": "x-test", "value_prefix": "Bearer ", "effects": {"kind": "api", "effects": []}}
+  ],
+  "cases": [
+    {"requested": 0, "ceiling": [], "expected": false},
+    {"requested": 0, "ceiling": [0], "expected": true},
+    {"requested": 1, "ceiling": [0], "expected": false},
+    {"requested": 2, "ceiling": [0], "expected": false},
+    {"requested": 0, "ceiling": [1, 0], "expected": true},
+    {"requested": 2, "ceiling": [1, 0], "expected": false}
+  ]
+}

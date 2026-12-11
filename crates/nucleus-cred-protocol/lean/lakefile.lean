@@ -31,3 +31,6 @@ lean_lib «NucleusCredProtocol» where
 
 @[default_target]
 lean_lib ForgeWrite
+
+@[default_target]
+lean_lib Admission

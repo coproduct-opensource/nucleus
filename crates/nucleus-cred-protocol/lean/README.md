@@ -27,6 +27,8 @@ Each was driven red by mutating the extracted core (2026-11-18). They are
 Rust-to-Rust: they show the rewrite changed no decision. `ForgeWrite.lean` proves L5 over the extracted classifier. It and the Rust
 integration test check the same expected results for a POST to a forge and to an API.
 
+`Admission.lean` proves that acceptance implies membership in the ceiling if the supplied Rust equality instance implements whole-entry equality. The production wrapper uses derived equality. The Rust and Lean fixtures cover empty ceilings, later matches, changed headers and changed effect tables.
+
 ## What the extraction says about the code, and what it does not
 
 * The admission functions are generic over the entry type, with its
