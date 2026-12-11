@@ -21,6 +21,7 @@ on:
       - "crates/portcullis-core/lean/CertChainMonotoneExtracted.lean"
       - "crates/portcullis-core/lean/generated-certchain/**"
       - ".github/workflows/aeneas-certchain.yml"
+      - ".github/actions/hydrate-mathlib/**"
       - ".github/actions/setup-aeneas/action.yml"
   pull_request:
     paths:
@@ -30,6 +31,7 @@ on:
       - "crates/portcullis-core/lean/CertChainMonotoneExtracted.lean"
       - "crates/portcullis-core/lean/generated-certchain/**"
       - ".github/workflows/aeneas-certchain.yml"
+      - ".github/actions/hydrate-mathlib/**"
       - ".github/actions/setup-aeneas/action.yml"
   workflow_dispatch:
 

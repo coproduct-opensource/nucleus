@@ -16,6 +16,7 @@ on:
       - "scripts/lean-axiom-audit.sh"
       - "crates/portcullis-core/lean/**"
       - ".github/workflows/portcullis-core-proven-lean.yml"
+      - ".github/actions/hydrate-mathlib/**"
       - "crates/xtask/src/lean_replay/**"
       - "crates/xtask/src/lean_axiom_audit/**"
       - "crates/xtask/src/lean_tier.rs"
