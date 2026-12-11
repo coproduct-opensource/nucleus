@@ -4,3 +4,5 @@
 overrides:
   # GHSA-6qxp-vccf-f47h: openclaw asks for ^1.25.2, which alone resolves 1.30.0.
   '@modelcontextprotocol/sdk': ^1.31.0
+  'minimatch@10.2.6': 11.0.12
+  'ws@8.22.0': 8.23.0
