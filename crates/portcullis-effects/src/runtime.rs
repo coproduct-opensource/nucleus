@@ -373,9 +373,14 @@ pub const LIFTED_TO_TYPES: [(&str, &str); 3] = [
 
 /// Successful payload from the authenticated node management API.
 /// The tags match the runtime HTTP response observation.
-#[derive(Debug)]
 pub struct NodeHttpResponse<T> {
     payload: Labeled<T, labeled::Untrusted, labeled::Internal>,
+}
+
+impl<T> std::fmt::Debug for NodeHttpResponse<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NodeHttpResponse").finish_non_exhaustive()
+    }
 }
 
 impl<T> NodeHttpResponse<T> {
