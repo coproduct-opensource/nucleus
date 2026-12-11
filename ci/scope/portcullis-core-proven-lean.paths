@@ -1,0 +1,26 @@
+# What `.github/workflows/portcullis-core-proven-lean.yml` reads. The ONE copy of this fact.
+#
+# The job runs `ci-scope` first with this file, on every event: a pull_request or
+# merge_group whose diff touches none of these skips the job's remaining steps; anything
+# else (including a diff that could not be taken) runs them. There is no `paths:` filter on
+# pull_request and no `-noop` twin, so the required context
+# `lake build + sorry-ban (proven tier)` has exactly one producer per event.
+# `cargo xtask ci-spec check` (CI-I5-SCOPE-*) holds this list to the workflow.
+#
+# Syntax: `dir/**` or an exact repo-relative path. Nothing else parses.
+
+# The workflow, its scope list and the decider: a change to any of them must run the job.
+.github/workflows/portcullis-core-proven-lean.yml
+ci/scope/portcullis-core-proven-lean.paths
+crates/ci-scope/**
+
+# The proven tier and the tools that build, scan and audit it (the workflow's former
+# `paths:` list, unchanged).
+crates/portcullis-core/lean/**
+scripts/check-lean-external-state.py
+scripts/lean-axiom-audit.sh
+crates/xtask/src/lean_replay/**
+crates/xtask/src/lean_axiom_audit/**
+crates/xtask/src/lean_tier.rs
+crates/xtask/src/lean_action_builds.rs
+.github/actions/hydrate-mathlib/action.yml

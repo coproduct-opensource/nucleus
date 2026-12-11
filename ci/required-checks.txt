@@ -92,7 +92,8 @@
 # non-empty, out-of-scope diff. ci-spec's CI-I5-SCOPE-* rules hold that shape. Branch protection
 # gains the context after merge (owner toggle); `live-parity` reports the gap until then.
 # 2026-12-10: restore the native hosted checks and retire the Gatehouse App.
-# PINNED = 55
+# Add the scoped proven-tier kernel build and proof audit after the hosted migration.
+# PINNED = 56
 
 # --- restored GitHub Actions checks ---
 Rustfmt
@@ -133,6 +134,7 @@ Mutation Testing
 Proof Count Ratchet
 
 # --- single-producer, unfiltered ----------------------------------------
+lake build + sorry-ban (proven tier)
 audit
 deny
 cargo hack --each-feature

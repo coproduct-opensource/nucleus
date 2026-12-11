@@ -204,8 +204,11 @@ These are important security properties that have NO formal verification:
 6. **Concurrency** — The hook is single-threaded. No formal concurrency model.
 
 7. **Compartment transitions** — The flow graph reset on compartment transition is tested
-   but not formally verified. The monotonicity property of compartment ceilings is
-   verified by Kani (IO-2: meet never exceeds parent) but not by Lean.
+   but not formally verified. The monotonicity of compartment ceilings is verified by Kani
+   (IO-2: meet never exceeds parent) and, over the lattice, in Lean
+   (`crates/portcullis-core/lean/CompartmentProofs.lean`: `draft_le_execute`,
+   `meet_research_le`, `meet_draft_le`, `meet_execute_le`, …), built by the proven-tier job.
+   (Until 2026-11-29 this item said "but not by Lean".)
 
 8. **Receipt chain integrity** — Hash chaining and Ed25519 signing are tested but the
    append-only property is not formally proved in Lean (issue #427).
@@ -215,6 +218,13 @@ These are important security properties that have NO formal verification:
    verification, but the I/O wrapper remains unverified.
 
 ## Verification Stack Summary
+
+"Every PR" in the CI column says the check runs; whether a red one blocks the merge is
+`ci/required-checks.txt`. As of 2026-11-29 the Lean rows are built by
+`lake build + sorry-ban (proven tier)`, which is required from that date (until then it ran on
+every PR and blocked nothing). The Aeneas whole-crate extraction drift check behind the
+"Bridge/correspondence" and "Lattice algebra + correspondence" rows (`Aeneas (Rust → Lean 4)`,
+aeneas.yml) still runs on matching PRs only and is not required: it has no merge-queue trigger.
 
 | Layer | Tool | Scope | Bound | Artifacts | CI |
 |-------|------|-------|-------|-----------|-----|

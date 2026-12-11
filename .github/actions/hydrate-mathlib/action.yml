@@ -1,0 +1,33 @@
+name: Hydrate Mathlib
+description: Download pinned Mathlib artifacts and resume once after an interrupted transfer.
+inputs:
+  package:
+    description: Lake package directory
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee
+      with:
+        lake-package-directory: ${{ inputs.package }}
+        auto-config: "false"
+        build: "false"
+        test: "false"
+        lint: "false"
+        use-mathlib-cache: "false"
+        use-github-cache: "false"
+    - name: Download Mathlib artifacts
+      working-directory: ${{ inputs.package }}
+      shell: bash
+      env:
+        MATHLIB_CACHE_GET_URL: https://cache.mathlib.org/mathlib4
+      run: |
+        set -o pipefail
+        log=$(mktemp)
+        trap 'rm -f "$log"' EXIT
+        if lake exe cache get 2>&1 | tee "$log"; then
+          exit 0
+        fi
+        grep -Fq 'Send failure: Broken pipe' "$log" || exit 1
+        echo "::notice::Resuming the interrupted Mathlib download on this runner"
+        lake exe cache get
