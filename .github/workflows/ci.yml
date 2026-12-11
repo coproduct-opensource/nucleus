@@ -57,9 +57,6 @@ jobs:
             # it is the same reasoning as a PR diff, against the queue's own base. Missing refs
             # fail this required detector rather than silently widening or skipping.
             changed="$(git diff --name-only "${MERGE_BASE:?missing merge-group base}" "${MERGE_HEAD:?missing merge-group head}")"
-            if printf '%s\n' "$changed" | grep -qE '^Cargo\.toml$|^Cargo\.lock$|^\.github/'; then
-              all=true
-            fi
           elif [ "$EVENT_NAME" = "push" ]; then
             all=true
           else
@@ -71,9 +68,10 @@ jobs:
             # vacating.
             git fetch origin "$BASE"
             changed="$(git diff --name-only "origin/$BASE...HEAD")"
-            if printf '%s\n' "$changed" | grep -qE '^Cargo\.toml$|^Cargo\.lock$|^\.github/'; then
-              all=true
-            fi
+          fi
+
+          if grep -qE '^Cargo\.toml$|^Cargo\.lock$|^\.github/' <<<"$changed"; then
+            all=true
           fi
 
           crates=""
