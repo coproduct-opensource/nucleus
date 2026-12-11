@@ -690,6 +690,7 @@ jobs:
         run: scripts/check-gates-can-fail.sh --for-event "$EVENT_NAME" "$MERGE_BASE"
       - name: Outcomes
         if: always()
+        shell: bash
         env:
           D: ${{ steps.declassify.outcome }}
           L: ${{ steps.lineage.outcome }}
