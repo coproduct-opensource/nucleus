@@ -710,6 +710,17 @@ fn i7_missing_and_oversized_timeouts_are_reported() {
     assert_clean(&r);
 }
 
+#[test]
+fn i7_step_deadline_must_precede_its_jobs_deadline() {
+    for (limit, invalid) in [(9, false), (10, true), (11, true)] {
+        let workflow = format!(
+            "name: Proof\non:\n  pull_request:\n  merge_group:\njobs:\n  proof:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n    steps:\n      - name: Build\n        timeout-minutes: {limit}\n        run: lake build\n"
+        );
+        let report = run(&[("proof.yml", &workflow)], "proof", "");
+        assert_eq!(rules(&report).contains(&"CI-I7-STEP"), invalid);
+    }
+}
+
 // ── I8 wired / inventoried ────────────────────────────────────────────────
 
 #[test]
