@@ -425,6 +425,44 @@ impl BoundedLattice for IsolationLattice {
     }
 }
 
+portcullis_core::lattice_laws!(
+    isolation_lattice_laws,
+    IsolationLattice,
+    {
+        let process_levels = [
+            ProcessIsolation::Shared,
+            ProcessIsolation::Namespaced,
+            ProcessIsolation::MicroVM,
+        ];
+        let file_levels = [
+            FileIsolation::Unrestricted,
+            FileIsolation::Sandboxed,
+            FileIsolation::ReadOnly,
+            FileIsolation::Ephemeral,
+        ];
+        let network_levels = [
+            NetworkIsolation::Host,
+            NetworkIsolation::Namespaced,
+            NetworkIsolation::Filtered,
+            NetworkIsolation::Airgapped,
+        ];
+        let mut samples = Vec::new();
+        for process in process_levels {
+            for file in file_levels {
+                for network in network_levels {
+                    samples.push(IsolationLattice {
+                        process,
+                        file,
+                        network,
+                    });
+                }
+            }
+        }
+        samples
+    },
+    [bounded]
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -508,66 +546,6 @@ mod tests {
         // Neither is ≤ the other
         assert!(!a.leq(&b));
         assert!(!b.leq(&a));
-    }
-
-    #[test]
-    fn test_bounded_lattice() {
-        let bottom = IsolationLattice::bottom();
-        let top = IsolationLattice::top();
-        let sandboxed = IsolationLattice::sandboxed();
-
-        // bottom ≤ anything
-        assert!(bottom.leq(&sandboxed));
-        assert!(bottom.leq(&top));
-
-        // anything ≤ top
-        assert!(sandboxed.leq(&top));
-        assert!(bottom.leq(&top));
-
-        // Meet with top is identity
-        assert_eq!(sandboxed.meet(&top), sandboxed);
-
-        // Join with bottom is identity
-        assert_eq!(sandboxed.join(&bottom), sandboxed);
-    }
-
-    #[test]
-    fn test_lattice_idempotent() {
-        let iso = IsolationLattice::sandboxed();
-
-        assert_eq!(iso.meet(&iso), iso);
-        assert_eq!(iso.join(&iso), iso);
-    }
-
-    #[test]
-    fn test_lattice_commutative() {
-        let a = IsolationLattice::sandboxed();
-        let b = IsolationLattice::microvm();
-
-        assert_eq!(a.meet(&b), b.meet(&a));
-        assert_eq!(a.join(&b), b.join(&a));
-    }
-
-    #[test]
-    fn test_lattice_associative() {
-        let a = IsolationLattice::localhost();
-        let b = IsolationLattice::sandboxed();
-        let c = IsolationLattice::microvm();
-
-        assert_eq!(a.meet(&b).meet(&c), a.meet(&b.meet(&c)));
-        assert_eq!(a.join(&b).join(&c), a.join(&b.join(&c)));
-    }
-
-    #[test]
-    fn test_lattice_absorption() {
-        let a = IsolationLattice::sandboxed();
-        let b = IsolationLattice::microvm();
-
-        // a ∧ (a ∨ b) = a
-        assert_eq!(a.meet(&a.join(&b)), a);
-
-        // a ∨ (a ∧ b) = a
-        assert_eq!(a.join(&a.meet(&b)), a);
     }
 
     #[test]

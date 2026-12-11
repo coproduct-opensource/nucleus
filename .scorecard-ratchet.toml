@@ -131,7 +131,7 @@ population_floor = 211
 # CommandLattice, BudgetLattice and TimeLattice have never had associativity or
 # absorption checked -- so it is its own commit. This number rises when that
 # lands.
-floor_bp = 4280
+floor_bp = 4748
 floor_set = "measurement"
 population_floor = 278
 
