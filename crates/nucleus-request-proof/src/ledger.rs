@@ -70,7 +70,7 @@ pub(crate) fn open(path: &Path) -> Result<Box<dyn ReplayLedger>, Error> {
 }
 
 /// The durable ledger: an Olog `Ledgered` workspace named `request-proof`.
-#[cfg(not(all(feature = "volatile-test-ledger", debug_assertions)))]
+#[cfg(any(test, not(all(feature = "volatile-test-ledger", debug_assertions))))]
 mod durable {
     use std::path::Path;
 
@@ -226,9 +226,9 @@ mod volatile {
 /// on the same directory, with no gate and no shared memory, reads what a
 /// closed ledger committed and who committed it. The volatile ledger fails
 /// this (it writes nothing to the directory).
-#[cfg(all(test, not(all(feature = "volatile-test-ledger", debug_assertions))))]
+#[cfg(test)]
 mod durable_tests {
-    use super::{Batch, open};
+    use super::{Batch, durable::open};
 
     #[test]
     fn spent_proof_survives_a_writer_process_exiting_without_drop() {
