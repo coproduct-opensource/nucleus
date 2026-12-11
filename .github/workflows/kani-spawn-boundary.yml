@@ -45,9 +45,9 @@ jobs:
         if: ${{ runner.environment == 'github-hosted' }}
         with:
           cache-on-failure: true
-      - name: Cache Kani toolchain
+      - name: Restore Kani toolchain
         if: ${{ runner.environment == 'github-hosted' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.kani
           key: kani-toolchain-${{ runner.os }}-kani-0.67.0
