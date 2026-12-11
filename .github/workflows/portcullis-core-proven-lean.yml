@@ -269,6 +269,14 @@ jobs:
           fi
           echo "OK: every proof hole is confined to the research tier declared in CONJECTURES.md."
 
+      - name: Restore Rust dependencies for proof audit and replay
+        if: steps.relevance.outputs.relevant == 'true'
+        uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        with:
+          cache-shared-key: ci-spec
+          cache-save-if: 'false'
+          cache-on-failure: false
+
       - name: Per-theorem axiom audit (every declaration under every proven-tier root)
         if: steps.relevance.outputs.relevant == 'true'
         # Replaces the three hand-written PrintAxioms files (#2567), whose theorem
