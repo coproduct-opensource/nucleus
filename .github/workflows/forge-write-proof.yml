@@ -41,9 +41,20 @@ jobs:
         with:
           lake-package-directory: crates/nucleus-cred-protocol/lean
           auto-config: 'false'
-          build: 'true'
-          build-args: ForgeWrite Admission
+          build: 'false'
           test: 'false'
           lint: 'false'
-          use-mathlib-cache: 'true'
+          use-mathlib-cache: 'false'
           use-github-cache: 'false'
+      - name: Restore the mathlib dependencies of the two proofs
+        working-directory: crates/nucleus-cred-protocol/lean
+        env:
+          MATHLIB_NO_CACHE_ON_UPDATE: '1'
+          MATHLIB_CACHE_GET_URL: https://cache.mathlib.org/mathlib4
+        run: >-
+          lake exe cache get Mathlib.Algebra.Algebra.ZMod Mathlib.RingTheory.Int.Basic
+          Mathlib.Data.Nat.Bitwise Mathlib.Data.BitVec Batteries.Data.BitVec.Lemmas
+          Mathlib.Control.Monad.Cont
+      - name: Build the extracted egress proofs
+        working-directory: crates/nucleus-cred-protocol/lean
+        run: lake build ForgeWrite Admission
