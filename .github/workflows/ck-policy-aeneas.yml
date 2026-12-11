@@ -24,32 +24,23 @@ on:
   push:
     branches: ["main"]
     paths:
+      - "crates/ck-policy/**"
+      - "crates/ck-types/**"
       - "scripts/check-lean-external-state.py"
       - "scripts/lean-axiom-audit.sh"
-      - "crates/ck-policy/lean-aeneas/**"
-      - "crates/ck-policy/src/extracted.rs"
-      - "crates/ck-policy/tests/policy_aeneas_parity.rs"
       - ".github/workflows/ck-policy-aeneas.yml"
       - ".github/actions/setup-aeneas/action.yml"
       - ".github/actions/hydrate-mathlib/action.yml"
-      - "crates/ck-policy/src/lib.rs"
-      - "crates/ck-types/**"
       - "crates/xtask/src/lean_replay/**"
       - "crates/xtask/src/lean_action_builds.rs"
+      - "crates/xtask/src/lean_tier.rs"
+      - "ci/scope/ck-policy-aeneas.paths"
+      - "crates/ci-scope/**"
+      - ".cargo/**"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
   pull_request:
-    paths:
-      - "scripts/check-lean-external-state.py"
-      - "scripts/lean-axiom-audit.sh"
-      - "crates/ck-policy/lean-aeneas/**"
-      - "crates/ck-policy/src/extracted.rs"
-      - "crates/ck-policy/tests/policy_aeneas_parity.rs"
-      - ".github/workflows/ck-policy-aeneas.yml"
-      - ".github/actions/setup-aeneas/action.yml"
-      - ".github/actions/hydrate-mathlib/action.yml"
-      - "crates/ck-policy/src/lib.rs"
-      - "crates/ck-types/**"
-      - "crates/xtask/src/lean_replay/**"
-      - "crates/xtask/src/lean_action_builds.rs"
   merge_group:
   # Weekly canary to catch Charon/Aeneas/Mathlib drift.
   schedule:
@@ -88,57 +79,25 @@ jobs:
         with:
           fetch-depth: 0
           filter: blob:none
-      # `paths:` under `merge_group:` parses and is then IGNORED by GitHub, so
-      # the scoping declared above holds on pull_request and is silently dropped
-      # in the merge queue -- where speculative batches multiply it by the queue
-      # depth. This restores the declared intent for merge_group only; the
-      # PATTERN is DERIVED from the paths above and ci/merge-group-scope-parity.sh
-      # fails if they ever disagree.
       - name: Is this change in scope?
-        id: scope
+        id: relevance
         env:
-          # Never interpolate ${{ }} into a run script (zizmor hardening).
+          SCOPE_PATHS: ci/scope/ck-policy-aeneas.paths
           EVENT: ${{ github.event_name }}
-          BASE: ${{ github.event.merge_group.base_sha }}
-          HEAD: ${{ github.event.merge_group.head_sha }}
-          PATTERN: '^\.github/actions/(setup\-aeneas|hydrate-mathlib)/action\.yml$|^\.github/workflows/ck\-policy\-aeneas\.yml$|^crates/ck\-policy/lean\-aeneas/|^crates/ck\-policy/src/extracted\.rs$|^crates/ck\-policy/src/lib\.rs$|^crates/ck\-policy/tests/policy_aeneas_parity\.rs$|^crates/ck\-types/|^scripts/(check-lean-external-state\.py|lean-axiom-audit\.sh)$|^crates/xtask/src/(lean_replay/|lean_action_builds\.rs$)'
-        run: |
-          set -euo pipefail
-          if [ "$EVENT" != "merge_group" ]; then
-            echo "relevant=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          if [ -z "${BASE:-}" ] || [ -z "${HEAD:-}" ]; then
-            # Fail OPEN: an unknown range must run, never skip.
-            echo "relevant=true" >> "$GITHUB_OUTPUT"; exit 0
-          fi
-          # Only a complete diff can establish that this check is out of scope.
-          paths="$RUNNER_TEMP/merge-scope.paths"
-          if ! git diff --no-renames --name-only -z "$BASE" "$HEAD" -- > "$paths"; then
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
-            exit 0
-          fi
-          if grep -zEq "$PATTERN" "$paths"; then
-            echo "relevant=true" >> "$GITHUB_OUTPUT"; echo "in scope -- running."
-          elif [ "$?" -ne 1 ]; then
-            echo "::warning::scope pattern evaluation failed; running the full check"
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "relevant=false" >> "$GITHUB_OUTPUT"
-            echo "nothing in this merge group matches; skipping the expensive"
-            echo "steps. The job still reports, so it stays required-check safe."
-          fi
-
+          BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+          HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
+        run: cargo run -q --locked -p ci-scope
 
       # --- Rust nightly for Charon MIR extraction ---
       - name: Install Rust nightly for Charon
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: ${{ env.CHARON_NIGHTLY }}
           components: rustc-dev,llvm-tools-preview,rust-src
 
       - name: Rust / cargo cache (Charon target dir)
-        if: ${{ runner.environment == 'github-hosted' && (steps.scope.outputs.relevant == 'true') }}
+        if: ${{ runner.environment == 'github-hosted' && (steps.relevance.outputs.relevant == 'true') }}
         uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae # v2.9.1
         with:
           workspaces: crates/ck-policy
@@ -146,20 +105,20 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install verified Aeneas and Charon
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         uses: ./.github/actions/setup-aeneas
         with:
           release: ${{ env.AENEAS_RELEASE }}
 
       - name: Verify tools
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         run: |
           which charon && charon version
           which aeneas && aeneas -version
 
       # --- Regenerate the Lean translation (scoped to the extracted core) ---
       - name: Charon MIR extraction (scoped)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         working-directory: crates/ck-policy
         run: |
           # Force a recompile so Charon emits LLBC even on a warm cargo cache
@@ -174,14 +133,14 @@ jobs:
             --dest-file /tmp/ck_policy.llbc
 
       - name: Aeneas Lean 4 translation
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         run: |
           rm -rf /tmp/ci-generated && mkdir -p /tmp/ci-generated
           aeneas -backend lean -split-files /tmp/ck_policy.llbc -dest /tmp/ci-generated
 
       # --- Drift gate: regenerated must match committed ---
       - name: Verify generated Lean matches committed (drift gate)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         run: |
           MISMATCH=0
           for f in Funs.lean Types.lean; do
@@ -215,7 +174,7 @@ jobs:
       # its checkout plus build is ~8 GB, most of the repository's cache quota.
       - name: Restore Lake build output
         id: lake-cache
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         continue-on-error: true
         timeout-minutes: 10
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -232,13 +191,13 @@ jobs:
 
       # --- Build the proofs over the generated core ---
       - name: Hydrate Mathlib artifacts
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         uses: ./.github/actions/hydrate-mathlib
         with:
           package: crates/ck-policy/lean-aeneas
 
       - name: Build Lean project with cached artifacts
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
         env:
           LEAN_NUM_THREADS: "4"
@@ -256,7 +215,7 @@ jobs:
       # Only reached when the build above succeeded, so a failed build never
       # becomes the next run's starting point.
       - name: Save Lake build output
-        if: ${{ steps.scope.outputs.relevant == 'true' && github.ref == 'refs/heads/main' && steps.lake-cache.outputs.cache-hit != 'true' }}
+        if: ${{ steps.relevance.outputs.relevant == 'true' && github.ref == 'refs/heads/main' && steps.lake-cache.outputs.cache-hit != 'true' }}
         continue-on-error: true
         timeout-minutes: 10
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -267,7 +226,7 @@ jobs:
           key: ${{ steps.lake-cache.outputs.cache-primary-key }}
 
       - name: Ban sorry / admit / native_decide in our proof file
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         run: |
           stripped="$(sed -e '/\/-/,/-\//d' -e 's/--.*$//' \
                crates/ck-policy/lean-aeneas/CkPolicyAeneas.lean)"
@@ -280,7 +239,7 @@ jobs:
           echo "No sorry / admit / native_decide in CkPolicyAeneas.lean (comments stripped)."
 
       - name: Per-theorem axiom audit (every declaration under CkPolicy, CkPolicyAeneas)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         # Replaces the hand-listed `#print axioms` grep for `sorryAx` (#2567): the
         # audit walks EVERY declaration the compiled oleans define, allows only
         # propext / Classical.choice / Quot.sound, tolerates native_decide per
@@ -288,7 +247,7 @@ jobs:
         # against the sources, and ratchets top-level `axiom` declarations.
         run: scripts/lean-axiom-audit.sh crates/ck-policy/lean-aeneas CkPolicy,CkPolicyAeneas
       - name: The axiom audit goes red on axiom / admit / native_decide fixtures
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         run: scripts/lean-axiom-audit.sh crates/ck-policy/lean-aeneas --self-test
       # Second kernel pass (#2592): leanchecker reads back every proven-tier .olean
       # this job just built and replays its constants through the kernel again —
@@ -297,21 +256,21 @@ jobs:
       # Lean-action build, the lakefile and the lake manifest; a run that replays
       # nothing is red, not green.
       - name: leanchecker replays the proven tier (second kernel pass)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         run: cargo run -q -p xtask -- lean-replay --workflow .github/workflows/ck-policy-aeneas.yml
       - name: The replay goes red on a forged proof term (and green on its sound twin)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         run: cargo run -q -p xtask -- lean-replay --self-test crates/ck-policy/lean-aeneas
 
       # --- Tier-4 parity: extracted core ↔ production check_monotonicity ---
       - name: Install stable Rust for parity test
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: stable
 
       - name: cargo test (extracted-core ↔ production parity)
-        if: steps.scope.outputs.relevant == 'true'
+        if: steps.relevance.outputs.relevant == 'true'
         working-directory: crates/ck-policy
         env:
           CARGO_TERM_COLOR: never
