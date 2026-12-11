@@ -155,8 +155,18 @@ jobs:
 
       - name: Hydrate Mathlib artifacts
         uses: ./.github/actions/hydrate-mathlib
+        env:
+          MATHLIB_NO_CACHE_ON_UPDATE: '1'
         with:
           package: crates/portcullis-core/lean
+          # Both Lean targets import Aeneas. Fetch the upstream modules used by its pinned library.
+          modules: |
+            Mathlib.Algebra.Algebra.ZMod
+            Mathlib.RingTheory.Int.Basic
+            Mathlib.Data.Nat.Bitwise
+            Mathlib.Data.BitVec
+            Batteries.Data.BitVec.Lemmas
+            Mathlib.Control.Monad.Cont
 
       - name: Build Lean project with cached artifacts
         uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
