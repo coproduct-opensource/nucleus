@@ -151,6 +151,11 @@ jobs:
             lake-v1-portcullis-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/portcullis-core/lean/lean-toolchain', 'crates/portcullis-core/lean/lake-manifest.json', 'crates/portcullis-core/lean/lakefile.lean') }}-${{ github.job }}-
             lake-v1-portcullis-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/portcullis-core/lean/lean-toolchain', 'crates/portcullis-core/lean/lake-manifest.json', 'crates/portcullis-core/lean/lakefile.lean') }}-
 
+      - name: Hydrate Mathlib artifacts
+        uses: ./.github/actions/hydrate-mathlib
+        with:
+          package: crates/portcullis-core/lean
+
       - name: Build Lean project with cached artifacts
         uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
         env:
@@ -161,7 +166,7 @@ jobs:
           build: "true"
           test: "false"
           lint: "false"
-          use-mathlib-cache: "true"
+          use-mathlib-cache: "false"
           use-github-cache: "false"
           build-args: >-
             PortcullisCoreCertChain
