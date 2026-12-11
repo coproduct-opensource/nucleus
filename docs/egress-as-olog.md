@@ -26,7 +26,7 @@ must have.
 | declared effect | one `(method, path pattern) -> operation` row of an effect table | same file (`DeclaredEffect`) |
 | egress operation | the policy operation a call is: `web_fetch`, `git_push`, `create_pr` | `crates/nucleus-cred-protocol/src/egress.rs` (`EgressOperation`) |
 | refusal | a write to a forge that no declared effect classifies | same file (`Unclassified`) |
-| grant push_refs | the refs a push under a grant may update | not on main (see L2) |
+| grant push_refs | the refs a push under a grant may update | registry entry’s `push_refs` patterns |
 | pod egress entry | an upstream a pod spec requests | `CredentialedEgressSpec`, in a `PodSpec` |
 | fixed header set | headers the operator fixes for an upstream, name and value | `crates/nucleus-node/src/upstreams.rs` (`fixed_headers`) |
 | guest header proposal | headers the guest asks to send | `StreamRequest::headers` |
@@ -41,18 +41,17 @@ must have.
 | admit : pod entry -> registry projection | a requested entry is granted by being equal to one | `CredentialedEgressSpec::admitted_by`, `CredentialedEgressSpec::clamp`, `PodAuthority::admit_upstreams` |
 | validate : (fixed, secret) -> header policy + error | the operator's header set is one a guest could not abuse | `header_policy` |
 | forward : (proposal, fixed) -> headers | the headers that go out | `forwarded_headers` |
-| push-scope : push -> ref updates ⊆ push_refs | a push names only refs its grant allows | not on main |
+| push-scope : push -> ref updates ⊆ push_refs | a push names only refs its grant allows | `check_push_refs` and `push_refs::check` |
 
 ## Laws
 
-Every law's status today is the same: **stated; enforced by Rust tests; not proved.** The one
-exception is L2, whose code is not on main. The falsifiers are tests that exist in this tree;
+Every law's status today is the same: **stated; enforced by Rust tests; not proved.** The falsifiers are tests that exist in this tree;
 `cargo xtask egress-proofs` checks that each named test is still a `fn` in its file.
 
 | law | statement | falsifiers | status |
 |---|---|---|---|
 | L1 | Every credentialed request maps to exactly one declared effect (one `EgressOperation`) or is refused; a push is `GitPush` whatever the operator's table says. | `a_forge_write_is_what_the_operator_declared_or_refused`, `a_push_is_classified_by_what_it_does`, `an_effect_table_is_valid_or_refused` (`crates/nucleus-cred-protocol/src/egress.rs`) | stated; enforced by Rust tests; not proved |
-| L2 | A push's ref updates all lie within the grant's `push_refs`. | none on main | code not on main |
+| L2 | A push's ref updates all lie within the grant's `push_refs`. | `a_mixed_push_is_refused_whole`, `a_push_to_a_studio_branch_is_allowed` | stated; enforced by Rust tests; not proved |
 | L3 | A pod egress entry is admitted only if it equals (the whole struct) an entry of the registry projection, and, for a pod caller, an entry of the parent's admitted set. | `admission_is_whole_struct_equality` (`crates/nucleus-spec/src/credentialed_egress_fixity_tests.rs`), `a_pod_caller_is_refused_an_upstream_its_parent_lacks`, `root_and_external_callers_are_refused_what_the_registry_lacks` (`crates/nucleus-node/src/pod_authority/tests/mod.rs`) | stated; enforced by Rust tests; not proved |
 | L4 | Host `fixed_headers` cannot be overridden by the guest: for every fixed name the forwarded value is the operator's. A fixed header may not be a credential, secret, framing or forwarding header. | `fixed_and_secret_headers_are_never_the_guests` (`crates/nucleus-node/src/upstreams.rs`), `a_fixed_header_reaches_the_upstream_and_a_guest_cannot_choose_it` (`crates/nucleus-node/src/broker_stream/tests/headers.rs`), `a_buffered_call_carries_the_fixed_headers_and_binds_them` (`crates/nucleus-node/src/broker_perform.rs`) | stated; enforced by Rust tests; not proved |
 | L5 | An unclassified write (a body-carrying method) to a forge upstream is refused (`Unclassified`), never decided as a fetch. | `a_forge_write_is_what_the_operator_declared_or_refused` | stated; enforced by Rust tests; not proved |
@@ -66,10 +65,12 @@ falsified.
 
 ## The decisions, and the metric
 
-Eight functions make these decisions on main. They are pinned in `ci/egress-decisions.toml`:
+Ten functions make these decisions on main. They are pinned in `ci/egress-decisions.toml`:
 
 | decision | file | laws |
 |---|---|---|
+| `check_push_refs` | `crates/nucleus-node/src/broker_perform.rs` | L2 |
+| `push_refs::check` | `crates/nucleus-cred-protocol/src/egress/push_refs.rs` | L2 |
 | `operation_for` | `crates/nucleus-cred-protocol/src/egress.rs` | L1, L5 |
 | `EffectTable::declared` | `crates/nucleus-cred-protocol/src/egress/effects.rs` | L1 |
 | `EffectTable::from_parts` | `crates/nucleus-cred-protocol/src/egress/effects.rs` | L1 |
@@ -80,7 +81,7 @@ Eight functions make these decisions on main. They are pinned in `ci/egress-deci
 | `forwarded_headers` | `crates/nucleus-node/src/broker_stream.rs` | L4 |
 
 `cargo xtask egress-proofs` prints `{"decisions": N, "proved": M, "pct": P}`, with
-`P = floor(100 * M / N)`. On this tree it prints `{"decisions":8,"proved":0,"pct":0}`.
+`P = floor(100 * M / N)`. On this tree it prints `{"decisions":10,"proved":0,"pct":0}`.
 
 A decision counts as proved only when, for **every** law it cites, an obligation names all of these
 and each one holds:

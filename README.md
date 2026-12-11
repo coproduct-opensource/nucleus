@@ -24,9 +24,9 @@ on the path, but the effect does not need its result) or *unchecked*;
 decisions are right, and not the VM isolation that keeps the tool-proxy the pod's
 only way out.
 
-The egress-proofs badge counts the broker's egress decisions (8 today) that have
+The egress-proofs badge counts the broker's egress decisions that have
 an Aeneas-extracted Lean theorem stating a `Pa.Egress.1` law and a Rust–Lean
-parity test. Today that is 0 of 8. `cargo xtask egress-proofs` re-derives the
+parity test. Today that is 0 of 10. `cargo xtask egress-proofs` re-derives the
 count from the tree and refuses a proof that holds a `sorry`, is vacuous, or
 states something other than its pinned statement. It does not build the Lean;
 see [docs/egress-as-olog.md](docs/egress-as-olog.md).

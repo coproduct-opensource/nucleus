@@ -13,7 +13,7 @@
 # An obligation that is present but does not hold (sorry/admit/native_decide in the proof, a
 # vacuous statement, a signature that is not the pinned one, a missing def or parity test, an
 # axiom in the proof file) makes the command fail, naming it. No decision has an obligation
-# today: the measured value is 0 of 8. The public summary is docs/egress-as-olog.md.
+# today: the measured value is 0 of 10. The public summary is docs/egress-as-olog.md.
 #
 # A law's `falsifier` names existing Rust tests (`path::test_fn`) that would fail if the law broke;
 # the command checks each one is a `fn` in a tracked file. A law no decision cites must have status
@@ -38,9 +38,11 @@ status = "stated; enforced by Rust tests; not proved"
 [[law]]
 id = "Pa.Egress.1.L2"
 statement = "A push's ref updates all lie within the grant's push_refs."
-# `push_refs` is not on main (2026-10-31); it is on the unmerged branch broker/push-ref-scope.
-falsifier = []
-status = "code not on main"
+falsifier = [
+  "crates/nucleus-node/src/broker_stream/tests/git/push_refs.rs::a_mixed_push_is_refused_whole",
+  "crates/nucleus-node/src/broker_stream/tests/git/push_refs.rs::a_push_to_a_studio_branch_is_allowed",
+]
+status = "stated; enforced by Rust tests; not proved"
 
 [[law]]
 id = "Pa.Egress.1.L3"
@@ -129,3 +131,17 @@ crate = "nucleus-node"
 file = "crates/nucleus-node/src/broker_stream.rs"
 fn = "forwarded_headers"
 laws = ["Pa.Egress.1.L4"]
+
+[[decision]]
+id = "check_push_refs"
+crate = "nucleus-node"
+file = "crates/nucleus-node/src/broker_perform.rs"
+fn = "check_push_refs"
+laws = ["Pa.Egress.1.L2"]
+
+[[decision]]
+id = "push_refs_check"
+crate = "nucleus-cred-protocol"
+file = "crates/nucleus-cred-protocol/src/egress/push_refs.rs"
+fn = "check"
+laws = ["Pa.Egress.1.L2"]
