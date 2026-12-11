@@ -34,11 +34,13 @@ on:
       - "crates/nucleus-ifc-kernel/src/**"
       - "crates/portcullis-core/lean/generated-decide/**"
       - ".github/workflows/aeneas-decide-pure.yml"
+      - ".github/actions/setup-aeneas/action.yml"
   pull_request:
     paths:
       - "crates/nucleus-ifc-kernel/src/**"
       - "crates/portcullis-core/lean/generated-decide/**"
       - ".github/workflows/aeneas-decide-pure.yml"
+      - ".github/actions/setup-aeneas/action.yml"
   workflow_dispatch:
 
 # This job commits the regenerated Lean back to the branch, so it needs write.
@@ -75,7 +77,7 @@ jobs:
     permissions:
       contents: write
     name: Scoped Aeneas (decide_pure) + auto-commit generated-decide/
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
 
     steps:
@@ -87,7 +89,7 @@ jobs:
 
       # --- Rust nightly for Charon MIR extraction ---
       - name: Install Rust nightly for Charon
-        uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # master
+        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
         with:
           toolchain: ${{ env.CHARON_NIGHTLY }}
           components: rustc-dev,llvm-tools-preview,rust-src
@@ -103,59 +105,10 @@ jobs:
           key: charon-decide-${{ env.CHARON_NIGHTLY }}-${{ env.AENEAS_RELEASE }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      # --- Aeneas prebuilt binaries (Charon + Aeneas, no OCaml build) ---
-      - name: Cache Aeneas binary
-        id: cache-aeneas-bin
-        if: ${{ runner.environment == 'github-hosted' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+      - name: Install verified Aeneas and Charon
+        uses: ./.github/actions/setup-aeneas
         with:
-          path: /tmp/aeneas-bin
-          key: aeneas-bin-${{ runner.os }}-${{ runner.arch }}-${{ env.AENEAS_RELEASE }}
-
-      - name: Download Aeneas pre-built binaries
-        if: steps.cache-aeneas-bin.outputs.cache-hit != 'true' && runner.environment == 'github-hosted'
-        run: |
-          gh release download "$AENEAS_RELEASE" \
-            --repo AeneasVerif/aeneas \
-            --pattern "aeneas-linux-$(uname -m).tar.gz" \
-            --dir /tmp
-          mkdir -p /tmp/aeneas-bin
-          tar xzf /tmp/aeneas-linux-"$(uname -m)".tar.gz -C /tmp/aeneas-bin
-        env:
-          GH_TOKEN: ${{ github.token }}
-
-      - name: Add Aeneas to PATH
-        # Self-hosted: use the baked copy when the image has one, and otherwise
-        # install to the machine's persistent volume.
-        run: |
-          set -euo pipefail
-          if [ "${{ runner.environment }}" = "github-hosted" ]; then
-            echo "/tmp/aeneas-bin" >> "$GITHUB_PATH"
-          elif [ -x /opt/aeneas/aeneas ]; then
-            echo "/opt/aeneas" >> "$GITHUB_PATH"
-          else
-            # Not baked, and on the Fly pool it cannot be: Charon + Aeneas do not
-            # fit under Fly's 8 GB uncompressed rootfs cap, which is why the
-            # image that tried took the pool down (#2719, #2721). The machine's
-            # 40 GB volume has room, so this downloads once per MACHINE rather
-            # than once per job, and falls back to scratch where there is no
-            # volume so the lane never depends on one existing.
-            dir="${AENEAS_CACHE:-/data/cache/aeneas}/$AENEAS_RELEASE"
-            mkdir -p "$dir" 2>/dev/null || dir="${RUNNER_TEMP:-/tmp}/aeneas/$AENEAS_RELEASE"
-            mkdir -p "$dir"
-            if [ ! -x "$dir/aeneas" ]; then
-              tmp="$(mktemp -d)"
-              gh release download "$AENEAS_RELEASE" \
-                --repo AeneasVerif/aeneas \
-                --pattern "aeneas-linux-$(uname -m).tar.gz" \
-                --dir "$tmp"
-              tar xzf "$tmp/aeneas-linux-$(uname -m).tar.gz" -C "$dir"
-              rm -rf "$tmp"
-            fi
-            echo "$dir" >> "$GITHUB_PATH"
-          fi
-        env:
-          GH_TOKEN: ${{ github.token }}
+          release: ${{ env.AENEAS_RELEASE }}
 
       - name: Verify tools
         run: |
@@ -222,6 +175,26 @@ jobs:
           echo "CANONICAL-FUNS-START"
           cat crates/portcullis-core/lean/generated-decide/PortcullisCoreDecide/Funs.lean
           echo "CANONICAL-FUNS-END"
+
+      # --- Elaborate the fresh extraction before it can be committed ---
+      # This job used to print and commit what Aeneas emitted without ever
+      # handing it to Lean. The committed Funs.lean did not elaborate (a
+      # parameter named `exposure` shadowed the `exposure` namespace) and
+      # nothing reported it. A failure here stops the job before the commit
+      # step, so output Lean rejects cannot reach the bot branch.
+      - name: Elaborate the fresh extraction (lake build PortcullisCoreDecide)
+        uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
+        env:
+          LEAN_NUM_THREADS: "4"
+        with:
+          lake-package-directory: crates/portcullis-core/lean
+          auto-config: "false"
+          build: "true"
+          test: "false"
+          lint: "false"
+          use-mathlib-cache: "true"
+          use-github-cache: "false"
+          build-args: PortcullisCoreDecide
 
       # --- Auto-commit the regenerated Lean back to the branch ---
       # [skip ci] prevents a regenerate->push->regenerate loop.

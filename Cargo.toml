@@ -1,5 +1,6 @@
 [workspace]
 members = [
+    "crates/nucleus-tls-provider", # The shared rustls provider selection
     "crates/nucleus-request-proof",
     "crates/nucleus-escape-canary", # In-guest Gatehouse confinement evidence
     "crates/nucleus-perf",  # Dev-only: pod concurrency + start-latency measurement
@@ -10,6 +11,7 @@ members = [
     "crates/nucleus-cred-protocol", # CB4A: wire types only, safe for the guest to link
     "crates/nucleus-decision-protocol", # L-1 P7: the per-pod decision channel's one wire declaration (guest + host)
     "crates/nucleus-signed-decision", # Owner decisions an agent can verify: signed record, canonical bytes, the one verifier
+    "crates/nucleus-generation", # Generation certificates: the runtime and its judge release each other, each generation strictly improving
     "crates/nucleus-oci-rootfs",    # OCI image -> one verified, normalized, deterministic rootfs tar (local layouts/archives only)
     "crates/nucleus-jsonl",       # One atomic append per record for every line-oriented evidence log
     "crates/nucleus-yaml",        # The one YAML reader/writer: serde-saphyr with every setting pinned (G-1)
@@ -42,6 +44,9 @@ members = [
     "crates/nucleus-authority-exchange", # truthful VCG clearing of one contended authority slot, with a recomputable receipt
     "crates/nucleus-blast-radius",       # the bound on an agent's authority, projected from a VERIFIED cert chain into underwriter terms; derived, never declared
     "crates/nucleus-calibration",        # recomputable Brier/ECE receipts with the noise floor beside the estimate; "could not look" is an arm
+    "crates/nucleus-weight-patch",       # a change to a tensor checkpoint as a replayable program: per-tensor digests, bit-exact apply, the write set measured from bytes
+    "crates/nucleus-release-gate",       # the gate between a proposed checkpoint and the served one: a receipt chain walked against a deployer's policy, a pointer that moves only for a minted right
+    "crates/nucleus-release-server",     # the serving side of a weight-patch release: a measuring checkpoint store, an HTTP surface that says which digest answered, and a record verifier that replays from files
     "crates/nucleus-permission-market", # Lagrangian permission pricing oracle
     "crates/ctf-engine",               # CTF engine: formally verified sandbox challenge
     "crates/ctf-server",               # HTTP API server for The Vault CTF
@@ -195,7 +200,7 @@ anyhow = "1.0"
 # NOT drag in a second ed25519-dalek (v2) / sha2 (0.10) line — letting the whole
 # workspace converge on ed25519-dalek 3 + sha2 0.11. Supports the full alg set
 # (RS/PS/ES/EdDSA) we verify. See docs/PROOFS.md and scripts/check-dep-ceiling.sh.
-jsonwebtoken = { version = "11", default-features = false, features = ["use_pem", "aws_lc_rs"] }
+jsonwebtoken = { version = "12", default-features = false, features = ["use_pem", "aws_lc_rs"] }
 async-trait = "0.1"
 
 # Async runtime
@@ -228,10 +233,10 @@ ring = "0.17"
 # creditworthiness credit ledger behind its `persist` feature). `4` floats to
 # 4.1.0, which is ALREADY resolved transitively (via the iroh-blobs/rcgen
 # neighborhood), so this unifies on the existing version with zero new crates.
-redb = "4"
+redb = "5"
 
 # TLS
-rustls = { version = "0.23", default-features = false, features = ["std", "tls12", "ring"] }
+rustls = { version = "0.23.48", default-features = false, features = ["std", "tls12", "ring"] }
 x509-parser = { version = "0.18", features = ["verify"] }
 
 # HTTP

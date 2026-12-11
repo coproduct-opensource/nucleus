@@ -125,7 +125,7 @@ jobs:
   # merge_group (there is no pull_request payload, so `draft` is not `true`).
   dylint:
     name: Dylint passes (one pod)
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     if: ${{ github.event.pull_request.draft != true }}
     env:
       # dylint drives rustc through its own driver; sccache cannot wrap it
@@ -145,16 +145,26 @@ jobs:
           rustup toolchain install nightly-2026-04-16 \
             --component rustc-dev,llvm-tools-preview --profile minimal
       - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.1
-        # Hosted only: the self-hosted scale set has persistent registry and
-        # sccache mounts, and this action's restore of a hosted x86 cache blob
-        # was observed hanging runner jobs for 15+ minutes.
-        if: ${{ runner.environment == 'github-hosted' }}
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # Version-pinned: the crates' manifests call the toolchain, clippy_utils rev
       # and dylint version a LOCKSTEP TRIPLE and say not to bump one in isolation.
       # An unpinned `cargo install` would drift the third leg silently.
+      #
+      # The DRIVER leg moved alone, 6.0.1 -> 6.3.2, and that is deliberate.
+      # rust-lang/rust-clippy renamed its default branch master -> main.
+      # cargo-dylint 6.0.1 builds `dylint_driver` with a script that clones Clippy
+      # and resolves `master`, so every fresh driver build failed with "revspec
+      # 'master' not found" and this job went red on every PR. dylint 6.3.0 is the
+      # first release that handles the rename. The LIBRARY legs (dylint_linting
+      # 6.0.x, clippy_utils f6d3106, nightly-2026-04-16) are unchanged: measured
+      # 2026-11-01, cargo-dylint 6.3.2 with a fresh DYLINT_DRIVER_PATH runs the
+      # 6.0.x-built passes, and the mediation reds-on-revert self-test still
+      # fires. Built with the pinned nightly because cargo-dylint 6.3.x requires
+      # rustc 1.97 and the workspace stable is 1.96.1.
       - name: Install cargo-dylint
-        run: command -v cargo-dylint >/dev/null && cargo dylint --version | grep -q " 6.0.1" || cargo install cargo-dylint dylint-link --version 6.0.1 --locked
+        run: command -v cargo-dylint >/dev/null && cargo dylint --version | grep -q " 6.3.2" || cargo +nightly-2026-04-16 install cargo-dylint dylint-link --version 6.3.2 --locked
 
       # ── cb4a_separation (enforced at zero) ──────────────────────────────
       #
@@ -475,7 +485,7 @@ jobs:
           DYLINT_LIBRARY_PATH: ${{ github.workspace }}/tools/nucleus-rest-pattern-lint/target/debug
         run: scripts/check-rest-pattern-dylint.sh
 
-      # ── debug_format_in_preimage (ADR 0007) ─────────────────────────────
+      # ── debug_format_in_preimage (ADR 0007 F-1) ─────────────────────────
       #
       # A value formatted for humans must not reach a hash or signature
       # preimage. `AuditEntry::content_hash` hashed `format!("{:?}", event)` —

@@ -41,7 +41,7 @@ permissions:
 jobs:
   ifc-lean:
     name: lake build Ifc (DerivationClass lattice + no-silent-cleansing)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -103,7 +103,7 @@ jobs:
 
       - name: Build Lean project with cached artifacts
         if: steps.scope.outputs.relevant == 'true'
-        uses: leanprover/lean-action@f061402b660e0c34644504b324e830f2991d4865 # v1
+        uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
         env:
           LEAN_NUM_THREADS: "4"
         with:

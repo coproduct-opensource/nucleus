@@ -459,6 +459,15 @@ struct CallRecord {
     /// media type: forwarded proposals and the operator's fixed headers.
     /// Empty when refused.
     headers_forwarded: Vec<String>,
+    /// Whether this call was a push checked against the upstream's push ref
+    /// patterns (refused or not). Only then does the record carry the two
+    /// fields below, so every other call's record is as it was.
+    push_refs_checked: bool,
+    /// The refs a checked push named, every one inside the patterns. A
+    /// refused push names the first ref outside them in `reason`. Refnames
+    /// are what the push DOES, as the path is what a call does, so they are
+    /// recorded as the path is.
+    ref_updates: Vec<String>,
 }
 
 /// A media type the host will put in a request header: visible ASCII and
@@ -495,7 +504,7 @@ pub async fn serve_stream<R, W>(
     // headers: what the call was, without copying values that may carry data
     // the workload read (`query_parameter_names`). The effect digest in the
     // host's signed evidence binds the values.
-    let detail = serde_json::json!({
+    let mut detail = serde_json::json!({
         "target": req.target,
         "method": req.method.as_str(),
         "path": req.path,
@@ -508,8 +517,12 @@ pub async fn serve_stream<R, W>(
         "status": record.status,
         "upload_bytes": record.upload_bytes,
         "download_bytes": record.download_bytes,
-    })
-    .to_string();
+    });
+    if record.push_refs_checked {
+        detail["push_refs_checked"] = true.into();
+        detail["ref_updates"] = record.ref_updates.into();
+    }
+    let detail = detail.to_string();
     ctx.egress.record_call(&detail).await;
 }
 
@@ -558,6 +571,8 @@ where
         upload_bytes,
         download_bytes: 0,
         headers_forwarded: Vec::new(),
+        push_refs_checked: false,
+        ref_updates: Vec::new(),
     }
 }
 
@@ -593,17 +608,26 @@ where
         path: &req.path,
         query: req.query.as_deref(),
     };
-    let Some(resolved) =
-        crate::broker_perform::resolve(&asked, ctx.identity, ctx.policy, ctx.upstreams, now)
-    else {
-        return refuse(
-            &Refusal::NotPermitted,
-            0,
-            Remaining::MayFollow,
-            reader,
-            writer,
-        )
-        .await;
+    let resolved = match crate::broker_perform::resolve(
+        &asked,
+        ctx.identity,
+        ctx.policy,
+        ctx.upstreams,
+        now,
+    ) {
+        Ok(resolved) => resolved,
+        Err(denial) => {
+            let record = refuse(
+                &Refusal::NotPermitted,
+                0,
+                Remaining::MayFollow,
+                reader,
+                writer,
+            )
+            .await;
+            denial.observe_refusal(ctx.egress, record.outcome == "refused");
+            return record;
+        }
     };
     if !header_safe(&req.content_type) {
         return refuse(&Refusal::Malformed, 0, Remaining::MayFollow, reader, writer).await;
@@ -651,6 +675,41 @@ where
     if !req.method.carries_body() && staged.len() > 0 {
         let reason = Refusal::Named(format!("a {} carries no request body", req.method.as_str()));
         return refuse(&reason, 0, Remaining::Ended, reader, writer).await;
+    }
+    // 3b. A push names only the refs the operator allows. Read from the
+    //     staged bytes the host owns, so what is checked is what would be
+    //     sent; before approval capture, the credential and any upstream I/O.
+    let mut ref_updates = Vec::new();
+    if resolved.entry().push_refs().is_some() {
+        let head = match staged
+            .head(nucleus_cred_protocol::egress::push_refs::MAX_COMMAND_LIST_BYTES)
+            .await
+        {
+            Ok(head) => head,
+            Err(()) => {
+                let reason = Refusal::Named("host upload staging unavailable".into());
+                return refuse(&reason, 0, Remaining::Ended, reader, writer).await;
+            }
+        };
+        let encoding = forwarded
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-encoding"))
+            .map(|(_, value)| value.as_str());
+        match crate::broker_perform::check_push_refs(&asked, resolved.entry(), encoding, &head) {
+            Ok(updates) => {
+                ref_updates = updates
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|u| u.refname)
+                    .collect();
+            }
+            Err(reason) => {
+                let mut record =
+                    refuse(&Refusal::Named(reason), 0, Remaining::Ended, reader, writer).await;
+                record.push_refs_checked = true;
+                return record;
+            }
+        }
     }
     let current_time = || {
         let elapsed = started.elapsed();
@@ -716,7 +775,7 @@ where
     {
         Ok(charge) => charge,
         Err(reason) => {
-            return refuse(
+            let record = refuse(
                 &Refusal::Named(reason.to_string()),
                 0,
                 Remaining::Ended,
@@ -724,6 +783,10 @@ where
                 writer,
             )
             .await;
+            if record.outcome == "refused" {
+                ctx.egress.observe_ceiling_refusal(reason, &req.operation);
+            }
+            return record;
         }
     };
     let upload_deadline = tokio::time::Instant::now() + UPSTREAM_IDLE_TIMEOUT;
@@ -749,7 +812,7 @@ where
     // Re-run its checker (ADR 0007 C-1), never extend a stale grant's expiry.
     // These immutable inputs resolve the same effect; the shared host policy
     // was checked above and is checked again when committing below.
-    let Some(resolved) = crate::broker_perform::resolve(
+    let Ok(resolved) = crate::broker_perform::resolve(
         &asked,
         ctx.identity,
         ctx.policy,
@@ -891,6 +954,8 @@ where
         upload_bytes: uploaded,
         download_bytes: 0,
         headers_forwarded: forwarded.keys().cloned().collect(),
+        push_refs_checked: !ref_updates.is_empty(),
+        ref_updates,
     };
     if write_line(writer, &encode_line(&head)).await.is_err() {
         record.outcome = "guest_gone";
@@ -1001,23 +1066,26 @@ fn describe_stream(
 /// value is the operator's, whatever the guest sent. Everything dropped is
 /// counted in the call's record, which names the forwarded headers (fixed
 /// ones included) and never a value.
+///
+/// Decided by `nucleus_cred_protocol::extracted::headers::forwarded_headers`
+/// (ADR 0007 G-1), over the proposals in their map order and
+/// [`RegistryEntry::header_entry`]; the names and values it returns are the
+/// guest's or the operator's own text.
 fn forwarded_headers(req: &StreamRequest, entry: &RegistryEntry) -> BTreeMap<String, String> {
-    let mut forwarded: BTreeMap<String, String> = req
+    let guest: Vec<(Vec<u8>, Vec<u8>)> = req
         .headers
         .iter()
-        .filter(|(name, value)| {
-            entry.forwards_header(name)
-                && nucleus_spec::workload_egress::header_value_admissible(value)
-        })
-        .map(|(name, value)| (name.clone(), value.clone()))
+        .map(|(name, value)| (name.as_bytes().to_vec(), value.as_bytes().to_vec()))
         .collect();
-    forwarded.extend(
-        entry
-            .fixed_headers()
-            .iter()
-            .map(|(name, value)| (name.clone(), value.clone())),
-    );
-    forwarded
+    nucleus_cred_protocol::extracted::headers::forwarded_headers(&guest, &entry.header_entry())
+        .into_iter()
+        .map(|(name, value)| {
+            (
+                String::from_utf8_lossy(&name).into_owned(),
+                String::from_utf8_lossy(&value).into_owned(),
+            )
+        })
+        .collect()
 }
 
 /// Guest-chosen bytes in the open frame that reach the upstream, charged as
@@ -1093,6 +1161,7 @@ mod tests {
 
     mod approval_wait;
     mod forge;
+    mod forwarded_parity;
     mod git;
     mod headers;
     mod paced;
@@ -1221,7 +1290,7 @@ mod tests {
         fn holding(base: &str, ceiling: u64, limits: StreamLimits, held: &[&str]) -> Self {
             // `main` installs this before any client exists; reqwest is built
             // with `rustls-no-provider`, so `Client::new()` panics without it.
-            let _ = rustls::crypto::ring::default_provider().install_default();
+            let _ = nucleus_tls_provider::ring_provider().install_default();
             let mut store = CredentialStore::new();
             for name in held {
                 store.insert(*name, Credential::new(TOKEN));
@@ -1503,7 +1572,7 @@ mod tests {
     #[tokio::test]
     async fn a_staged_body_is_sent_with_its_length_not_chunked() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let payload = br#"{"model":"m","messages":[]}"#.to_vec();
@@ -1589,7 +1658,7 @@ mod tests {
     #[tokio::test]
     async fn dropping_a_stream_response_closes_the_real_upstream_reader() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let upstream = tokio::spawn(async move {
@@ -1777,6 +1846,7 @@ mod tests {
         let (base, seen) = upstream().await;
         let ceiling = 200 * 1024;
         let pod = Pod::new(&base, ceiling, StreamLimits::DEFAULT);
+        pod.egress.sample_eval_refusals();
         let heard = drive(&pod, &open("model-api", "n-1"), &mebibyte()).await;
 
         assert!(!heard.head.granted);
@@ -1795,6 +1865,15 @@ mod tests {
         assert!(seen.lock().expect("log").is_empty(), "no upstream call");
         assert_eq!(pod.egress.counted(), 0, "unsent bytes are not charged");
         assert!(pod.audit().contains("egress_budget_exhausted"));
+        let sample = std::fs::read(
+            pod.dir
+                .path()
+                .join(nucleus_spec::live_boot::EVAL_CELL_HOST_DECISIONS),
+        )
+        .unwrap();
+        let record: serde_json::Value = serde_json::from_slice(&sample).unwrap();
+        assert_eq!(record["decision"]["enforced"], "denied");
+        assert_eq!(record["decision"]["refusal_gate"], "byte_ceiling");
     }
 
     #[tokio::test]

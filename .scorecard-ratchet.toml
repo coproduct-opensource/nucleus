@@ -95,9 +95,10 @@
 # scanner: 198/198 = 100.00%, the population and the floor both pinned to it.
 # 2026-10-13 (signed owner decisions): nucleus-signed-decision and the tool-proxy decision
 # routes add 11 bounded sites; 209/209.
+# Tool response labelling preserves both witness-accepting sites added by the lift; 211/211.
 floor_bp = 10000
 floor_set = "measurement"
-population_floor = 209
+population_floor = 211
 
 [family.alg]
 # 110 of 278 (type, law) obligations are discharged by a `lattice_laws!`
@@ -273,9 +274,18 @@ population_floor = 278
 # 2026-10-13 (Program B M1, merged with the above): new crate nucleus-memory-context, the
 # pure kernel that decides what a run may see of shared memory and whether a publish is
 # valid, declares all seven from its first commit. Combined 43 of 100 = 43.00%.
-floor_bp = 4300
+# 2026-10-26 (generation certificates): nucleus-generation verifies a chain of releases
+# from bytes any relying party is handed and declares all seven from its first commit; a
+# verifier that panics on a crafted certificate is one an attacker can stop. 44 of 101 = 43.56%.
+# 2026-11-20: nucleus-weight-patch, the measured half of a weight-patch release (ADR 0018),
+# denies all seven totality lints from its first commit. 45 of 102 = 44.11%.
+# 2026-11-20: nucleus-release-gate, which decides whether the serving pointer moves, denies
+# all seven from its first commit. 46 of 103 = 44.66%.
+# 2026-11-20: nucleus-release-server, which decides what a request is answered from, denies
+# all seven from its first commit, in its library and its binary. 47 of 104 = 45.19%.
+floor_bp = 4571
 floor_set = "measurement"
-population_floor = 100
+population_floor = 105
 
 [family.life]
 # 7 affine rights, 0 with a validity interval.
@@ -425,9 +435,19 @@ population_floor = 100
 # launcher writes to a file, enters as an affine right taken by value to deliver. Unbounded
 # it reddened this family at 20/28 (71.42%). It carries not_after (its certificate's expiry)
 # from the commit that adds it, and into_pipe refuses a stale key by name. 21 of 28 = 75.00%.
-floor_bp = 7500
+# 2026-10-26 (generation certificates): nucleus_generation::VerifiedChain enters as an
+# affine right (must_use, not Clone). Unbounded it reddened this family at 21/29 (72.41%).
+# It carries the generation it was decided against, the chain head it verified, from the
+# commit that adds it: a verdict about a chain that has since grown is not current, so a
+# relying party compares that head before acting. 22 of 29 = 75.86%.
+# 2026-11-20 (ADR 0018): nucleus_release_gate::chain::PointerMove, the right to move the
+# serving pointer once, enters as an affine right bounded from its first commit. It carries the
+# pointer generation it was minted against and not_after (the earlier of the grant's and the
+# approval's expiry); Registry::advance takes it by value and refuses it as StaleMove if
+# either no longer holds. 23 of 30 = 76.66%.
+floor_bp = 7666
 floor_set = "measurement"
-population_floor = 28
+population_floor = 30
 
 [family.typed]
 # 2 of 23 runtime flow kinds are distinguished at COMPILE time.
@@ -471,10 +491,9 @@ population_floor = 28
 # exists and carries a `Labeled<` field, and refuses a row naming a NodeKind that
 # is not a variant. Both halves are tested.
 #
-# 2026-09-11: seeded at the measurement. The next lifts are the ones with an
-# obvious tag pair -- McpToolResult and ToolResponse are adversarial, EnvVar and
-# Secret are confidential -- and each is a struct plus a registry row.
-floor_bp = 869
+# 2026-12-06: bounded artifact reads lift ToolResponse as Untrusted/Internal,
+# matching its intrinsic label. Three of 23 non-custom kinds are now lifted.
+floor_bp = 1304
 floor_set = "measurement"
 population_floor = 23
 
@@ -656,9 +675,23 @@ population_floor = 23
 # 2026-10-14 (#3461): the tests that seal their process run alone in a fresh copy of the
 # test binary, under one reasoned #[expect] of the #1216 spawn ban (the umask pattern).
 # 39/144 = 27.08%; both pins follow the tree.
-floor_bp = 2708
+# 2026-11-01 (#3525, RustSec batch): tokio 1.54 deprecates AsyncFd::new / with_interest
+# (tokio#8587). The node's two call sites hand over self-owning descriptors and keep the call
+# under two reasoned #[expect(deprecated)]s, rather than two new unsafe blocks.
+# 41/146 = 28.08%; both pins follow the tree.
+# 2026-11-18 (egress decisions extractable): the broker's egress deciders, written for
+# Charon/Aeneas in nucleus-cred-protocol's `extracted` module, waive four clippy
+# suggestions whose forms Aeneas cannot translate (`RangeInclusive::contains`,
+# `Vec::is_empty`, `Option::map`'s closure) or that the crate's no-credential scan
+# forbids, under nine reasoned #[expect]s. 50/155 = 32.25%; both pins follow the tree.
+# 2026-11-21 (#3569, zero static secrets step 1): deleting the tool-proxy's approval HMAC
+# tier removed two undischarged #[allow(dead_code)]s on its AuthConfig drand accessors
+# with the code they excused (155 -> 153). As with #3419, the ratio rises because the
+# denominator shrank, not because anything was discharged; pinned at the measurement.
+# 50/153 = 32.67%.
+floor_bp = 3311
 floor_set = "measurement"
-population_floor = 144
+population_floor = 154
 
 [family.mediate]
 # How much of what an agent can call is SEALED: the handler mints an

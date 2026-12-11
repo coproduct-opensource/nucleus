@@ -840,7 +840,7 @@ async fn the_admitted_plan_carries_the_issued_authority_not_the_request() {
             &from_pod(parent),
             spec_with(greedy),
             child,
-            crate::host_decide::StartingLabel::Clean,
+            crate::host_decide::HostStart::unreviewed(crate::host_decide::StartingLabel::Clean),
             crate::delivered_spec::Delivery::AsAdmitted,
         )
         .await
@@ -869,7 +869,7 @@ async fn the_admitted_plan_carries_the_issued_authority_not_the_request() {
             &from_pod(parent),
             spec_with(lattice(500)),
             Uuid::new_v4(),
-            crate::host_decide::StartingLabel::Clean,
+            crate::host_decide::HostStart::unreviewed(crate::host_decide::StartingLabel::Clean),
             crate::delivered_spec::Delivery::AsAdmitted,
         )
         .await;
@@ -893,7 +893,7 @@ audience = "https://auth.model-api.invalid"
 "#;
 
 fn federated_args(dir: &Path, issuer: Option<&str>) -> AuthorityArgs {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
     let path = dir.join("upstreams.toml");
     std::fs::write(&path, FEDERATED_REGISTRY).unwrap();
     let mut a = args();
@@ -1045,3 +1045,5 @@ mod shared_budget;
 mod admission_window;
 
 mod egress_delegation;
+
+mod egress_parity;

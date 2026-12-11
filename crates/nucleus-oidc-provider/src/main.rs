@@ -111,7 +111,7 @@ async fn main() -> Result<()> {
     // reqwest is built with `rustls-no-provider` (workspace convention); the
     // outside-issuer validator's JWKS fetches need a provider installed before
     // the first client is built.
-    rustls::crypto::ring::default_provider()
+    nucleus_tls_provider::ring_provider()
         .install_default()
         .map_err(|_| anyhow::anyhow!("failed to install the rustls crypto provider"))?;
 

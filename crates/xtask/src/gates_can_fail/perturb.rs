@@ -518,6 +518,14 @@ pub fn perturb_allowlist_pin(_: &Path, t: &str) -> Perturbed {
     ok(awk_replace(t, r"^mediation/net=", "mediation/net=255").0)
 }
 
+pub fn perturb_clippy_config_drop_root_entry(_: &Path, t: &str) -> Perturbed {
+    ok(sed_d(t, r#"path = "std::mem::transmute""#))
+}
+
+pub fn perturb_lockfiles_drop_resolved_dependency(_: &Path, t: &str) -> Perturbed {
+    ok(sed_d(t, r#"^ "serde_json_canonicalizer",$"#))
+}
+
 pub fn perturb_push_auth_strip(_: &Path, t: &str) -> Perturbed {
     ok(sed_d(t, r"git remote set-url origin"))
 }
@@ -631,8 +639,8 @@ pub fn perturb_gatehouse_bin_dir_dropped(_: &Path, t: &str) -> Perturbed {
 pub fn perturb_runs_on_undeclared_var(_: &Path, t: &str) -> Perturbed {
     ok(perl_first(
         t,
-        r"(runs-on: \$\{\{ vars\.)CI_RUNNER",
-        "${1}CI_HEAVY_RUNNER",
+        r"(?m)^([ \t]+runs-on:)[ \t]+[^\n]+",
+        "${1} $${{ vars.CI_HEAVY_RUNNER || 'ubuntu-24.04' }}",
     ))
 }
 

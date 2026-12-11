@@ -66,7 +66,7 @@ fn es256_header(kid: &str) -> Value {
 }
 
 fn client() -> reqwest::Client {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
     default_client().unwrap()
 }
 
