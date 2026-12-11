@@ -44,7 +44,8 @@ jobs:
       - uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae # v2.9.1
         if: ${{ runner.environment == 'github-hosted' }}
         with:
-          cache-on-failure: true
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - name: Cache Kani toolchain
         if: ${{ runner.environment == 'github-hosted' }}
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
