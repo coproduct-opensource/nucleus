@@ -19,6 +19,7 @@ on:
       - "crates/ck-policy/tests/policy_aeneas_parity.rs"
       - ".github/workflows/ck-policy-aeneas.yml"
       - ".github/actions/setup-aeneas/action.yml"
+      - ".github/actions/hydrate-mathlib/action.yml"
       - "crates/ck-policy/src/lib.rs"
       - "crates/ck-types/**"
       - "crates/xtask/src/lean_replay/**"
