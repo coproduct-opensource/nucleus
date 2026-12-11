@@ -993,7 +993,20 @@ jobs:
           cache-on-failure: false
       - name: Install musl-gcc (hosted x86 only)
         if: ${{ steps.skip.outcome == 'skipped' && runner.environment == 'github-hosted' }}
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
+        shell: bash
+        run: |
+          if command -v x86_64-linux-musl-gcc >/dev/null; then
+            exit 0
+          fi
+          # The runner image also configures third-party feeds. musl-tools and
+          # its dependencies come from Ubuntu's signed package archive.
+          ubuntu_sources=(
+            -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources
+            -o Dir::Etc::sourceparts=-
+          )
+          sudo apt-get "${ubuntu_sources[@]}" update --error-on=any
+          sudo apt-get "${ubuntu_sources[@]}" install --no-install-recommends -y musl-tools
+          command -v x86_64-linux-musl-gcc
       - name: Ensure musl target (cache-safe)
         if: ${{ steps.skip.outcome == 'skipped' }}
         # setup-rust-toolchain's `targets:` is skipped on a toolchain cache hit,
