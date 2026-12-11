@@ -1,0 +1,52 @@
+name: Restore hosted musl compiler cache
+description: Use a bounded local sccache on x86 Linux with a shared GitHub cache seed.
+outputs:
+  enabled:
+    description: The local compiler cache started
+    value: ${{ steps.start.outputs.enabled }}
+  cache-hit:
+    description: An exact seed was restored
+    value: ${{ steps.restore.outputs.cache-hit }}
+  key:
+    description: The immutable seed for this toolchain and lockfile
+    value: ${{ steps.seed.outputs.key }}
+runs:
+  using: composite
+  steps:
+    - id: seed
+      shell: bash
+      env:
+        INPUT_HASH: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
+      run: echo "key=musl-x86-linux-sccache-0.17.0-v1-$INPUT_HASH" >> "$GITHUB_OUTPUT"
+    - id: restore
+      uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
+      continue-on-error: true
+      with:
+        path: ${{ runner.temp }}/musl-objects
+        key: ${{ steps.seed.outputs.key }}
+    - id: start
+      shell: bash
+      continue-on-error: true
+      env:
+        SCCACHE_DIR: ${{ runner.temp }}/musl-objects
+        SCCACHE_CACHE_SIZE: 1G
+        SCCACHE_IDLE_TIMEOUT: '0'
+      run: |
+        archive="$RUNNER_TEMP/sccache.tar.gz"
+        release=sccache-v0.17.0-x86_64-unknown-linux-musl
+        curl --fail --silent --show-error --location --max-time 60 \
+          "https://github.com/mozilla/sccache/releases/download/v0.17.0/$release.tar.gz" -o "$archive"
+        echo "67c4a96dd237c1f518f6b36083f270f9976d516f1e57fce891755ea782e50006  $archive" | sha256sum -c -
+        tar xzf "$archive" -C "$RUNNER_TEMP" "$release/sccache"
+        wrapper="$RUNNER_TEMP/$release/sccache"
+        "$wrapper" --start-server
+        echo "$RUNNER_TEMP/$release" >> "$GITHUB_PATH"
+        {
+          echo "RUSTC_WRAPPER=$wrapper"
+          echo "SCCACHE_DIR=$SCCACHE_DIR"
+          echo "SCCACHE_CACHE_SIZE=$SCCACHE_CACHE_SIZE"
+          echo "SCCACHE_IDLE_TIMEOUT=0"
+          echo "CARGO_INCREMENTAL=0"
+          echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1"
+        } >> "$GITHUB_ENV"
+        echo "enabled=true" >> "$GITHUB_OUTPUT"

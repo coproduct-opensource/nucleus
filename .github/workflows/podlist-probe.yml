@@ -30,6 +30,9 @@ on:
       - "scripts/firecracker/build-rootfs.sh"
       - "scripts/cross-build.sh"
       - ".github/workflows/podlist-probe.yml"
+      - ".github/actions/musl-compiler-cache/action.yml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
   # `paths:` under merge_group is ignored by GitHub; the scope step re-derives
   # it from the group's diff (ci/merge-group-scope-parity.sh keeps the two in
   # agreement).
@@ -64,7 +67,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.merge_group.base_sha }}
           HEAD: ${{ github.event.merge_group.head_sha }}
-          PATTERN: '^\.github/workflows/podlist\-probe\.yml$|^crates/nucleus\-podlist\-probe/|^crates/nucleus\-node/|^crates/nucleus\-tool\-proxy/|^crates/nucleus\-guest\-init/|^examples/openclaw\-demo/podlist\-probe\-pod\.yaml$|^crates/nucleus\-cli/src/host_evidence_live/|^crates/xtask/src/host_evidence_live\.rs$|^scripts/firecracker/build\-rootfs\.sh$|^scripts/cross\-build\.sh$'
+          PATTERN: '^\.github/actions/musl\-compiler\-cache/action\.yml$|^Cargo\.lock$|^rust\-toolchain\.toml$|^\.github/workflows/podlist\-probe\.yml$|^crates/nucleus\-podlist\-probe/|^crates/nucleus\-node/|^crates/nucleus\-tool\-proxy/|^crates/nucleus\-guest\-init/|^examples/openclaw\-demo/podlist\-probe\-pod\.yaml$|^crates/nucleus\-cli/src/host_evidence_live/|^crates/xtask/src/host_evidence_live\.rs$|^scripts/firecracker/build\-rootfs\.sh$|^scripts/cross\-build\.sh$'
         run: |
           set -euo pipefail
           if [ "$EVENT" != "merge_group" ]; then
@@ -85,6 +88,10 @@ jobs:
         with:
           toolchain: stable
           targets: x86_64-unknown-linux-musl
+      - name: Restore the x86 compiler cache
+        id: sccache
+        if: steps.scope.outputs.relevant == 'true'
+        uses: ./.github/actions/musl-compiler-cache
       - name: This runner must actually have KVM and vsock (refuse, never skip)
         if: steps.scope.outputs.relevant == 'true'
         run: |
@@ -107,6 +114,9 @@ jobs:
           cargo build --release --target x86_64-unknown-linux-musl \
             -p nucleus-cli -p nucleus-node -p nucleus-podlist-probe $rootfs_pkgs \
             --features nucleus-guest-init/ci-podlist-probe
+      - name: Report compiler cache usage
+        if: always() && steps.sccache.outputs.enabled == 'true'
+        run: sccache --show-stats
       - name: Build the podlist guest rootfs (probe baked, orchestrator pod spec)
         if: steps.scope.outputs.relevant == 'true'
         run: |

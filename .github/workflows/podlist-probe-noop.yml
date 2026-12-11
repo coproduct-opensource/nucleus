@@ -19,6 +19,9 @@ on:
       - "scripts/firecracker/build-rootfs.sh"
       - "scripts/cross-build.sh"
       - ".github/workflows/podlist-probe.yml"
+      - ".github/actions/musl-compiler-cache/action.yml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
 
 concurrency:
   group: podlist-probe-noop-${{ github.head_ref || github.ref }}
