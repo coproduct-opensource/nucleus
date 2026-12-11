@@ -23,9 +23,11 @@ jobs:
   proof:
     name: Check the extracted forge write decision
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+      - name: Check the shared cases against the Rust classifier
+        run: cargo test --locked -p nucleus-cred-protocol --test forge_write
       - uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee
         with:
           lake-package-directory: crates/nucleus-cred-protocol/lean
