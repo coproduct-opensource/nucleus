@@ -69,13 +69,10 @@ pub fn pools_json(manager_toml: &str) -> Result<String> {
 
 /// Runner variables with a dedicated hardware requirement. The retired Linux pools have no
 /// variable routes. A typo or reintroduction of a retired label must fail this check.
-const RUNNER_VARS: &[(&str, &str)] = &[
-    ("CI_MACOS_RUNNER", "operator-selected Apple hardware"),
-    (
-        "ARM64_METAL_RUNNER",
-        "arm64 with KVM and vsock, provisioned per-fork",
-    ),
-];
+const RUNNER_VARS: &[(&str, &str)] = &[(
+    "ARM64_METAL_RUNNER",
+    "arm64 with KVM and vsock, provisioned per-fork",
+)];
 
 /// Self-hosted labels a `runs-on:` may name as a LITERAL without a pool declaring them. Listed
 /// rather than omitted, each with the reason, and shrink-only.
