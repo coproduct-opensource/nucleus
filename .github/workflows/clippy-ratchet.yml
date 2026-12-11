@@ -16,7 +16,7 @@ concurrency:
 jobs:
   check:
     name: Check clippy ceiling
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     steps:
@@ -24,7 +24,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
           components: clippy
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - name: Check clippy ratchet
         run: scripts/check-clippy-ratchet.sh --strict
       # ADR 0007 G-2: clippy reads only the nearest clippy.toml, so a crate-level config must
@@ -40,7 +41,7 @@ jobs:
   # on every invocation.
   ratchet-falsifier:
     name: The ratchet REDs when the ceiling is below actual
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     steps:
@@ -48,7 +49,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
           components: clippy
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
       - name: RED on a ceiling below actual, GREEN when restored
         run: |
           set -euo pipefail
@@ -110,7 +112,7 @@ jobs:
   # Lowering the ceiling by hand to the reported number is a one-line PR.
   ratchet-down:
     name: Ratchet ceiling down
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     permissions:
@@ -124,7 +126,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
           components: clippy
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
 
       - name: Ratchet down
         env:
