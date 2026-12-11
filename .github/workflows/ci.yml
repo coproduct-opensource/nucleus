@@ -355,7 +355,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
           components: rustc-dev
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-shared-key: ci-spec
+          cache-save-if: 'false'
           cache-on-failure: false
       - name: Check compiled mirror eligibility on a populated fixture
         run: cargo test --locked -p xtask --bin xtask proof_obligations::tests::cli_checks_the_resolved_mirror_in_its_cargo_target -- --exact --ignored
