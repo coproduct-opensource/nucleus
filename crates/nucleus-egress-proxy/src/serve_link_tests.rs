@@ -4,6 +4,7 @@
 //! `nucleus-node`'s `vsock_bridge` tests) and the L4c relay's `PORT` preamble.
 //! Every case checks what the destination SAW, not only what the guest got.
 
+use nucleus_tls_provider::ring_provider;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -12,7 +13,6 @@ use std::time::Duration;
 use nucleus_decision_protocol::host::DecisionLedger;
 use nucleus_decision_protocol::{DenyReason, GuestFrame, HostFrame, LEN_PREFIX, Verdict, body_len};
 use rustls::RootCertStore;
-use rustls::crypto::ring;
 use rustls::pki_types::{CertificateDer, ServerName};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::{UnixListener, UnixStream};
@@ -405,12 +405,11 @@ async fn tls_over_a_link_is_terminated_and_delivered() {
     g.read_exact(&mut established).await.unwrap();
     let mut roots = RootCertStore::empty();
     roots.add(CertificateDer::from(cert.clone())).unwrap();
-    let mut config =
-        rustls::ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+    let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(ring_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     let mut tls = tokio_rustls::TlsConnector::from(Arc::new(config))
         .connect(ServerName::try_from(name.clone()).unwrap(), g)
@@ -556,7 +555,7 @@ async fn tls_to_an_unannounced_link_name_gets_no_leaf() {
     g.read_exact(&mut established).await.unwrap();
     let mut roots = RootCertStore::empty();
     roots.add(CertificateDer::from(cert.clone())).unwrap();
-    let config = rustls::ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
+    let config = rustls::ClientConfig::builder_with_provider(Arc::new(ring_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_root_certificates(roots)
@@ -632,12 +631,11 @@ async fn tls_over_a_link_uses_the_connect_port() {
     g.read_exact(&mut established).await.unwrap();
     let mut roots = RootCertStore::empty();
     roots.add(CertificateDer::from(cert.clone())).unwrap();
-    let mut config =
-        rustls::ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+    let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(ring_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     config.alpn_protocols = vec![b"http/1.1".to_vec()];
     let mut tls = tokio_rustls::TlsConnector::from(Arc::new(config))
         .connect(ServerName::try_from(name.clone()).unwrap(), g)

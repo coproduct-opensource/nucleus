@@ -380,6 +380,7 @@ dependencies = [
  "landlock",
  "nucleus-decision-protocol",
  "nucleus-ifc-kernel",
+ "nucleus-tls-provider",
  "rcgen",
  "rustls",
  "sha2",
@@ -403,6 +404,13 @@ dependencies = [
 [[package]]
 name = "nucleus-ifc-kernel"
 version = "1.0.0"
+
+[[package]]
+name = "nucleus-tls-provider"
+version = "1.0.0"
+dependencies = [
+ "rustls",
+]
 
 [[package]]
 name = "num-bigint"

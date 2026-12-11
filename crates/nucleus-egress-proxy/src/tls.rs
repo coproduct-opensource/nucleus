@@ -365,7 +365,7 @@ impl Termination {
             clock,
             Arc::clone(&permits),
         ));
-        let provider = Arc::new(ring::default_provider());
+        let provider = Arc::new(nucleus_tls_provider::ring_provider());
         let mut server = ServerConfig::builder_with_provider(Arc::clone(&provider))
             .with_safe_default_protocol_versions()
             .map_err(|e| e.to_string())?

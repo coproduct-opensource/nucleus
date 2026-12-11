@@ -3,6 +3,7 @@
 //! which is the `TlsTermination.step` outcome `TlsTerminationExtracted.lean`
 //! proves the code computes.
 
+use nucleus_tls_provider::ring_provider;
 use std::net::{IpAddr, Ipv4Addr};
 use std::sync::Arc;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -11,7 +12,6 @@ use std::time::Duration;
 use nucleus_decision_protocol::host::DecisionLedger;
 use nucleus_decision_protocol::{GuestFrame, HostFrame, LEN_PREFIX, Verdict, body_len};
 use rustls::RootCertStore;
-use rustls::crypto::ring;
 use rustls::pki_types::{CertificateDer, ServerName};
 use tokio::io::{AsyncReadExt, AsyncWriteExt, DuplexStream};
 use tokio::net::UnixStream;
@@ -90,12 +90,11 @@ fn rig(not_after: u64) -> Rig {
 fn client(trust: &[u8], alpn: &[&[u8]]) -> tokio_rustls::TlsConnector {
     let mut roots = RootCertStore::empty();
     roots.add(CertificateDer::from(trust.to_vec())).unwrap();
-    let mut config =
-        rustls::ClientConfig::builder_with_provider(Arc::new(ring::default_provider()))
-            .with_safe_default_protocol_versions()
-            .unwrap()
-            .with_root_certificates(roots)
-            .with_no_client_auth();
+    let mut config = rustls::ClientConfig::builder_with_provider(Arc::new(ring_provider()))
+        .with_safe_default_protocol_versions()
+        .unwrap()
+        .with_root_certificates(roots)
+        .with_no_client_auth();
     config.alpn_protocols = alpn.iter().map(|p| p.to_vec()).collect();
     tokio_rustls::TlsConnector::from(Arc::new(config))
 }
@@ -334,7 +333,7 @@ async fn the_upstream_client_verifies_roots_and_name() {
         .unwrap()
         .self_signed(&key)
         .unwrap();
-    let server = rustls::ServerConfig::builder_with_provider(Arc::new(ring::default_provider()))
+    let server = rustls::ServerConfig::builder_with_provider(Arc::new(ring_provider()))
         .with_safe_default_protocol_versions()
         .unwrap()
         .with_no_client_auth()
