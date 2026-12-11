@@ -121,7 +121,7 @@ jobs:
       # --- Rust nightly for Charon MIR extraction ---
       - name: Install Rust nightly for Charon
         if: steps.scope.outputs.relevant == 'true'
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ env.CHARON_NIGHTLY }}
           components: rustc-dev,llvm-tools-preview,rust-src
@@ -289,7 +289,7 @@ jobs:
       # --- Tier-4 parity: extracted core ↔ production check_monotonicity ---
       - name: Install stable Rust for parity test
         if: steps.scope.outputs.relevant == 'true'
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
 
