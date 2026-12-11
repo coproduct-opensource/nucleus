@@ -346,9 +346,9 @@ pub fn probes() -> Vec<Probe> {
         },
         Probe {
             family: xtask("gate-budget"),
-            target: ".github/workflows/gatehouse-shadow.yml",
-            desc: "a gate timeout its job kills before the runner can report",
-            perturb: pert!(perturb_gate_budget_timeout),
+            target: ".github/workflows/audit.yml",
+            desc: "an audit job that inherits the six-hour default timeout",
+            perturb: pert!(perturb_remove_job_timeout),
         },
         // `GateMode::Preflight` builds the kernel `with_skip_for_testing()`, so an amendment is
         // just a second manifest; one entry added to `network_allow` is refused as

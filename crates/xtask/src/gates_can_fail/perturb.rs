@@ -534,12 +534,8 @@ pub fn perturb_coverage_floor(_: &Path, t: &str) -> Perturbed {
     ok(sed_s(t, r"(--fail-under-lines )[0-9.]+", "${1}82.4"))
 }
 
-pub fn perturb_gate_budget_timeout(_: &Path, t: &str) -> Perturbed {
-    ok(sed_s(
-        t,
-        r#"^( *)timeout: "[0-9]+""#,
-        r#"${1}timeout: "9999""#,
-    ))
+pub fn perturb_remove_job_timeout(_: &Path, t: &str) -> Perturbed {
+    ok(sed_s(t, r"^    timeout-minutes:.*$", ""))
 }
 
 pub fn perturb_pipefail_new_unguarded_pipe(_: &Path, t: &str) -> Perturbed {

@@ -304,9 +304,7 @@ enum Command {
     /// ci/coverage-floor.txt, so moving a coverage floor has to be written down. Decided
     /// from two committed files; measures no coverage.
     CoverageFloor,
-    /// A gate's own timeout must fire before the job running it is killed, or a gate
-    /// that overruns is reported as `cancelled` and carries no verdict. Decided from the
-    /// workflow and the action definition alone.
+    /// Require job timeouts across GitHub workflows and reject stale exceptions.
     GateBudget,
     /// A `run:` block that pipes without `pipefail` discards the exit status of every command
     /// but the last. Decided from workflow YAML alone; reads no source tree.
