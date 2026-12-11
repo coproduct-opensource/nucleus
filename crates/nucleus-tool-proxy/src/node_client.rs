@@ -54,6 +54,7 @@ pub(crate) fn caller_identity_headers() -> Option<(String, String)> {
 }
 use portcullis::{Act, PodId, PodSink};
 use portcullis_effects::authority::{Authority, SpendError};
+use portcullis_effects::runtime::NodeHttpResponse;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -240,7 +241,7 @@ impl NodeClient {
         &self,
         yaml: &str,
         a: Authority,
-    ) -> Result<CreatePodResponse, NodeClientError> {
+    ) -> Result<NodeHttpResponse<CreatePodResponse>, NodeClientError> {
         // Spent BEFORE the body is built — see `acts`.
         let _bundle = a.spend_on(&acts::create(yaml))?;
         let body = serde_json::json!({ "yaml": yaml });
@@ -249,7 +250,10 @@ impl NodeClient {
 
     /// List the pods this caller may manage, spending an [`acts::list`]
     /// authority.
-    pub async fn list_pods(&self, a: Authority) -> Result<Vec<PodInfo>, NodeClientError> {
+    pub async fn list_pods(
+        &self,
+        a: Authority,
+    ) -> Result<NodeHttpResponse<Vec<PodInfo>>, NodeClientError> {
         let _bundle = a.spend_on(&acts::list())?;
         self.get_json("/v1/pods").await
     }
@@ -280,7 +284,11 @@ impl NodeClient {
     }
 
     /// Read one pod's logs, spending an [`acts::logs`] authority for `id`.
-    pub async fn pod_logs(&self, id: Uuid, a: Authority) -> Result<String, NodeClientError> {
+    pub async fn pod_logs(
+        &self,
+        id: Uuid,
+        a: Authority,
+    ) -> Result<NodeHttpResponse<String>, NodeClientError> {
         let _bundle = a.spend_on(&acts::logs(id))?;
         let url = format!("{}/v1/pods/{}/logs", self.base_url, id);
         let mut request = self.http.get(&url);
@@ -305,9 +313,11 @@ impl NodeClient {
             message: e.to_string(),
         })?;
         self.observe_node_response(&bytes).await;
-        String::from_utf8(bytes.to_vec()).map_err(|e| NodeClientError {
-            message: e.to_string(),
-        })
+        String::from_utf8(bytes.to_vec())
+            .map(NodeHttpResponse::from_node_payload)
+            .map_err(|e| NodeClientError {
+                message: e.to_string(),
+            })
     }
 
     /// Cancel a running pod, spending an [`acts::cancel`] authority for `id`.
@@ -356,7 +366,7 @@ impl NodeClient {
         &self,
         path: &str,
         body: &T,
-    ) -> Result<R, NodeClientError> {
+    ) -> Result<NodeHttpResponse<R>, NodeClientError> {
         let url = format!("{}{}", self.base_url, path);
         let body_bytes = serde_json::to_vec(body).map_err(|e| NodeClientError {
             message: e.to_string(),
@@ -391,16 +401,18 @@ impl NodeClient {
             message: e.to_string(),
         })?;
         self.observe_node_response(&bytes).await;
-        serde_json::from_slice::<R>(&bytes).map_err(|e| NodeClientError {
-            message: e.to_string(),
-        })
+        serde_json::from_slice::<R>(&bytes)
+            .map(NodeHttpResponse::from_node_payload)
+            .map_err(|e| NodeClientError {
+                message: e.to_string(),
+            })
     }
 
     /// GET, authenticated by the client cert presented at the TLS handshake.
     async fn get_json<R: for<'de> Deserialize<'de>>(
         &self,
         path: &str,
-    ) -> Result<R, NodeClientError> {
+    ) -> Result<NodeHttpResponse<R>, NodeClientError> {
         let url = format!("{}{}", self.base_url, path);
         let mut request = self.http.get(&url);
         if let Some((pod_id, token)) = caller_identity_headers() {
@@ -427,9 +439,11 @@ impl NodeClient {
             message: e.to_string(),
         })?;
         self.observe_node_response(&bytes).await;
-        serde_json::from_slice::<R>(&bytes).map_err(|e| NodeClientError {
-            message: e.to_string(),
-        })
+        serde_json::from_slice::<R>(&bytes)
+            .map(NodeHttpResponse::from_node_payload)
+            .map_err(|e| NodeClientError {
+                message: e.to_string(),
+            })
     }
 }
 
@@ -722,7 +736,7 @@ mod mtls_tests {
             .list_pods(list_authority())
             .await
             .expect("a real mTLS handshake against the SAME CA must succeed");
-        assert!(pods.is_empty());
+        assert!(pods.into_workload_payload().is_empty());
 
         server_handle.await.unwrap();
     }
