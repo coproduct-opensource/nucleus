@@ -701,9 +701,10 @@ jobs:
   # skipped by scoping passes (nothing it covers changed on this PR); a job
   # that was skipped as a whole passes (docs-only PR / draft — same as before);
   # a job that failed before reaching its steps fails EVERY context it carries.
+  # The workspace reports run a shell verdict from job outputs and fit the small runner.
   test:
     name: Tests
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
@@ -719,7 +720,7 @@ jobs:
 
   doctests:
     name: Doctests
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
@@ -734,7 +735,7 @@ jobs:
 
   owasp-gauntlet:
     name: OWASP LLM Security Gauntlet
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
@@ -749,7 +750,7 @@ jobs:
 
   policy-kernel-parity:
     name: Policy-kernel model↔Rust parity (K4)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
