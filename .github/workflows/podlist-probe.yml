@@ -68,6 +68,9 @@ jobs:
           test -e /dev/vhost-vsock || { echo "::error::no /dev/vhost-vsock"; exit 1; }
       - name: Build the host, guest and probe binaries (musl)
         if: steps.relevance.outputs.relevant == 'true'
+        env:
+          RUSTC_WRAPPER: ${{ steps.sccache.outputs.wrapper }}
+          CARGO_INCREMENTAL: '0'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq musl-tools e2fsprogs
