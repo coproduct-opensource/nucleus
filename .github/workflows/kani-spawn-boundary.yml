@@ -45,7 +45,8 @@ jobs:
         if: ${{ runner.environment == 'github-hosted' }}
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - name: Restore Kani toolchain
+          cache-on-failure: false
+      - name: Cache Kani toolchain
         if: ${{ runner.environment == 'github-hosted' }}
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
