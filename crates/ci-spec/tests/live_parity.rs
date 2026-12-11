@@ -84,7 +84,7 @@ fn model(ledger: &[&str]) -> ci_spec::model::Model {
 
 fn live(contexts: &[&str], strict: bool) -> LiveProtection {
     LiveProtection {
-        apps: Default::default(),
+        apps: contexts.iter().map(|s| (s.to_string(), 15368)).collect(),
         strict,
         contexts: contexts.iter().map(|s| s.to_string()).collect(),
     }
@@ -107,6 +107,18 @@ fn rules(f: &[ci_spec::Finding]) -> Vec<&'static str> {
     v.sort_unstable();
     v.dedup();
     v
+}
+
+#[test]
+fn workflow_context_requires_the_github_actions_app() {
+    let m = model(&["Rustfmt", "Clippy"]);
+    let mut p = live(&["Rustfmt", "Clippy"], false);
+    p.apps.remove("Rustfmt");
+    let unbound = parity(&m, &p, Some(&queue()));
+    assert_eq!(rules(&unbound), ["CI-LP-APP"]);
+    p.apps.insert("Rustfmt".into(), 4853870);
+    let wrong_app = parity(&m, &p, Some(&queue()));
+    assert_eq!(rules(&wrong_app), ["CI-LP-APP"]);
 }
 
 #[test]
@@ -264,7 +276,9 @@ fn an_app_context_is_bound_to_its_app_not_to_a_workflow_job() {
 
     let lp = |apps: &[(&str, u64)]| {
         let mut l = live(&["Rustfmt", "gatehouse/required"], false);
-        l.apps = apps.iter().map(|(c, a)| ((*c).to_string(), *a)).collect();
+        l.apps.remove("gatehouse/required");
+        l.apps
+            .extend(apps.iter().map(|(c, a)| ((*c).to_string(), *a)));
         parity(&apped, &l, Some(&queue()))
             .into_iter()
             .map(|f| f.rule.to_string())
