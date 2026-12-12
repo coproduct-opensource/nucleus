@@ -182,6 +182,30 @@ jobs:
       # parameter named `exposure` shadowed the `exposure` namespace) and
       # nothing reported it. A failure here stops the job before the commit
       # step, so output Lean rejects cannot reach the bot branch.
+      - name: Install the pinned Lean toolchain
+        uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
+        env:
+          LEAN_NUM_THREADS: "4"
+        with:
+          lake-package-directory: crates/portcullis-core/lean
+          auto-config: "false"
+          build: "false"
+          test: "false"
+          lint: "false"
+          use-mathlib-cache: "false"
+          use-github-cache: "false"
+
+      - name: Fetch Mathlib artifacts with one recovery attempt
+        working-directory: crates/portcullis-core/lean
+        env:
+          MATHLIB_CACHE_GET_URL: https://cache.mathlib.org/mathlib4
+        shell: bash
+        run: |
+          if ! lake exe cache get; then
+            echo "::warning::Mathlib cache fetch failed. Retrying with the artifacts already on disk."
+            lake exe cache get
+          fi
+
       - name: Elaborate the fresh extraction (lake build PortcullisCoreDecide)
         uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
         env:
@@ -192,7 +216,7 @@ jobs:
           build: "true"
           test: "false"
           lint: "false"
-          use-mathlib-cache: "true"
+          use-mathlib-cache: "false"
           use-github-cache: "false"
           build-args: PortcullisCoreDecide
 
