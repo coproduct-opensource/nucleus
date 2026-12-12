@@ -99,7 +99,7 @@ jobs:
             all=true
           fi
 
-          if [ "$all" != "true" ] && printf '%s\n' "$changed" | grep -qE '^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|\.kani-minimum-proofs|KANI-STATUS\.md)$|^(\.github|\.cargo|scripts)/'; then
+          if [ "$all" != "true" ] && grep -qE '^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|\.kani-minimum-proofs|KANI-STATUS\.md)$|^(\.github|\.cargo|scripts)/' <<< "$changed"; then
             all=true
           fi
 
@@ -132,7 +132,7 @@ jobs:
           mutate=false
           if [ "$EVENT_NAME" != "pull_request" ] && [ "$EVENT_NAME" != "merge_group" ]; then
             mutate=true                       # push/dispatch/schedule: no diff to narrow by
-          elif printf '%s\n' "$changed" | grep -qE '^crates/portcullis/|^(Cargo\.toml|rust-toolchain\.toml)$|^\.github/workflows/coverage-matrix\.yml$'; then
+          elif grep -qE '^crates/portcullis/|^(Cargo\.toml|rust-toolchain\.toml)$|^\.github/workflows/coverage-matrix\.yml$' <<< "$changed"; then
             mutate=true
           fi
 
@@ -311,42 +311,38 @@ jobs:
         id: mutscope
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.ref || github.event.merge_group.base_ref }}
+          BASE: ${{ github.event.pull_request.base.ref }}
+          MERGE_BASE: ${{ github.event.merge_group.base_sha }}
+          MERGE_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
           set -euo pipefail
           mkdir -p mutants-plan
           run=true; in_diff=""
           case "$EVENT_NAME" in
-            pull_request | merge_group)
-              # Defaulting errs toward a WIDER diff (more mutants tried), never a
-              # narrower one, so a missing base ref cannot quietly shrink the gate.
-              base="${BASE#refs/heads/}"; base="${base:-main}"
-              git fetch -q origin "$base"
-              git diff "origin/$base...HEAD" > mutants-plan/git.diff
-              if grep -qE '^\+\+\+ b/crates/portcullis/src/(capability|guard|lattice|certificate|delegation|trust)\.rs$' mutants-plan/git.diff; then
-                in_diff="--in-diff mutants-plan/git.diff"
-                # A filename in the diff is COARSER than cargo-mutants' own scope:
-                # a change confined to `mod tests` names the file but yields no
-                # mutants, so cargo-mutants exits 0 writing no outcomes.json and
-                # the gate then fails a run that had nothing to do (#2884). Ask
-                # the tool what it would generate and stand down when the answer
-                # is nothing — the same "no mutants in diff" pass the
-                # untouched-file case already gets, decided by the tool's scope
-                # rather than by a filename. Only the EMPTY answer stands down; a
-                # listing failure leaves the gate armed, so this cannot quietly
-                # skip a run it should have made.
-                # MUTANTS_SCOPE is a flag list: a deliberate word-split.
-                # shellcheck disable=SC2086
-                if ! cargo mutants $MUTANTS_SCOPE --in-diff mutants-plan/git.diff \
-                      --list 2>/dev/null | grep -q .; then
-                  run=false; in_diff=""
-                  echo "mutants: the six files are named in the diff but cargo-mutants generates no mutants from it (test-only change); standing down"
-                fi
-              else
-                run=false
-              fi
+            pull_request)
+              git fetch -q origin "${BASE:?missing pull-request base}"
+              git diff "origin/$BASE...HEAD" > mutants-plan/git.diff
+              ;;
+            merge_group)
+              git diff "${MERGE_BASE:?missing merge-group base}" "${MERGE_HEAD:?missing merge-group head}" > mutants-plan/git.diff
               ;;
           esac
+
+          if [ "$EVENT_NAME" = "pull_request" ] || [ "$EVENT_NAME" = "merge_group" ]; then
+            if grep -qE '^\+\+\+ b/crates/portcullis/src/(capability|guard|lattice|certificate|delegation|trust)\.rs$' mutants-plan/git.diff; then
+              in_diff="--in-diff mutants-plan/git.diff"
+              # A test-only change can name one of these files yet produce no
+              # mutants. Only a successful, empty listing can skip the run.
+              # shellcheck disable=SC2086
+              candidates=$(cargo mutants $MUTANTS_SCOPE --in-diff mutants-plan/git.diff --list)
+              if [ -z "$candidates" ]; then
+                run=false; in_diff=""
+                echo "mutants: no candidates in the diff"
+              fi
+            else
+              run=false
+            fi
+          fi
           { echo "run=$run"; echo "in_diff=$in_diff"; } >> "$GITHUB_OUTPUT"
           echo "mutants: run=$run ${in_diff:+(diff-scoped)}"
       # The plan: every mutant this run must test, by identity, at this commit,

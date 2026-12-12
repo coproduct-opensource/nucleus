@@ -21,6 +21,7 @@ on:
       - "crates/portcullis-core/lean/CertChainMonotoneExtracted.lean"
       - "crates/portcullis-core/lean/generated-certchain/**"
       - ".github/workflows/aeneas-certchain.yml"
+      - ".github/actions/hydrate-mathlib/**"
       - ".github/actions/setup-aeneas/action.yml"
   pull_request:
     paths:
@@ -30,6 +31,7 @@ on:
       - "crates/portcullis-core/lean/CertChainMonotoneExtracted.lean"
       - "crates/portcullis-core/lean/generated-certchain/**"
       - ".github/workflows/aeneas-certchain.yml"
+      - ".github/actions/hydrate-mathlib/**"
       - ".github/actions/setup-aeneas/action.yml"
   workflow_dispatch:
 
@@ -137,12 +139,19 @@ jobs:
           SEGMENT_DOWNLOAD_TIMEOUT_MINS: "5"
         with:
           path: |
-            crates/portcullis-core/lean/.lake
+            crates/portcullis-core/lean/.lake/*
+            !crates/portcullis-core/lean/.lake/packages
+            crates/portcullis-core/lean/.lake/packages/*
             !crates/portcullis-core/lean/.lake/packages/mathlib
           key: lake-v1-portcullis-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/portcullis-core/lean/lean-toolchain', 'crates/portcullis-core/lean/lake-manifest.json', 'crates/portcullis-core/lean/lakefile.lean') }}-${{ github.job }}-${{ hashFiles('crates/portcullis-core/lean/**/*.lean', '!crates/portcullis-core/lean/.lake/**') }}
           restore-keys: |
             lake-v1-portcullis-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/portcullis-core/lean/lean-toolchain', 'crates/portcullis-core/lean/lake-manifest.json', 'crates/portcullis-core/lean/lakefile.lean') }}-${{ github.job }}-
             lake-v1-portcullis-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/portcullis-core/lean/lean-toolchain', 'crates/portcullis-core/lean/lake-manifest.json', 'crates/portcullis-core/lean/lakefile.lean') }}-
+
+      - name: Hydrate Mathlib artifacts
+        uses: ./.github/actions/hydrate-mathlib
+        with:
+          package: crates/portcullis-core/lean
 
       - name: Build Lean project with cached artifacts
         uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
@@ -154,7 +163,7 @@ jobs:
           build: "true"
           test: "false"
           lint: "false"
-          use-mathlib-cache: "true"
+          use-mathlib-cache: "false"
           use-github-cache: "false"
           build-args: >-
             PortcullisCoreCertChain

@@ -57,6 +57,8 @@ assert!(!state.flows_to(SinkClass::GitPush));  // can't push tainted data
 
 On top of that core, Nucleus adds three newer pillars — a **Constitutional Kernel** (policy may only tighten, never widen), **verifiable keyless identity & trust federation** (OIDC → SPIFFE, "Let's Encrypt for agents"), and **provenance envelopes with an independent verifier** (signed, portable bundles re-checkable in Rust, WASM/JS, or Python).
 
+For bug reports and pull requests, see the [contribution guide](CONTRIBUTING.md).
+
 ---
 
 ## Quick start — 3 commands, ~4 seconds

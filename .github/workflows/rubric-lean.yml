@@ -175,6 +175,14 @@ jobs:
       - name: The axiom audit goes red on axiom / admit / native_decide fixtures
         if: steps.scope.outputs.relevant == 'true'
         run: scripts/lean-axiom-audit.sh crates/nucleus-rubric/lean --self-test
+      - name: Restore Rust dependencies for the replay tool
+        if: steps.scope.outputs.relevant == 'true'
+        uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        with:
+          cache-shared-key: ci-spec
+          cache-save-if: 'false'
+          cache-on-failure: false
+
       # Second kernel pass (#2592): leanchecker reads back every proven-tier .olean
       # this job just built and replays its constants through the kernel again —
       # --fresh (Init included, nothing trusted) on a Mathlib-free tier, from imports
