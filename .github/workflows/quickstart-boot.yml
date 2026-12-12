@@ -16,18 +16,13 @@
 # Every one of those was found by a human running the quickstart by hand on
 # 2026-07-29. This workflow is what would have caught them.
 #
-# WHAT IS AND IS NOT COVERED — READ BEFORE TRUSTING A GREEN TICK
+# QUICKSTART COVERAGE
 #
-# The boot job runs on **x86_64**, because GitHub's hosted arm64 runners do not
-# support nested virtualisation and so have no /dev/kvm; there is no arm64
-# runner tier that does. So this gates the *nucleus* half of the quickstart —
-# guest-init, identity, the task token, and enforcement — on every change, and
-# it does NOT gate the Apple-Silicon-specific half: Lima, the vz driver, nested
-# virtualisation, and the aarch64 rootfs.
-#
-# Those are verified by a human running `nucleus verify --tier2` on an Apple
-# Silicon Mac before a release. This file says so rather than letting a green
-# tick imply coverage that does not exist.
+# The required x86_64 job exercises Firecracker on every relevant change.
+# Weekly GitHub-hosted ARM64 tests cover the native Linux host and pod spec
+# code. Full ARM64 Firecracker boot, including the guest rootfs and vsock,
+# still requires a KVM-capable ARM64 host. Lima and the vz driver also need
+# an Apple Silicon Mac. Run nucleus verify --tier2 there before a release.
 
 name: quickstart-boot
 
@@ -48,8 +43,7 @@ on:
     # The pins point at other people's servers. A weekly run catches an artifact
     # moving or disappearing before a user does.
     - cron: "17 6 * * 1"
-  # So the aarch64 job can be exercised on demand instead of only on the weekly
-  # cron — a gate nobody can trigger is a gate nobody validates.
+  # Allow manual verification of the scheduled checks.
   workflow_dispatch:
 
 concurrency:
@@ -57,7 +51,7 @@ concurrency:
   # cancel-in-progress is scoped to pull_request on purpose: cancelling a
   # merge_group run would abort a queue entry mid-flight, and cancelling a
   # push to main would drop the signal for a commit that already landed.
-  group: quickstart-boot-real-${{ github.head_ref || github.ref }}
+  group: quickstart-boot-real-${{ github.event_name }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -193,87 +187,25 @@ jobs:
           done < wanted.txt
           exit $fail
 
-  # Weekly aarch64 coverage, on hardware that can actually boot a microVM.
-  #
-  # WHY THIS IS SEPARATE, WEEKLY, AND OFF BY DEFAULT
-  #
-  # The x86_64 job below gates the nucleus half of the quickstart on every change.
-  # What it cannot cover is anything aarch64-SPECIFIC: the arm64 kernel digest and
-  # the arm64 rootfs build. No GitHub-hosted runner can — arm64 runners have no
-  # /dev/kvm, macOS runners cannot nest (Virtualization.framework), and EC2's
-  # nested-virt-on-VMs launch is Intel-only. arm64 + KVM means bare metal.
-  #
-  # So this runs on a self-hosted ephemeral arm64 metal runner, WEEKLY rather than
-  # per-PR: the arm-specific risk is narrow, and a per-PR metal instance is ~20
-  # minutes of billed time per run for coverage that changes rarely.
-  #
-  # It is INERT until `vars.ARM64_METAL_RUNNER` is set to the runner label. With
-  # the variable unset the job is skipped, so this file does not fail for anyone
-  # who has not provisioned one.
-  #
-  # WHAT IT STILL DOES NOT COVER — and no amount of money would
-  #
-  # The Apple Silicon layer: Lima, the `vz` driver, and macOS nested
-  # virtualisation. That exists only on Apple hardware and no hosted Apple runner
-  # exposes nesting, so `nucleus verify --tier2` on an Apple Silicon Mac remains a
-  # human pre-release step. This job narrows the gap; it does not close it.
-  boot-a-real-pod-aarch64:
-    name: a real nucleus pod boots and is enforced (aarch64, weekly)
-    if: ${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch') && vars.ARM64_METAL_RUNNER != '' }}
-    runs-on: ${{ vars.ARM64_METAL_RUNNER }}
+  native-arm64:
+    name: Native Linux ARM64 host and pod spec tests (weekly)
+    if: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' }}
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          toolchain: stable
-          targets: aarch64-unknown-linux-musl
-
-      # Asserted, because the architecture IS the point of this job. A silently
-      # x86 runner would duplicate the job below and report aarch64 coverage that
-      # never happened.
-      - name: This runner must be arm64 with KVM and vsock
+          cache-bin: false
+          cache-on-failure: false
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Run native host and pod spec tests
         run: |
-          test "$(uname -m)" = "aarch64" || {
-            echo "::error::expected an aarch64 runner, got $(uname -m)"; exit 1; }
-          test -e /dev/kvm || { echo "::error::no /dev/kvm on this runner"; exit 1; }
-          sudo modprobe vhost_vsock || true
-          test -e /dev/vhost-vsock || { echo "::error::no /dev/vhost-vsock"; exit 1; }
-          sudo chmod 666 /dev/kvm
-
-      - name: Build the guest and host binaries
-        run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq musl-tools e2fsprogs
-          rustup target add aarch64-unknown-linux-musl
-          rustup target list --installed | grep -q aarch64-unknown-linux-musl
-          # DERIVED, as the x86_64 job below does. This list was hand-written, and because the
-          # job was inert until 2026-09-27 nothing noticed it drift: its first run built five
-          # packages and build-rootfs.sh stopped at the first one it needed and did not have
-          # (`Missing …/nucleus-workload-probe`).
-          rootfs_pkgs=$(bash scripts/cross-build.sh --list-packages | sed 's/^/-p /' | tr '\n' ' ')
-          echo "rootfs packages: $rootfs_pkgs"
-          # shellcheck disable=SC2086
-          cargo build --release --target aarch64-unknown-linux-musl \
-            -p nucleus-cli -p nucleus-node $rootfs_pkgs
-
-      - name: Build the guest rootfs
-        run: |
-          ARCH=aarch64 bash ./scripts/firecracker/build-rootfs.sh
-          test -s build/firecracker/aarch64/rootfs.ext4
-
-      - name: Install this build as the Tier 2 host
-        run: |
-          sudo cp target/aarch64-unknown-linux-musl/release/nucleus /usr/local/bin/nucleus
-          nucleus setup --skip-verify --artifacts local
-
-      - name: Boot a real pod and assert what the guest did
-        run: nucleus verify --tier2 --here
-
-      - name: Show the guest log on failure
-        if: failure()
-        run: |
-          sudo find /var/lib/nucleus/state -name firecracker.log -exec tail -50 {} \; || true
-          sudo journalctl -u nucleus-node --no-pager -n 50 || true
+          if [ "$(uname -m)" != aarch64 ]; then
+            echo "::error::The native ARM64 suite requires an aarch64 runner"
+            exit 1
+          fi
+          cargo test --locked -p nucleus-microvm-host -p nucleus-spec
 
   boot-a-real-pod:
     name: a real nucleus pod boots and is enforced (x86_64)

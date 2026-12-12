@@ -133,15 +133,9 @@ population_floor = 211
 # lands.
 # The temporal bounds law suite and the literal delegation suite both count
 # on this tree: 128 of 278 obligations.
-# Exhaustive truth-order checks cover all four Verdict values and both bounds.
-# Both queued algebra changes and the verdict suite measure 141 of 278.
-# The shared ProgressLattice suites raise coverage to 156 of 278 obligations.
-# The shared isolation laws cover all 48 process, filesystem, and network configurations,
-# raising coverage to 169 of 278 obligations.
-# The four authority levels now also pass both distributivity laws, bringing
-# covered obligations to 171 of 278. The confidentiality and integrity product
-# suite now exercises all nine combinations.
-# The budget lattice suite checks all six limits and spent fields, bringing coverage to 180 of 278.
+# Exhaustive truth-order checks cover all four Verdict values and their bounds.
+# Shared progress and isolation law suites cover 169 of 278 obligations.
+# Authority distributivity and label product checks cover 171 of 278 obligations.
 floor_bp = 6474
 floor_set = "measurement"
 population_floor = 278
@@ -701,7 +695,9 @@ population_floor = 23
 # denominator shrank, not because anything was discharged; pinned at the measurement.
 # 50/153 = 32.67%.
 # Three audit constructor waivers now expire when their lint stops firing.
-floor_bp = 3506
+# The job executor, offer constructor, and bond slashing entry point add
+# three checked expectations, raising coverage from 54/154 to 57/154.
+floor_bp = 3701
 floor_set = "measurement"
 population_floor = 154
 
