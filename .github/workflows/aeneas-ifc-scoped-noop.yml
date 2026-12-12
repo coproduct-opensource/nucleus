@@ -22,6 +22,8 @@ on:
       - "crates/portcullis-core/lean/**"
       - ".github/workflows/aeneas-ifc-scoped.yml"
       - ".github/actions/setup-aeneas/action.yml"
+      - ".github/actions/hydrate-mathlib/action.yml"
+      - ".github/actions/hydrate-mathlib/MathlibImports.lean"
 
 concurrency:
   # Supersede a PR's older in-flight runs; NEVER cancel anything else.

@@ -45,6 +45,8 @@ on:
       - "crates/portcullis-core/lean/**"
       - ".github/workflows/aeneas-ifc-scoped.yml"
       - ".github/actions/setup-aeneas/action.yml"
+      - ".github/actions/hydrate-mathlib/action.yml"
+      - ".github/actions/hydrate-mathlib/MathlibImports.lean"
   pull_request:
     paths:
       # C8 "re-checked on every change": the proof's production domain is the
@@ -57,6 +59,8 @@ on:
       - "crates/portcullis-core/lean/**"
       - ".github/workflows/aeneas-ifc-scoped.yml"
       - ".github/actions/setup-aeneas/action.yml"
+      - ".github/actions/hydrate-mathlib/action.yml"
+      - ".github/actions/hydrate-mathlib/MathlibImports.lean"
   merge_group:
   workflow_dispatch:
 
@@ -115,7 +119,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.merge_group.base_sha }}
           HEAD: ${{ github.event.merge_group.head_sha }}
-          PATTERN: '^\.github/actions/setup\-aeneas/action\.yml$|^\.github/workflows/aeneas\-ifc\-scoped\.yml$|^crates/nucleus\-ifc\-kernel/|^crates/portcullis\-core/lean/'
+          PATTERN: '^\.github/actions/hydrate\-mathlib/MathlibImports\.lean$|^\.github/actions/hydrate\-mathlib/action\.yml$|^\.github/actions/setup\-aeneas/action\.yml$|^\.github/workflows/aeneas\-ifc\-scoped\.yml$|^crates/nucleus\-ifc\-kernel/|^crates/portcullis\-core/lean/'
         run: |
           set -euo pipefail
           if [ "$EVENT" != "merge_group" ]; then
@@ -449,6 +453,13 @@ jobs:
             lake-v1-portcullis-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/portcullis-core/lean/lean-toolchain', 'crates/portcullis-core/lean/lake-manifest.json', 'crates/portcullis-core/lean/lakefile.lean') }}-
 
       # --- Build the theorem + capture the REAL axiom set ---
+      - name: Hydrate Mathlib artifacts
+        if: needs.scope.outputs.relevant == 'true'
+        uses: ./.github/actions/hydrate-mathlib
+        with:
+          package: crates/portcullis-core/lean
+          dependency-source: .lake/packages/aeneas/backends/lean/Aeneas
+
       - name: Build Lean project with cached artifacts
         if: needs.scope.outputs.relevant == 'true'
         uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
@@ -460,7 +471,7 @@ jobs:
           build: "true"
           test: "false"
           lint: "false"
-          use-mathlib-cache: "true"
+          use-mathlib-cache: "false"
           use-github-cache: "false"
           build-args: >-
             PortcullisCoreIFC
@@ -556,14 +567,19 @@ jobs:
         working-directory: crates/portcullis-core/lean
         shell: bash
         run: |
-          LOGS="/tmp/lake-ifc.log /tmp/lake-auth-ifc.log /tmp/lake-deriv-ifc.log /tmp/lake-prov-ifc.log /tmp/lake-mediation.log /tmp/lake-egress.log /tmp/lake-credential.log /tmp/lake-capquantale.log /tmp/lake-identity.log /tmp/lake-channel.log /tmp/lake-declass.log"
+          logs=(
+            /tmp/lake-ifc.log /tmp/lake-auth-ifc.log /tmp/lake-deriv-ifc.log
+            /tmp/lake-prov-ifc.log /tmp/lake-mediation.log /tmp/lake-egress.log
+            /tmp/lake-credential.log /tmp/lake-capquantale.log /tmp/lake-identity.log
+            /tmp/lake-channel.log /tmp/lake-declass.log
+          )
 
           # NON-VACUITY FIRST. Every check below is "the log does not contain a
           # bad string", and an EMPTY log satisfies all of them — which is
           # exactly what a failed or skipped build produces. So require positive
           # evidence that `#print axioms` actually ran before believing its
           # silence about sorryAx.
-          for log in $LOGS; do
+          for log in "${logs[@]}"; do
             if [ ! -s "$log" ]; then
               echo "ERROR: $log is missing or empty. The build did not run, so the"
               echo "axiom assertions below would pass by saying nothing."
@@ -578,16 +594,26 @@ jobs:
           done
 
           echo "=== #print axioms output (from build logs) ==="
-          for log in $LOGS; do
+          for log in "${logs[@]}"; do
             echo "--- $log ---"
             grep -nE "axioms|sorryAx|propext|Quot\.sound|Classical\.choice|External" "$log" || true
           done
 
-          if grep -qE "sorryAx|External" $LOGS; then
-            echo "ERROR: dirty axiom set — sorryAx or an opaque *External axiom is on the proof's critical path."
-            exit 1
-          fi
-          echo "No sorryAx / opaque-External axiom detected in the axiom audit."
+          grep_status=0
+          grep -qE "sorryAx|External" "${logs[@]}" || grep_status=$?
+          case "$grep_status" in
+            0)
+              echo "ERROR: dirty axiom set — sorryAx or an opaque *External axiom is on the proof's critical path."
+              exit 1
+              ;;
+            1)
+              echo "No sorryAx / opaque-External axiom detected in the axiom audit."
+              ;;
+            *)
+              echo "ERROR: could not read the axiom audit logs."
+              exit 1
+              ;;
+          esac
 
           # EVERY axiom named must be on the clean-Lean allowlist.
           #
@@ -629,12 +655,12 @@ jobs:
           #
           # Every fixture I invented for this check was single-line. The real
           # build is what found it.
-          flat=$(cat $LOGS | tr '\n' ' ')
+          flat=$(cat "${logs[@]}" | tr '\n' ' ')
 
           # SELF-CONSISTENCY, which is what would have caught the above at once:
           # the number of axiom lists EXTRACTED must equal the number PRINTED. A
           # parser that silently drops entries fails here instead of passing.
-          printed=$(grep -hc "depends on axioms" $LOGS | paste -sd+ - | bc)
+          printed=$(grep -hc "depends on axioms" "${logs[@]}" | paste -sd+ - | bc)
           extracted=$(printf '%s' "$flat" | grep -oE "depends on axioms: \[[^]]*\]" | wc -l | tr -d ' ')
           if [ "$printed" != "$extracted" ]; then
             echo "ERROR: $printed theorems printed an axiom profile but only $extracted were"
@@ -649,7 +675,7 @@ jobs:
                 | grep -vE "^($ALLOWED)$" | grep -v '^$' | sort -u || true)
           if [ -n "$bad" ]; then
             echo "ERROR: axiom(s) outside the clean set on a proof's critical path:"
-            echo "$bad" | sed 's/^/  /'
+            printf '  %s\n' "${bad//$'\n'/$'\n  '}"
             echo "Allowed: propext, Classical.choice, Quot.sound."
             echo "If one of these is genuinely intended, widening the allowlist is a"
             echo "decision to record in docs/production-delta.md, not a CI edit."

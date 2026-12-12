@@ -8,6 +8,10 @@ inputs:
     description: Mathlib cache roots, one module per line. Empty downloads the full cache.
     required: false
     default: ""
+  dependency-source:
+    description: Include Mathlib imports of tracked project files and this pinned Lake dependency.
+    required: false
+    default: ""
 runs:
   using: composite
   steps:
@@ -25,6 +29,8 @@ runs:
       shell: bash
       env:
         CACHE_MODULES: ${{ inputs.modules }}
+        MATHLIB_DEPENDENCY_SOURCE: ${{ inputs.dependency-source }}
+        MATHLIB_IMPORTS_SCRIPT: ${{ github.action_path }}/MathlibImports.lean
         MATHLIB_CACHE_GET_URL: https://cache.mathlib.org/mathlib4
       run: |
         set -o pipefail
@@ -32,6 +38,14 @@ runs:
         while IFS= read -r module; do
           if [[ -n "$module" ]]; then modules+=("$module"); fi
         done <<< "$CACHE_MODULES"
+        if [[ -n "$MATHLIB_DEPENDENCY_SOURCE" ]]; then
+          roots=$(lake env lean --run "$MATHLIB_IMPORTS_SCRIPT" "$MATHLIB_DEPENDENCY_SOURCE")
+          if [[ -n "$roots" ]]; then
+            mapfile -t discovered <<< "$roots"
+            modules+=("${discovered[@]}")
+            echo "Hydrating the Mathlib cache for ${#modules[@]} imported modules and their dependencies"
+          fi
+        fi
         log=$(mktemp)
         trap 'rm -f "$log"' EXIT
         if lake exe cache get "${modules[@]}" 2>&1 | tee "$log"; then

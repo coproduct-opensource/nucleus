@@ -125,7 +125,7 @@ jobs:
             if ! diff -q <(sed 's/^import PortcullisCoreCertChain\./import PortcullisCore./; s/^-- Filled from FunsExternal_Template.lean:.*$/-- This is a template file: rename it to "FunsExternal.lean" and fill the holes./' "$DST/$dst") "$SRC/$src" > /dev/null 2>&1; then
               echo "::warning::generated-certchain $dst drifted from the committed copy — building against the fresh canonical extraction"
             fi
-            sed 's/^import PortcullisCore\./import PortcullisCoreCertChain./; s/^-- This is a template file: rename it to "FunsExternal.lean" and fill the holes.$/-- Filled from FunsExternal_Template.lean: the one external, `Iter::fold`, stays an axiom (see CertChainMonotoneExtracted.lean)./' "$SRC/$src" > "$DST/$dst"
+            sed 's/^import PortcullisCore\./import PortcullisCoreCertChain./; s/^-- This is a template file: rename it to "FunsExternal.lean" and fill the holes.$/-- Filled from FunsExternal_Template.lean: the one external, '"\`Iter::fold\`"', stays an axiom (see CertChainMonotoneExtracted.lean)./' "$SRC/$src" > "$DST/$dst"
           done
           echo "generated-certchain/ canonicalized from the fresh extraction; theorem builds against it."
 
