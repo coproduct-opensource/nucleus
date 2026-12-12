@@ -272,7 +272,7 @@ pub fn perturb_test_helpers_in_prod(_: &Path, t: &str) -> Perturbed {
 pub fn perturb_trusted_base(_: &Path, t: &str) -> Perturbed {
     ok(append(
         t,
-        &["gate_of_gates_fake_component pinned_by:definitely_not_a_real_test_anywhere"],
+        &["gate_of_gates_fake_component | pinned_by:definitely_not_a_real_test_anywhere"],
     ))
 }
 
