@@ -1422,8 +1422,8 @@ mod tests {
         assert_eq!(
             probes.len(),
             // The hosted cutover retires six probes exclusive to the private plan workflows.
-            // The egress proof probe checks that the badge matches the committed proof count.
-            62,
+            // The SDK floor and the egress proof count add one probe each.
+            63,
             "the probe count is part of the accounting line"
         );
         let shell = probes
