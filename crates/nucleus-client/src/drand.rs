@@ -233,10 +233,8 @@ pub enum DrandError {
 /// assert_eq!(expected_round_for_timestamp(DRAND_CHAIN_GENESIS + 60), 3);
 /// ```
 pub fn expected_round_for_timestamp(timestamp_secs: u64) -> u64 {
-    if timestamp_secs <= DRAND_CHAIN_GENESIS {
-        return 1;
-    }
-    ((timestamp_secs - DRAND_CHAIN_GENESIS) / DRAND_PERIOD_SECS) + 1
+    let elapsed = timestamp_secs.saturating_sub(DRAND_CHAIN_GENESIS);
+    (elapsed / DRAND_PERIOD_SECS).saturating_add(1)
 }
 
 /// Get the current expected drand round.
@@ -337,7 +335,8 @@ mod async_client {
         ///
         /// # Errors
         ///
-        /// Returns the builder error if the HTTP client cannot be constructed.
+        /// Returns an error if the configured public key is invalid or the HTTP
+        /// client cannot be constructed.
         ///
         /// **This does not make construction panic-free.** `reqwest`'s builder
         /// panics internally when no rustls crypto provider has been installed,
@@ -360,9 +359,6 @@ mod async_client {
         /// already designed — [`DrandFailMode::Strict`] is the default and means
         /// reject rather than proceed.
         ///
-        /// # Panics
-        ///
-        /// Panics if the public key is configured but invalid.
         /// # Egress admission
         ///
         /// Takes an [`Admitted`](crate::egress::Admitted) — an unforgeable proof
@@ -379,6 +375,18 @@ mod async_client {
             config: DrandConfig,
             _admitted: crate::egress::Admitted,
         ) -> Result<Self, String> {
+            let pubkey = config
+                .public_key
+                .as_deref()
+                .map(|encoded| {
+                    let mut bytes = [0u8; 48];
+                    hex::decode_to_slice(encoded, &mut bytes).map_err(|err| {
+                        format!("invalid drand public key (expected 48 hex-encoded bytes): {err}")
+                    })?;
+                    G1Pubkey::from_fixed(bytes)
+                        .map_err(|err| format!("invalid drand public key point: {err}"))
+                })
+                .transpose()?;
             let client = reqwest::Client::builder()
                 .timeout(Duration::from_secs(5))
                 .build()
@@ -389,18 +397,6 @@ mod async_client {
                          with drand disabled if this workload does not need anchored approvals."
                     )
                 })?;
-
-            // Parse the public key for BLS verification
-            let pubkey = config.public_key.as_ref().map(|pk_hex| {
-                let pk_bytes =
-                    hex::decode(pk_hex).expect("invalid hex in drand public key configuration");
-                G1Pubkey::from_fixed(
-                    pk_bytes
-                        .try_into()
-                        .expect("public key must be exactly 48 bytes"),
-                )
-                .expect("invalid drand public key")
-            });
 
             Ok(Self {
                 config,
@@ -614,6 +610,24 @@ mod constructor_tests {
     fn the_constructor_hands_failure_back_instead_of_expecting() {
         let _shape: fn(DrandConfig, crate::egress::Admitted) -> Result<DrandClient, String> =
             DrandClient::new;
+    }
+
+    #[test]
+    fn malformed_public_key_returns_an_error_before_http_setup() {
+        let policy = crate::egress::EgressPolicy::new(vec!["api.drand.sh".to_string()]);
+        let admitted = policy.admit("api.drand.sh").expect("allowed beacon host");
+        for (public_key, expected) in [
+            ("abc".to_string(), "expected 48 hex-encoded bytes"),
+            ("z".repeat(96), "expected 48 hex-encoded bytes"),
+            ("00".repeat(48), "invalid drand public key point"),
+        ] {
+            let config = DrandConfig {
+                public_key: Some(public_key),
+                ..DrandConfig::default()
+            };
+            let result = DrandClient::new(config, admitted.clone());
+            assert!(matches!(result, Err(error) if error.contains(expected)));
+        }
     }
 }
 

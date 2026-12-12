@@ -44,6 +44,19 @@
 //! accepted it (2026-11-21): a shared key is held by the verifier, so the
 //! verifier could forge what it checked.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo
+    )
+)]
+
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use hmac::{Hmac, Mac, digest::KeyInit};
@@ -111,7 +124,12 @@ pub struct DrandSignedHeaders {
 /// domain tag makes these bytes unusable as any other signature in the system.
 #[must_use]
 pub fn art12_signed_bytes(session_id: &str, body: &[u8]) -> Vec<u8> {
-    let mut out = Vec::with_capacity(session_id.len() + body.len() + 32);
+    let mut out = Vec::with_capacity(
+        session_id
+            .len()
+            .saturating_add(body.len())
+            .saturating_add(32),
+    );
     out.extend_from_slice(b"nucleus-art12-v2\0");
     out.extend_from_slice(&(session_id.len() as u64).to_be_bytes());
     out.extend_from_slice(session_id.as_bytes());
@@ -140,11 +158,9 @@ pub fn sign_http_headers(secret: &[u8], actor: Option<&str>, body: &[u8]) -> Sig
     let message = build_message(timestamp, actor_value, Some(&nonce), body);
     let signature = sign_message(secret, &message);
 
-    let mut headers = vec![
-        ("x-nucleus-timestamp".to_string(), timestamp.to_string()),
-        ("x-nucleus-signature".to_string(), signature),
-        ("x-nucleus-nonce".to_string(), nonce),
-    ];
+    let mut headers = vec![("x-nucleus-timestamp".to_string(), timestamp.to_string())];
+    headers.extend(signature.map(|value| ("x-nucleus-signature".to_string(), value)));
+    headers.push(("x-nucleus-nonce".to_string(), nonce));
 
     if !actor_value.is_empty() {
         headers.push(("x-nucleus-actor".to_string(), actor_value.to_string()));
@@ -167,12 +183,10 @@ pub fn sign_grpc_headers(secret: &[u8], actor: Option<&str>, method: &str) -> Si
     let message = format!("{timestamp}.{actor_value}.{nonce}.{method}");
     let signature = sign_message(secret, message.as_bytes());
 
-    let mut headers = vec![
-        ("x-nucleus-timestamp".to_string(), timestamp.to_string()),
-        ("x-nucleus-signature".to_string(), signature),
-        ("x-nucleus-nonce".to_string(), nonce),
-        ("x-nucleus-method".to_string(), method.to_string()),
-    ];
+    let mut headers = vec![("x-nucleus-timestamp".to_string(), timestamp.to_string())];
+    headers.extend(signature.map(|value| ("x-nucleus-signature".to_string(), value)));
+    headers.push(("x-nucleus-nonce".to_string(), nonce));
+    headers.push(("x-nucleus-method".to_string(), method.to_string()));
 
     if !actor_value.is_empty() {
         headers.push(("x-nucleus-actor".to_string(), actor_value.to_string()));
@@ -247,16 +261,20 @@ pub fn verify_signature(
     }
     let actor_value = actor.unwrap_or("");
     let message = build_message(timestamp, actor_value, nonce, body);
-    let expected = sign_message(secret, &message);
-
-    constant_time_eq(signature.as_bytes(), expected.as_bytes())
+    sign_message(secret, &message)
+        .is_some_and(|expected| constant_time_eq(signature.as_bytes(), expected.as_bytes()))
 }
 
 /// `{ts}.{actor}.{nonce}.{tail}` — must stay byte-identical to the node's
 /// `auth::build_message`, which reconstructs this to check the signature.
 fn build_message(timestamp: i64, actor: &str, nonce: Option<&str>, body: &[u8]) -> Vec<u8> {
-    let nonce_len = nonce.map_or(0, |n| n.len() + 1);
-    let mut message = Vec::with_capacity(body.len() + actor.len() + nonce_len + 32);
+    let nonce_len = nonce.map_or(0, |n| n.len().saturating_add(1));
+    let mut message = Vec::with_capacity(
+        body.len()
+            .saturating_add(actor.len())
+            .saturating_add(nonce_len)
+            .saturating_add(32),
+    );
     message.extend_from_slice(timestamp.to_string().as_bytes());
     message.push(b'.');
     message.extend_from_slice(actor.as_bytes());
@@ -280,7 +298,7 @@ fn fresh_nonce() -> String {
 }
 
 fn build_drand_message(drand_round: u64, timestamp: i64, actor: &str, body: &[u8]) -> Vec<u8> {
-    let mut message = Vec::with_capacity(body.len() + actor.len() + 64);
+    let mut message = Vec::with_capacity(body.len().saturating_add(actor.len()).saturating_add(64));
     message.extend_from_slice(drand_round.to_string().as_bytes());
     message.push(b'.');
     message.extend_from_slice(timestamp.to_string().as_bytes());
@@ -291,11 +309,11 @@ fn build_drand_message(drand_round: u64, timestamp: i64, actor: &str, body: &[u8
     message
 }
 
-fn sign_message(secret: &[u8], message: &[u8]) -> String {
-    let mut mac = Hmac::<Sha256>::new_from_slice(secret).expect("hmac key");
+fn sign_message(secret: &[u8], message: &[u8]) -> Option<String> {
+    let mut mac = Hmac::<Sha256>::new_from_slice(secret).ok()?;
     mac.update(message);
     let result = mac.finalize().into_bytes();
-    hex::encode(result)
+    Some(hex::encode(result))
 }
 
 fn now_unix() -> i64 {
@@ -340,14 +358,14 @@ mod tests {
         let ts = now_unix();
         let body = b"payload";
         // World-known empty-key signature over the exact message the verifier builds.
-        let forged = sign_message(b"", &build_message(ts, "", None, body));
+        let forged = sign_message(b"", &build_message(ts, "", None, body)).unwrap();
         assert!(
             !verify_signature(b"", ts, None, None, body, &forged),
             "empty auth secret must never verify a request signature (fail-closed)"
         );
         // No regression: a real secret verifies.
         let real: &[u8] = b"a-real-16byte-secret!!";
-        let sig = sign_message(real, &build_message(ts, "", None, body));
+        let sig = sign_message(real, &build_message(ts, "", None, body)).unwrap();
         assert!(verify_signature(real, ts, None, None, body, &sig));
     }
 
