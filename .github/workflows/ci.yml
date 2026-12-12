@@ -26,6 +26,7 @@ jobs:
     outputs:
       all: ${{ steps.detect.outputs.all }}
       crates: ${{ steps.detect.outputs.crates }}
+      a2a: ${{ steps.detect.outputs.a2a }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -45,6 +46,7 @@ jobs:
           set -euo pipefail
 
           all=false
+          a2a=true
           changed=""
 
           if [ "$EVENT_NAME" = "merge_group" ]; then
@@ -55,6 +57,15 @@ jobs:
             # it is the same reasoning as a PR diff, against the queue's own base. Missing refs
             # fail this required detector rather than silently widening or skipping.
             changed="$(git diff --name-only "${MERGE_BASE:?missing merge-group base}" "${MERGE_HEAD:?missing merge-group head}")"
+            # Avoid allocating an A2A runner when this exact group changes no
+            # local Rust source, example files, shared build inputs or scope code.
+            if [ "$(git rev-parse HEAD)" = "$MERGE_HEAD" ] &&
+               git merge-base --is-ancestor "$MERGE_BASE" "$MERGE_HEAD" &&
+               git diff --quiet --no-renames "$MERGE_BASE" "$MERGE_HEAD" -- \
+                 crates/ examples/a2a-server/ .github/ .cargo/ Cargo.toml Cargo.lock \
+                 rust-toolchain rust-toolchain.toml scripts/affected-crates.sh; then
+              a2a=false
+            fi
           elif [ "$EVENT_NAME" = "push" ]; then
             all=true
           else
@@ -79,6 +90,7 @@ jobs:
 
           echo "all=$all" >> "$GITHUB_OUTPUT"
           echo "crates=$crates" >> "$GITHUB_OUTPUT"
+          echo "a2a=$a2a" >> "$GITHUB_OUTPUT"
 
           {
             echo "### Changed-crate detection"
@@ -876,63 +888,62 @@ jobs:
     name: A2A example server (examples/a2a-server)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
-    if: ${{ github.event.pull_request.draft != true }}
+    needs: changed-crates
+    if: ${{ !cancelled() && github.event.pull_request.draft != true && (needs.changed-crates.result != 'success' || needs.changed-crates.outputs.a2a != 'false') }}
     # examples/a2a-server is its own workspace (root Cargo.toml `exclude`), so
-    # the root-level fmt/clippy/test jobs never touch it. This job is NOT
-    # path-filtered on purpose: the example path-depends on
-    # crates/nucleus-{agent-card,verify-commerce,envelope,lineage}, so a change
-    # anywhere in those crates can break the example's receipt pre-image and
-    # version-negotiation invariants without touching examples/**.
+    # the root-level fmt/clippy/test jobs never touch it. The example can
+    # change through the local dependencies selected by affected-crates.sh.
+    # Protected main pushes still run the full example suite.
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
           filter: blob:none
-      # Scope: on pull_request, the crates the diff touches closed under
-      # reverse dependencies (scripts/affected-crates.sh); anything else, or a
-      # workspace-wide change, is the full run. Outputs: full=true|false and
-      # list=" a b c " (space-padded for contains()).
-      - name: "Scope (pull_request: affected crates; otherwise full)"
+      - name: Detect changes affecting the standalone example
         id: affected
         env:
           EVENT_NAME: ${{ github.event_name }}
-          BASE: ${{ github.event.pull_request.base.ref }}
+          PR_BASE: ${{ github.event.pull_request.base.ref }}
+          MERGE_BASE: ${{ github.event.merge_group.base_sha }}
+          MERGE_HEAD: ${{ github.event.merge_group.head_sha }}
         run: |
           set -euo pipefail
-          full=true; list=""
-          if [ "$EVENT_NAME" = "pull_request" ]; then
-            git fetch -q origin "$BASE"
-            rc=0; names=$(scripts/affected-crates.sh "origin/$BASE") || rc=$?
-            if [ "$rc" = 0 ] && [ -n "$names" ]; then full=false; list=" $(printf '%s' "$names" | tr '\n' ' ') "; fi
-            if [ "$rc" = 0 ] && [ -z "$names" ]; then full=false; fi
+          compare=""
+          if [ "$EVENT_NAME" = "pull_request" ] && [ -n "$PR_BASE" ]; then
+            if git fetch -q origin "$PR_BASE"; then
+              compare="origin/$PR_BASE"
+            fi
+          elif [ "$EVENT_NAME" = "merge_group" ] &&
+               [ -n "$MERGE_BASE" ] && [ -n "$MERGE_HEAD" ] &&
+               [ "$(git rev-parse HEAD)" = "$MERGE_HEAD" ] &&
+               git merge-base --is-ancestor "$MERGE_BASE" "$MERGE_HEAD"; then
+            compare="$MERGE_BASE"
           fi
-          { echo "full=$full"; echo "list=$list"; } >> "$GITHUB_OUTPUT"
-          echo "scope: full=$full list=[$list]"
-      # The example path-depends on nucleus-{agent-card,verify-commerce,
-      # envelope,lineage}; run when one of those is affected (closed under
-      # reverse dependencies) or the example itself changed. Measured 51
-      # pool-minutes per 2 h unscoped.
-      - name: Neither the example nor its path dependencies changed
-        id: skip
-        if: ${{ steps.affected.outputs.full != 'true' && !contains(steps.affected.outputs.list, ' nucleus-agent-card ') && !contains(steps.affected.outputs.list, ' nucleus-verify-commerce ') && !contains(steps.affected.outputs.list, ' nucleus-envelope ') && !contains(steps.affected.outputs.list, ' nucleus-lineage ') }}
-        env:
-          BASE: ${{ github.event.pull_request.base.ref }}
-        run: |
-          # Only a successful, empty diff proves the example is unchanged.
-          if git diff --quiet "origin/$BASE...HEAD" -- examples/a2a-server/; then
-            echo "A2A example not affected by this pull request"; echo "run=false" >> "$GITHUB_OUTPUT"
-          else
-            echo "examples/a2a-server changed or diff unavailable — running"; echo "run=true" >> "$GITHUB_OUTPUT"
+
+          # Only skip after a successful comparison and dependency walk.
+          # The shared selector lists rename destinations, so check both paths
+          # conservatively by running the example whenever there is a rename.
+          run=true
+          if [ -n "$compare" ] &&
+             git diff --quiet --find-renames --diff-filter=R "$compare...HEAD" &&
+             git diff --quiet --no-renames "$compare...HEAD" -- examples/a2a-server/ scripts/affected-crates.sh &&
+             affected="$(scripts/affected-crates.sh "$compare")"; then
+            case " $(tr '\n' ' ' <<<"$affected") " in
+              *" nucleus-agent-card "*|*" nucleus-verify-commerce "*|*" nucleus-envelope "*|*" nucleus-lineage "*) ;;
+              *) run=false ;;
+            esac
           fi
+          printf 'run=%s\n' "$run" >> "$GITHUB_OUTPUT"
+          echo "A2A example build selected: $run"
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
-        if: ${{ steps.skip.outcome == 'skipped' || steps.skip.outputs.run == 'true' }}
+        if: ${{ steps.affected.outputs.run == 'true' }}
         with:
           components: rustfmt, clippy
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
           cache-workspaces: examples/a2a-server
       - name: cargo fmt + clippy + test (examples/a2a-server)
-        if: ${{ steps.skip.outcome == 'skipped' || steps.skip.outputs.run == 'true' }}
+        if: ${{ steps.affected.outputs.run == 'true' }}
         working-directory: examples/a2a-server
         run: |
           cargo fmt --all -- --check
