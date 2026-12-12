@@ -4,6 +4,9 @@ outputs:
   enabled:
     description: The local compiler cache started
     value: ${{ steps.start.outputs.enabled }}
+  wrapper:
+    description: Path to the compiler wrapper for the musl build step
+    value: ${{ steps.start.outputs.wrapper }}
   cache-hit:
     description: An exact seed was restored
     value: ${{ steps.restore.outputs.cache-hit }}
@@ -17,7 +20,7 @@ runs:
       shell: bash
       env:
         INPUT_HASH: ${{ hashFiles('rust-toolchain.toml', 'Cargo.lock') }}
-      run: echo "key=musl-x86-linux-sccache-0.17.0-v1-$INPUT_HASH" >> "$GITHUB_OUTPUT"
+      run: echo "key=musl-x86-linux-sccache-0.17.0-v2-$INPUT_HASH" >> "$GITHUB_OUTPUT"
     - id: restore
       uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9
       continue-on-error: true
@@ -41,12 +44,11 @@ runs:
         wrapper="$RUNNER_TEMP/$release/sccache"
         "$wrapper" --start-server
         echo "$RUNNER_TEMP/$release" >> "$GITHUB_PATH"
+        echo "wrapper=$wrapper" >> "$GITHUB_OUTPUT"
         {
-          echo "RUSTC_WRAPPER=$wrapper"
           echo "SCCACHE_DIR=$SCCACHE_DIR"
           echo "SCCACHE_CACHE_SIZE=$SCCACHE_CACHE_SIZE"
           echo "SCCACHE_IDLE_TIMEOUT=0"
-          echo "CARGO_INCREMENTAL=0"
           echo "SCCACHE_IGNORE_SERVER_IO_ERROR=1"
         } >> "$GITHUB_ENV"
         echo "enabled=true" >> "$GITHUB_OUTPUT"

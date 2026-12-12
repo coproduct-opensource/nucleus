@@ -181,9 +181,9 @@ fn generate_profile_names() {
     for (name, stem) in &entries {
         let _ = writeln!(
             out,
-            "            ProfileName::{} => include_str!(\"{}/profiles/{stem}.yaml\"),",
+            r#"            ProfileName::{} => include_str!(concat!(env!("CARGO_MANIFEST_DIR"), {profile_path:?})),"#,
             variant_ident(name),
-            env!("CARGO_MANIFEST_DIR")
+            profile_path = format!("/profiles/{stem}.yaml"),
         );
     }
     out.push_str("        }\n    }\n\n");

@@ -17,8 +17,8 @@
 //! same construction the 2026 literature calls Denning-style IFC in Rust's type
 //! system, built here already.
 //!
-//! It is applied to **two** of the twenty-four kinds `NodeKind` distinguishes.
-//! The other twenty-two are tracked by `FlowTracker` at runtime. Runtime
+//! `LIFTED_TO_TYPES` records the distinct `NodeKind` variants lifted to types.
+//! The other kinds are tracked by `FlowTracker` at runtime. Runtime
 //! tracking is sound and it is also a check, which means it has to be reached:
 //! `nucleus-observed-lint` exists precisely because an ingest path can forget to
 //! call `observe`, and its own doc names the defect it was built from — `/v1/run`
@@ -57,7 +57,7 @@
 //!   would be worse than reporting none.
 
 use anyhow::{Result, bail};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::scorecard::{Census, Family};
 
@@ -163,7 +163,7 @@ impl Family for Typed {
             );
         }
 
-        let mut discharged = 0usize;
+        let mut discharged = BTreeSet::new();
         for (kind, ty) in lifts(runtime) {
             if !kinds.contains(&kind) {
                 bail!(
@@ -177,12 +177,14 @@ impl Family for Typed {
                      `Labeled<` field. A row cannot buy a point without the type behind it."
                 );
             }
-            discharged += 1;
+            if let Some(kind) = discharged.replace(kind) {
+                bail!("NodeKind::{kind} appears twice in LIFTED_TO_TYPES");
+            }
         }
 
         Ok(Census {
             population: kinds.len(),
-            discharged,
+            discharged: discharged.len(),
             // A kind is in the enum or it is not. There is no shape-without-
             // declaration here, and a guess would be worse than nothing.
             undeclared: 0,
@@ -248,6 +250,28 @@ mod tests {
         assert_eq!(c.population, 3);
         assert_eq!(c.discharged, 1);
         assert_eq!(c.undeclared, 0);
+    }
+
+    #[test]
+    fn each_kind_can_discharge_only_one_obligation() {
+        let runtime = r#"pub const LIFTED_TO_TYPES: [(&str, &str); 2] = [
+    ("WebContent", "FetchOutput"),
+    ("WebContent", "AlternateOutput"),
+];
+pub struct FetchOutput {
+    data: Labeled<Vec<u8>, Adversarial, Public>,
+}
+pub struct AlternateOutput {
+    data: Labeled<String, Adversarial, Public>,
+}
+"#;
+        let err = Typed
+            .census(&corpus(ENUM, runtime))
+            .expect_err("duplicate kind");
+        assert!(
+            err.to_string().contains("WebContent appears twice"),
+            "{err}"
+        );
     }
 
     #[test]
