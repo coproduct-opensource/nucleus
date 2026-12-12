@@ -1613,7 +1613,6 @@ name = "nucleus-proto"
 version = "1.0.0"
 dependencies = [
  "prost",
- "prost-types",
  "protoc-bin-vendored",
  "tonic",
  "tonic-prost",
