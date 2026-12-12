@@ -20,14 +20,12 @@ name = "receipts-to-csv"
 path = "src/bin/receipts_to_csv.rs"
 
 [dependencies]
-# ed25519-dalek 2.x (latest 2.x). sha2 0.10. serde_jcs = RFC 8785 (JCS) canonical JSON.
-# `rand_core` feature enables SigningKey::generate (used only in tests, but it's a
-# crate-level feature). `std` for std error types.
-ed25519-dalek = { version = "2.2", default-features = false, features = ["std", "rand_core"] }
+ed25519-dalek = "=3.0.0"
 sha2 = "0.10"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 serde_jcs = "0.1"
 hex = "0.4"
-# rand_core 0.6 matches ed25519-dalek 2.x's re-exported rand_core (SigningKey::generate).
-rand_core = { version = "0.6", features = ["getrandom"] }
+
+[dev-dependencies]
+getrandom = "0.4"
