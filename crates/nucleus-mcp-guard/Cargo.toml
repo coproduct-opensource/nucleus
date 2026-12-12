@@ -36,3 +36,6 @@ tokio = { workspace = true, features = [
 
 [dev-dependencies]
 tempfile = { workspace = true }
+
+# Keep Cargo defaults without inheriting workspace lint allowances.
+[lints]

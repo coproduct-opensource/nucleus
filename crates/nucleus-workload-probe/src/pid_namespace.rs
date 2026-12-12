@@ -16,8 +16,10 @@
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum DoorPeer {
     /// The peer has no pid here: it is outside this PID namespace.
+    #[cfg(any(target_os = "linux", test))]
     Outside,
     /// The runtime is visible as `pid`, and what `kill(pid, 0)` answered.
+    #[cfg(any(target_os = "linux", test))]
     Visible { pid: i32, kill: Result<(), i32> },
     /// The observation failed, with why. Never read as `Outside` (ADR 0007
     /// A-2: "could not look" is not "looked and it was fine").
@@ -27,7 +29,9 @@ pub(crate) enum DoorPeer {
 /// The failure, if any, for one observation.
 pub(crate) fn failure(peer: &DoorPeer) -> Option<String> {
     match peer {
+        #[cfg(any(target_os = "linux", test))]
         DoorPeer::Outside => None,
+        #[cfg(any(target_os = "linux", test))]
         DoorPeer::Visible { pid, kill } => Some(format!(
             "the tool-proxy serving the workload door is pid {pid} in the workload's PID \
              namespace (kill(pid, 0): {}); the workload shares the runtime's PID namespace",

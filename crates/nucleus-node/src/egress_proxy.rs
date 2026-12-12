@@ -33,7 +33,9 @@
 #![cfg_attr(all(not(test), not(target_os = "linux")), allow(dead_code))]
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::path::{Path, PathBuf};
+#[cfg(target_os = "linux")]
+use std::path::Path;
+use std::path::PathBuf;
 use std::sync::Arc;
 
 use nucleus_decision_protocol::host::{DecisionLedger, SeqGate};
@@ -500,9 +502,11 @@ fn now_unix() -> u64 {
 // ── the process ─────────────────────────────────────────────────────────────
 
 /// Where the proxy writes its log, in the pod directory.
+#[cfg(target_os = "linux")]
 pub(crate) const PROXY_LOG: &str = "egress-proxy.log";
 
 /// What the node needs to start one pod's proxy.
+#[cfg(target_os = "linux")]
 pub(crate) struct Launch<'a> {
     pub binary: &'a Path,
     pub vsock_path: &'a Path,
@@ -529,6 +533,7 @@ impl EgressProxy {
     /// # Errors
     /// Any step, named. A proxy that started but is not confined as
     /// required is killed before this returns.
+    #[cfg(target_os = "linux")]
     pub(crate) async fn start(launch: Launch<'_>) -> Result<Self, String> {
         use std::os::fd::OwnedFd;
         use std::process::Stdio;
@@ -717,6 +722,7 @@ pub(crate) async fn start_for_pod(
 
 /// The proxy's confinement, read from the kernel: its status through the
 /// proxy's own reader, and a network namespace that is not the node's.
+#[cfg(target_os = "linux")]
 fn verify(child: &tokio::process::Child) -> Result<(), String> {
     let pid = child.id().ok_or("the proxy exited at once")?;
     let status = std::fs::read_to_string(format!("/proc/{pid}/status"))

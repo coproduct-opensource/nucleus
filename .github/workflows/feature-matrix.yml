@@ -66,7 +66,8 @@ jobs:
           { echo "full=$full"; echo "list=$list"; } >> "$GITHUB_OUTPUT"
           echo "scope: full=$full list=[$list]"
       # --each-feature = default, no-default-features, and each feature
-      # individually; --no-dev-deps keeps it a consumer's-eye build. On a
+      # individually. Resolver 2 excludes dev edges from normal check targets.
+      # Keep manifests intact so Cargo can see workspace test dependencies. On a
       # pull_request only the listed crates the diff affects are checked
       # (measured 61 pool-minutes per 2 h for the full list); merge_group and
       # push check all eight before anything lands.
@@ -83,7 +84,7 @@ jobs:
           done
           if [ ${#pk[@]} -eq 0 ]; then echo "none of the eight security-load-bearing crates is affected by this pull request — nothing to check"; exit 0; fi
           echo "checking: ${pk[*]}"
-          cargo hack check --each-feature --no-dev-deps "${pk[@]}"
+          cargo hack check --locked --each-feature "${pk[@]}"
 
   msrv:
     name: MSRV floor (workspace rust-version)

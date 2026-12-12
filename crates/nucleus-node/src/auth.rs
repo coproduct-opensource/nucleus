@@ -81,6 +81,7 @@ pub fn verify_signature_pub(
     verify_signature(secret, message, signature_hex)
 }
 
+#[cfg(any(feature = "local-driver", test))]
 pub fn sign_message(secret: &[u8], message: &[u8]) -> String {
     let mut mac = Hmac::<Sha256>::new_from_slice(secret).expect("hmac key");
     mac.update(message);

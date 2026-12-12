@@ -99,6 +99,7 @@ struct FileSecrets {
 
 #[cfg(any(test, not(target_os = "macos")))]
 impl FileSecrets {
+    #[cfg(not(target_os = "macos"))]
     fn default_location() -> Result<Self> {
         Ok(Self {
             dir: nucleus_config_dir()?.join("secrets"),

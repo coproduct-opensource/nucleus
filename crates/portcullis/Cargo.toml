@@ -32,7 +32,7 @@ spec = ["dep:nucleus-yaml", "dep:toml", "serde", "cel"]
 webhook = ["dep:reqwest", "dep:tokio", "serde"]
 
 # Remote append-only audit sink (S3-compatible: AWS S3, MinIO, R2, Tigris)
-remote-audit = ["dep:aws-sdk-s3", "dep:aws-config", "dep:tokio", "serde"]
+remote-audit = ["dep:aws-sdk-s3", "dep:tokio", "serde"]
 
 # Cedar policy language integration (CNCF Sandbox project)
 cedar = ["dep:cedar-policy", "serde"]
@@ -104,7 +104,6 @@ tokio = { workspace = true, features = ["rt"], optional = true }
 
 # Remote audit sink (optional, S3-compatible)
 aws-sdk-s3 = { workspace = true, optional = true }
-aws-config = { workspace = true, optional = true }
 
 [dev-dependencies]
 proptest = { workspace = true }
@@ -160,3 +159,6 @@ required-features = ["spec"]
 # built-in profile fails `cargo build` instead of panicking in a booting pod.
 nucleus-yaml = { path = "../nucleus-yaml", version = "1.0.0" }
 serde_json = { workspace = true }
+
+# Keep Cargo defaults without inheriting workspace lint allowances.
+[lints]

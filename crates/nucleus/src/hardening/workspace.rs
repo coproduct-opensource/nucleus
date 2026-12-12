@@ -103,6 +103,7 @@ mod tests {
     };
     use portcullis::SeccompPolicy;
 
+    #[cfg(target_os = "linux")]
     const NO: LandlockWaiver = LandlockWaiver::Absent;
 
     /// Every posture a pod child can be decided into, on `kernel`, with the

@@ -56,8 +56,8 @@
 //! derived purely from recorded integer scores. A [`CounterfactualReceipt`]
 //! carries the **full** inputs so a third party re-derives both totals and the
 //! marginal byte-identically (the `RECEIPT_DOMAIN` / `canonical_bytes` /
-//! `receipt_hash` discipline, re-applied from `nucleus-eval`). The marginal mints
-//! a **real** [`nucleus_creditworthiness::CreditEvent`].
+//! `receipt_hash` discipline, re-applied from `nucleus-eval`). The marginal is
+//! a score. Credit minting was removed in #2509.
 //!
 //! The multi-contributor case (splitting the marginal) is the Shapley extension —
 //! explicitly **not** built here; it routes through the sibling `axelrod`
@@ -541,7 +541,7 @@ impl CounterfactualReceipt {
     }
 
     /// `sha256` over [`CounterfactualReceipt::canonical_bytes`] — the receipt's
-    /// content hash, bound into the minted [`CreditEvent`] as its `receipt_hash`.
+    /// content hash for the counterfactual receipt.
     pub fn receipt_hash(&self) -> [u8; 32] {
         let mut h = Sha256::new();
         h.update(self.canonical_bytes());

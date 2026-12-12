@@ -26,3 +26,6 @@ native = ["dep:crossterm", "ratatui/crossterm"]
 ratatui = { version = "0.30", default-features = false, features = ["all-widgets"] }
 crossterm = { version = "0.29", optional = true }
 portcullis = { path = "../portcullis", default-features = false }
+
+# Keep Cargo defaults without inheriting workspace lint allowances.
+[lints]

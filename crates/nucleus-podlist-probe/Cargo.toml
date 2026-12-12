@@ -17,3 +17,6 @@ vsock = "0.5"
 serde_json = { workspace = true }
 # The host-listener inventory: the workload API's port, written once (ADR 0007 G-1).
 nucleus-ifc-kernel = { path = "../nucleus-ifc-kernel" }
+
+# Keep Cargo defaults without inheriting workspace lint allowances.
+[lints]

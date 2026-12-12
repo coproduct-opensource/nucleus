@@ -71,6 +71,9 @@ pub use client::{Nucleus, NucleusBuilder};
 pub use error::Error;
 pub use intent::{Intent, IntentProfile, IntentSession};
 pub use node::{ExecutionReceipt, ManifestBinding, ManifestCheckError, NodeClient};
+/// SPIFFE workload identity support for consumers of the identity feature.
+#[cfg(feature = "identity")]
+pub use nucleus_identity as identity;
 pub use proxy::ProxyClient;
 pub use types::*;
 

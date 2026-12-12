@@ -1,53 +1,9 @@
-//! `nucleus-eval` — turn a recorded agent **eval run** into a real
-//! [`nucleus_creditworthiness::CreditEvent`] whose magnitude is bounded by a
-//! **recomputed** deterministic pass-rate, so a lie cannot inflate its own reward.
+//! Recompute deterministic pass counts and compare them with a recorded claim.
 //!
-//! This is the eval analogue of `nucleus-recompute`'s clearing receipts: a receipt
-//! carries **declared inputs** + **claimed outputs**, and verification RE-DERIVES
-//! the outputs from the inputs and compares them field-by-field. The recompute IS
-//! the fraud proof.
-//!
-//! # The honesty boundary (read this before trusting a number)
-//!
-//! An [`EvalRun`] mixes dimensions that differ in how much you can trust them.
-//! `nucleus-eval` is scrupulous about which ones move money:
-//!
-//! * **Deterministic check — RECOMPUTE-VERIFIED (strong).** The
-//!   [`DeterministicCheck`] carries, for every case, the agent's recorded
-//!   `produced` output and the `expected` output. We *re-run* the comparison:
-//!   `recompute = count(produced == expected)`. The receipt also carries the
-//!   agent's CLAIMED `tests_passed` / `tests_total`; [`verify_run`] compares the
-//!   recomputed counts against the claim. **This is the only dimension that sets
-//!   the minted weight and polarity.**
-//! * **`cost_micro_usd`, `tokens`, `latency_ms` — ATTESTED (carried, not
-//!   recomputed).** They are environmental measurements that cannot be re-derived
-//!   from the receipt, so they are recorded for provenance but **never** change
-//!   the minted [`CreditEvent`]'s weight or polarity.
-//! * **`llm_judge_score` — ATTESTATION-ONLY.** A soft, non-deterministic signal.
-//!   Carried, never load-bearing on the mint.
-//!
-//! # The mint rule (the whole thesis in three lines)
-//!
-//! Let `(passed, total)` be the **recomputed** counts and `M =
-//! declared_magnitude_micro` (a DECLARED input — never a claimed output, so the
-//! lie can't inflate its own penalty):
-//!
-//! * claimed counts **≠** recomputed counts ⇒ [`EvalOutcome::Mismatch`] ⇒
-//!   [`CreditEvent::caught_defection`] (a **debit** of weight `M`). An overclaim
-//!   mints a penalty, not a fat credit.
-//! * claimed counts **==** recomputed counts ⇒ honest ⇒ a **credit** scaled by the
-//!   recomputed pass-rate: `weight = floor(M * passed / total)`. A zero-pass honest
-//!   run mints a zero-weight credit (no reputation gain).
-//!
-//! All arithmetic is integer micro-USD (`u128` intermediates, no floating point).
-//! The minted event is the **real** [`nucleus_creditworthiness::CreditEvent`] type
-//! — this crate composes the credit economics, it never re-implements them.
-//!
-//! # WASM safety
-//!
-//! Integer-only, `serde` + `sha2` + `serde_json` only — no tokio / redb / ring /
-//! native sockets. It builds for `wasm32` exactly like
-//! `nucleus-creditworthiness`'s default build.
+//! [`verify_run`] checks consistency of the supplied cases. The caller supplies
+//! both actual and expected outputs, so agreement cannot establish independent
+//! grading or authorize credit. Cost, latency, tokens and judge scores remain
+//! attestations. See #2500 and #2502 for the settlement boundary.
 
 #![forbid(unsafe_code)]
 
@@ -110,7 +66,7 @@ impl DeterministicCheck {
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Attested {
     /// A soft, non-deterministic LLM-judge score (e.g. 0..=100). Attestation-only:
-    /// it does NOT affect the minted [`CreditEvent`]'s weight or polarity.
+    /// It does not affect the recomputed counts.
     pub llm_judge_score: Option<u64>,
 }
 
@@ -210,9 +166,7 @@ pub fn canonical_bytes(run: &EvalRun) -> Vec<u8> {
     out
 }
 
-/// `sha256` over [`canonical_bytes`] — the receipt's content hash, bound into the
-/// minted [`CreditEvent`] as its `receipt_hash` provenance commitment. Versioned
-/// via [`RECEIPT_DOMAIN`] and deterministic across recomputation.
+/// Domain-separated SHA-256 over [`canonical_bytes`] for receipt provenance.
 pub fn receipt_hash(run: &EvalRun) -> [u8; 32] {
     let mut h = Sha256::new();
     h.update(canonical_bytes(run));

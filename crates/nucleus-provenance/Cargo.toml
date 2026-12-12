@@ -20,3 +20,6 @@ thiserror = { workspace = true }
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
+
+# Keep Cargo defaults without inheriting workspace lint allowances.
+[lints]
