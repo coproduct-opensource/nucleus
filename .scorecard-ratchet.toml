@@ -493,7 +493,8 @@ population_floor = 30
 #
 # 2026-12-06: bounded artifact reads lift ToolResponse as Untrusted/Internal,
 # matching its intrinsic label. Three of 23 non-custom kinds are now lifted.
-floor_bp = 1304
+# Proposed measurement: typed node HTTP responses raise coverage to 4 of 23.
+floor_bp = 1739
 floor_set = "measurement"
 population_floor = 23
 
