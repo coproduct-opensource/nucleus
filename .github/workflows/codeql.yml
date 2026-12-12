@@ -5,6 +5,7 @@ on:
     branches: [main]
   pull_request:
   merge_group:
+  workflow_dispatch:
   schedule:
     # Refresh findings against the latest queries even when main is quiet.
     - cron: "30 4 * * *"
@@ -37,11 +38,12 @@ jobs:
   # only; it is what makes CodeQL a SAST tool for this repo rather than a linter for its CI
   # (Scorecard SAST). Not a required context.
   #
-  # Scan landed revisions and refresh nightly. The merge queue waits for every
-  # job on the merge group, so run this longer analysis after admission.
+  # Scan landed revisions and refresh nightly. Maintainers can also dispatch a
+  # branch scan to confirm a repair before merging. Keep Rust analysis off the
+  # merge queue critical path.
   analyze-rust:
     name: Analyze (rust)
-    if: github.event_name == 'push' || github.event_name == 'schedule'
+    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
