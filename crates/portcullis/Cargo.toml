@@ -17,7 +17,7 @@ categories = ["authentication", "development-tools"]
 # sessions that don't opt in. WASM consumers build with `default-features =
 # false` (cedar-policy can't target wasm), so they are unaffected.
 default = ["serde", "crypto", "cedar"]
-serde = ["dep:serde", "dep:serde_json", "rust_decimal/serde", "chrono/serde", "uuid/serde"]
+serde = ["dep:base64", "dep:hmac", "dep:nucleus-jsonl", "dep:serde", "dep:serde_json", "rust_decimal/serde", "chrono/serde", "uuid/serde"]
 
 # Ed25519 signing (ring) — disable for WASM targets where ring can't compile
 crypto = ["dep:ring", "dep:ed25519-dalek"]
@@ -52,7 +52,7 @@ dlc = ["dep:dlc-d", "dep:dlc-core", "crypto"]
 testing = []
 
 [dependencies]
-nucleus-jsonl = { path = "../nucleus-jsonl", version = "1.0.0" }
+nucleus-jsonl = { path = "../nucleus-jsonl", version = "1.0.0", optional = true }
 portcullis-core = { path = "../portcullis-core", features = ["serde", "envelope"] }
 # DLC-D admission (feature `dlc`) — rev-pinned to delegation_calc main. The pin
 # is the U3 state: gated mint + one-atom binding (see says_admission module docs).
@@ -60,7 +60,7 @@ dlc-d = { git = "https://github.com/coproduct-opensource/delegation_calc.git", r
 dlc-core = { git = "https://github.com/coproduct-opensource/delegation_calc.git", rev = "34358234cb46279c4ce8a8729736a4135174f65a", optional = true }
 chrono = { workspace = true }
 hex = { workspace = true }
-hmac = { workspace = true }
+hmac = { workspace = true, optional = true }
 sha2 = { workspace = true }
 uuid = { workspace = true }
 tracing = { workspace = true }
@@ -77,7 +77,7 @@ ring = { workspace = true, optional = true }
 ed25519-dalek = { workspace = true, optional = true }
 
 # Base64 encoding for compact token transport
-base64 = { workspace = true }
+base64 = { workspace = true, optional = true }
 
 # Security: proper decimal arithmetic for budget (no f64 exploits)
 rust_decimal = { workspace = true }
