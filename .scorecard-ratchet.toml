@@ -141,7 +141,8 @@ population_floor = 211
 # The four authority levels now also pass both distributivity laws, bringing
 # covered obligations to 171 of 278. The confidentiality and integrity product
 # suite now exercises all nine combinations.
-floor_bp = 6151
+# The budget lattice suite checks all six limits and spent fields, bringing coverage to 180 of 278.
+floor_bp = 6474
 floor_set = "measurement"
 population_floor = 278
 
