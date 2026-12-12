@@ -40,19 +40,21 @@ jobs:
     # 15 since this job began building xtask for `pin-parity`, matching every other
     # job that runs `cargo run -p xtask` (ci-assurance, ck-admit, line-ratchet).
     timeout-minutes: 15
-    env:
-      CARGO_TERM_COLOR: never
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-shared-key: ci-spec
+          cache-save-if: 'false'
           cache-on-failure: false
 
       - name: Cargo metadata smoke (whole workspace parses, empty stderr)
         run: |
           set -euo pipefail
+          # Keep the guards' output plain without splitting the Rust dependency cache.
+          export CARGO_TERM_COLOR=never
+          echo "CARGO_TERM_COLOR=$CARGO_TERM_COLOR" >> "$GITHUB_ENV"
           if ! cargo metadata --format-version 1 --no-deps >/dev/null 2>meta.err; then
             echo "::error::cargo metadata failed — manifest corruption, duplicate table, or bad path dep"
             cat meta.err >&2
