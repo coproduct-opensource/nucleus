@@ -1,0 +1,72 @@
+use super::*;
+use base64::{Engine, engine::general_purpose::STANDARD};
+
+// Public fields only, from the RFC 10073 [TestVectors] reference,
+// lamps-wg/draft-composite-sigs at f0627ab, src/testvectors.json.
+#[test]
+fn ietf_vector_and_certificate() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!("rfc10073.json")).unwrap();
+    let decode = |key: &str| {
+        STANDARD
+            .decode(fixture.pointer(key).unwrap().as_str().unwrap())
+            .unwrap()
+    };
+    let key_bytes = decode("/vector/pk");
+    let key = PublicKey::decode(&key_bytes).unwrap();
+    assert_eq!(key.encode(), key_bytes);
+    let m = decode("/m");
+    let ctx = decode("/ctx");
+    let sig = decode("/vector/s");
+    key.verify(&m, b"", &sig).unwrap();
+    key.verify(&m, &ctx, &decode("/vector/sWithContext"))
+        .unwrap();
+    assert!(key.verify(&m, &ctx, &sig).is_err());
+    let mut cert = decode("/vector/x5c");
+    key.verify_certificate_signature(&cert).unwrap();
+    // Mutate only the unsigned outer AlgorithmIdentifier. The original TBS
+    // still verifies mathematically, so the profile check must reject it.
+    let mut wrong = cert.clone();
+    let oid = [0x06, 8, 0x2b, 6, 1, 5, 5, 7, 6, 54];
+    let offset = wrong.windows(oid.len()).rposition(|w| w == oid).unwrap();
+    wrong[offset + oid.len() - 1] = 53;
+    assert!(matches!(
+        key.verify_certificate_signature(&wrong),
+        Err(Error::Profile)
+    ));
+    cert.push(0);
+    assert!(key.verify_certificate_signature(&cert).is_err());
+}
+
+#[test]
+fn component_substitution_and_stripping() {
+    let a = SigningKey::generate().unwrap();
+    let b = SigningKey::generate().unwrap();
+    let key = a.public_key();
+    let m = b"binding";
+    let sig = a.sign(m, b"").unwrap();
+    let other = b.sign(m, b"").unwrap();
+    key.verify(m, b"", &sig).unwrap();
+    let ctx = [1; 255];
+    key.verify(m, &ctx, &a.sign(m, &ctx).unwrap()).unwrap();
+    let mut substituted = key.encode();
+    substituted[..PQ_KEY].copy_from_slice(&b.public_key().encode()[..PQ_KEY]);
+    assert!(
+        PublicKey::decode(&substituted)
+            .unwrap()
+            .verify(m, b"", &sig)
+            .is_err()
+    );
+    let (pq, ec) = sig.split_at(PQ_SIG);
+    let (pq2, ec2) = other.split_at(PQ_SIG);
+    assert!(key.verify(m, b"", pq).is_err());
+    assert!(key.verify(m, b"", ec).is_err());
+    assert!(key.verify(m, b"", &[pq, ec2].concat()).is_err());
+    assert!(key.verify(m, b"", &[pq2, ec].concat()).is_err());
+    assert!(
+        key.verify(m, b"", &[sig.as_slice(), &[0]].concat())
+            .is_err()
+    );
+    assert!(key.verify(b"changed", b"", &sig).is_err());
+    assert!(a.sign(m, &[0; 256]).is_err());
+    assert!(PublicKey::decode(&key.encode()[..PQ_KEY]).is_err());
+}
