@@ -45,8 +45,10 @@ pub fn env_key_material(key: &str) -> MaterialKind {
         // never see. Unclassified it would fall through to OrdinaryData and be
         // handed straight to the workload.
         "NUCLEUS_POD_CALLER_TOKEN" => MaterialKind::TaskToken,
-        k if k.starts_with("NUCLEUS_DLC_") => MaterialKind::DlcCredentials,
-        k if k.starts_with("NUCLEUS_EGRESS_") => MaterialKind::EgressEnv,
+        // These ASCII prefixes match the same UTF-8 bytes. Slice matching keeps
+        // str::pattern::Pattern::Searcher<'a> out of the Aeneas translation.
+        k if k.as_bytes().starts_with(b"NUCLEUS_DLC_") => MaterialKind::DlcCredentials,
+        k if k.as_bytes().starts_with(b"NUCLEUS_EGRESS_") => MaterialKind::EgressEnv,
         _ => MaterialKind::OrdinaryData,
     }
 }
