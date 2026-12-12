@@ -118,13 +118,9 @@ jobs:
       # is excluded on purpose: those are upstream packages' own pins and differ legitimately.
       - name: One fact, one value (elan, aeneas/charon, lean-toolchain)
         run: cargo run -q -p xtask -- pin-parity
-      # The manager validates POOLS at startup and nothing validated the COMMITTED
-      # default, so it had drifted into a config the manager refuses: requires_volume
-      # with zero volumes for eight machines. That is the value a fresh deployment
-      # falls back to before `fly secrets set POOLS=...`, so it was a default that
-      # could not start. Runs the manager's own validator, not a copy of the rule.
-      - name: The committed runner-pool default is one the manager accepts
-        run: cargo run -q -p xtask -- fly-pools
+      # A retired or unset runner label leaves jobs queued without a worker.
+      - name: CI jobs route to hosted runners or declared hardware
+        run: cargo run -q -p xtask -- runner-routes
 
       # `actions/checkout` leaves a credential wired with `includeIf.gitdir`, which matches on
       # the PATH the git directory is reached by. entrypoint.sh symlinks /home/runner/_work onto

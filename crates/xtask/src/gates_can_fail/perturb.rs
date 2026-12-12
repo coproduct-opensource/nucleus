@@ -600,10 +600,12 @@ pub fn perturb_exemplar_baseline(_: &Path, t: &str) -> Perturbed {
     ))
 }
 
-/// Since #3057 the build pool legitimately requires a volume with all its volumes listed, so the
-/// refused state is reached by dropping the volume list.
-pub fn perturb_fly_pool_volumes(_: &Path, t: &str) -> Perturbed {
-    ok(perl_first(t, r#","volumes":\[[^\]]*\]"#, ""))
+pub fn perturb_runs_on_retired_pool(_: &Path, t: &str) -> Perturbed {
+    ok(perl_first(
+        t,
+        r"(?m)^([ \t]+runs-on:)[ \t]+[^\n]+",
+        "${1} nucleus-fly-build",
+    ))
 }
 
 pub fn perturb_runs_on_undeclared_var(_: &Path, t: &str) -> Perturbed {
