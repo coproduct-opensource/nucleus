@@ -99,7 +99,7 @@ jobs:
             all=true
           fi
 
-          if [ "$all" != "true" ] && printf '%s\n' "$changed" | grep -qE '^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|\.kani-minimum-proofs|KANI-STATUS\.md)$|^(\.github|\.cargo|scripts)/'; then
+          if [ "$all" != "true" ] && grep -qE '^(Cargo\.toml|Cargo\.lock|rust-toolchain\.toml|\.kani-minimum-proofs|KANI-STATUS\.md)$|^(\.github|\.cargo|scripts)/' <<< "$changed"; then
             all=true
           fi
 
@@ -132,7 +132,7 @@ jobs:
           mutate=false
           if [ "$EVENT_NAME" != "pull_request" ] && [ "$EVENT_NAME" != "merge_group" ]; then
             mutate=true                       # push/dispatch/schedule: no diff to narrow by
-          elif printf '%s\n' "$changed" | grep -qE '^crates/portcullis/|^(Cargo\.toml|rust-toolchain\.toml)$|^\.github/workflows/coverage-matrix\.yml$'; then
+          elif grep -qE '^crates/portcullis/|^(Cargo\.toml|rust-toolchain\.toml)$|^\.github/workflows/coverage-matrix\.yml$' <<< "$changed"; then
             mutate=true
           fi
 
