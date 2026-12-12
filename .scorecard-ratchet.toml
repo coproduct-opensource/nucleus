@@ -290,7 +290,8 @@ population_floor = 278
 # In-memory machine drivers reject poisoned state and exhausted IDs. 52 of 105.
 # SPIFFE hail extracts the passport key through a checked fixed-size tail. 53 of 105.
 # OIDC core reports HTTP client setup failures and poisoned federation state. 54 of 105.
-floor_bp = 5142
+# The client rejects malformed drand public keys and denies all seven totality lints. 55 of 105.
+floor_bp = 5238
 floor_set = "measurement"
 population_floor = 105
 
