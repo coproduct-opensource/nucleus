@@ -64,20 +64,12 @@ pub fn run(root: &Path) -> Result<Census> {
     let model = ci_spec::loader::from_repo(root)?;
     let mut census = Census::default();
     for context in &model.ledger.contexts {
-        let outcome = match derive::key_for(root, &model, context) {
-            // One call, not two. This derived the key and then re-derived the
-            // inputs to count them, with an `expect` asserting the second call
-            // agreed with the first — an assumption about determinism enforced
-            // by a panic. `inputs_for` gives both, so there is nothing to
-            // assume.
-            Ok(Ok(key)) => match derive::inputs_for(root, &model, context)? {
-                Ok(inputs) => Outcome::Keyed {
-                    context: context.clone(),
-                    key,
-                    reads: inputs.read_set.len(),
-                    gate_files: inputs.gate.len(),
-                },
-                Err(refusal) => Outcome::Refused(refusal),
+        let outcome = match derive::inputs_for(root, &model, context) {
+            Ok(Ok(inputs)) => Outcome::Keyed {
+                context: context.clone(),
+                key: ActionKey::derive(&inputs),
+                reads: inputs.read_set.len(),
+                gate_files: inputs.gate.len(),
             },
             Ok(Err(refusal)) => Outcome::Refused(refusal),
             Err(e) => Outcome::Unmeasured {
