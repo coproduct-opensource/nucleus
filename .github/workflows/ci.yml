@@ -329,6 +329,14 @@ jobs:
       - name: Every row is verbatim, dereferenced, wired, and pinned
         shell: bash
         run: scripts/check-ci-assurance-ledger.sh
+      - name: Restore Rust dependencies for the assurance ledger
+        timeout-minutes: 1
+        continue-on-error: true
+        uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        with:
+          cache-shared-key: ci-spec
+          cache-save-if: 'false'
+          cache-on-failure: false
       # The second half of "a gate CI does not run enforces nothing": a gate CI RUNS,
       # that goes red, and that the merge queue merges past anyway also enforces nothing.
       # The remaining population is pinned in ci/assurance-required-ratchet.txt.
