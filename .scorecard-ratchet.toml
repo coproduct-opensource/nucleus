@@ -285,9 +285,10 @@ population_floor = 278
 # all seven from its first commit. 46 of 103 = 44.66%.
 # 2026-11-20: nucleus-release-server, which decides what a request is answered from, denies
 # all seven from its first commit, in its library and its binary. 47 of 104 = 45.19%.
-floor_bp = 4666
+# ADR 0017: nucleus-link-probe denies all seven totality lints.
+floor_bp = 4716
 floor_set = "measurement"
-population_floor = 105
+population_floor = 106
 
 [family.life]
 # 7 affine rights, 0 with a validity interval.
@@ -694,9 +695,10 @@ population_floor = 23
 # Three audit constructor waivers now expire when their lint stops firing.
 # The job executor, offer constructor, and bond slashing entry point add
 # three checked expectations, raising coverage from 54/154 to 57/154.
-floor_bp = 3701
+# ADR 0017 adds two expiring link predicate expectations: 59/156.
+floor_bp = 3782
 floor_set = "measurement"
-population_floor = 154
+population_floor = 156
 
 [family.mediate]
 # How much of what an agent can call is SEALED: the handler mints an
