@@ -180,7 +180,7 @@ struct OpenIdConfig {
 /// then `jwks_uri`, parses the JWKS, and caches the resulting
 /// `kid → JwkPublicKey` map until the configured TTL expires.
 pub struct DiscoveryKeyResolver {
-    http: reqwest::Client,
+    http: Result<reqwest::Client, reqwest::Error>,
     ttl: Duration,
     cache: Mutex<KeyCache>,
 }
@@ -194,10 +194,7 @@ impl DiscoveryKeyResolver {
     /// A resolver with a 1-hour JWKS cache TTL.
     pub fn new() -> Self {
         Self {
-            http: reqwest::Client::builder()
-                .timeout(Duration::from_secs(10))
-                .build()
-                .expect("reqwest client builds with default config"),
+            http: crate::default_http_client(),
             ttl: Duration::from_secs(3600),
             cache: Mutex::new(KeyCache {
                 keys: HashMap::new(),
@@ -225,8 +222,11 @@ impl DiscoveryKeyResolver {
             "{}/.well-known/openid-configuration",
             issuer.trim_end_matches('/')
         );
-        let config: OpenIdConfig = self
+        let http = self
             .http
+            .as_ref()
+            .map_err(|e| OidcError::Network(e.to_string()))?;
+        let config: OpenIdConfig = http
             .get(&discovery_url)
             .send()
             .await
@@ -237,8 +237,7 @@ impl DiscoveryKeyResolver {
             .await
             .map_err(|e| OidcError::Discovery(e.to_string()))?;
 
-        let jwks: Jwks = self
-            .http
+        let jwks: Jwks = http
             .get(&config.jwks_uri)
             .send()
             .await
@@ -299,6 +298,19 @@ impl KeyResolver for DiscoveryKeyResolver {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn discovery_reports_client_setup_failure() {
+        let resolver = DiscoveryKeyResolver {
+            http: reqwest::Client::builder().user_agent("\n").build(),
+            ..DiscoveryKeyResolver::default()
+        };
+        assert!(resolver.http.is_err());
+        assert!(matches!(
+            resolver.resolve("https://example.invalid", "key").await,
+            Err(OidcError::Network(_))
+        ));
+    }
 
     fn rsa_jwk() -> Jwk {
         Jwk {

@@ -33,6 +33,19 @@
 //! one and register their issuer patterns at startup. See
 //! `docs/oidc-vendor-neutrality-audit.md` for the structural rationale.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo
+    )
+)]
+
 pub mod error;
 pub mod federation;
 pub mod jti_cache;
@@ -47,3 +60,9 @@ pub use spiffe_federation::{
     ALLOWED_ALGS, BundleFetcher, DEFAULT_REFRESH_SECS, FederatesWith, FederationStore, Profile,
     SpiffeBundle, SpiffeId,
 };
+
+fn default_http_client() -> Result<reqwest::Client, reqwest::Error> {
+    reqwest::Client::builder()
+        .timeout(std::time::Duration::from_secs(10))
+        .build()
+}
