@@ -138,7 +138,10 @@ population_floor = 211
 # The shared ProgressLattice suites raise coverage to 156 of 278 obligations.
 # The shared isolation laws cover all 48 process, filesystem, and network configurations,
 # raising coverage to 169 of 278 obligations.
-floor_bp = 6079
+# The four authority levels now also pass both distributivity laws, bringing
+# covered obligations to 171 of 278. The confidentiality and integrity product
+# suite now exercises all nine combinations.
+floor_bp = 6151
 floor_set = "measurement"
 population_floor = 278
 
