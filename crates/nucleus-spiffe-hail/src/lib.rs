@@ -33,6 +33,19 @@
 //! The ALPN and `Hail` wire format are **INTERNAL / unstable** — not a committed
 //! external interface. Freezing them for interoperability is a separate decision.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo
+    )
+)]
+
 use std::collections::HashMap;
 use std::sync::Arc;
 
@@ -271,12 +284,12 @@ fn verify_svid_chain(
         .map_err(|e| anyhow!("not a valid X.509-SVID: {e}"))?;
 
     // The leaf's ed25519 public key is the trailing 32 bytes of its SPKI.
-    let raw = leaf.public_key().raw;
-    if raw.len() < 32 {
-        bail!("SVID SPKI is too short for an ed25519 key");
-    }
-    let mut pk = [0u8; 32];
-    pk.copy_from_slice(&raw[raw.len() - 32..]);
+    let pk = leaf
+        .public_key()
+        .raw
+        .last_chunk::<32>()
+        .copied()
+        .ok_or_else(|| anyhow!("SVID SPKI is too short for an ed25519 key"))?;
     Ok((spiffe_id, pk, leaf_pem.contents))
 }
 
