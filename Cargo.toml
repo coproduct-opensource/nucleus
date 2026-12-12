@@ -91,7 +91,6 @@ members = [
     "crates/nucleus-action-key",      # CI: the key a gate receipt is stored under, or a refusal naming what is undeclared
     "crates/nucleus-receipt-store",  # CI: receipts filed under the action key they are about
     "crates/nucleus-ci-verdict",  # CI: the typed body for Projection::Ci
-    "crates/ci-fly-runner",             # The CI worker pool manager: a pure plan over a snapshot of queued jobs and machines
     "crates/nucleus-machine",            # MachineDriver: microVM execution-substrate abstraction (mock + Fly skeleton)
     "crates/nucleus-verify-commerce",    # Seller-side verify→serve→receipt middleware for x402/A2A (scaffold)
     "crates/nucleus-marketplace-dashboard", # Real-time verified-agent-marketplace: axum SSE orchestrator over the IFC gate (network-free core)
@@ -111,6 +110,7 @@ members = [
 # exposure-web is WASM-only (wasm32-unknown-unknown); build with: cd crates/exposure-web && trunk build
 # portcullis-python requires Python + maturin; build with: cd crates/portcullis-python && maturin develop
 exclude = [
+    "crates/ci-fly-runner",      # Archived CI pool manager with an independent lockfile
     "crates/exposure-web",       # WASM-only (wasm32-unknown-unknown)
     "crates/nucleus-marketplace-dashboard-frontend", # Leptos CSR (wasm32); build with: cd … && trunk build
     "crates/portcullis-python",  # Python bindings (requires maturin)

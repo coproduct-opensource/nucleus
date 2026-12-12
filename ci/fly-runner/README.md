@@ -159,7 +159,7 @@ required context or queue setting is touched by any of this.
 ## Local validation
 
 ```sh
-cargo test -p ci-fly-runner --locked      # 22 tests: planning, applying, the client, the two races
+cargo test --locked --manifest-path crates/ci-fly-runner/Cargo.toml      # 22 tests: planning, applying, the client, the two races
 bash -n ci/fly-runner/entrypoint.sh
 bash -n ci/fly-runner/install-tools.sh
 cargo test -p ci-spec --locked            # the runs-on routing this lane depends on
