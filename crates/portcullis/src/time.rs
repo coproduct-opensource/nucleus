@@ -132,6 +132,22 @@ impl TimeLattice {
     }
 }
 
+// All pairs of four endpoints cover ordinary, zero-length, and reversed
+// windows. A meet of disjoint windows produces reversed bounds.
+portcullis_core::lattice_laws!(
+    time_lattice_laws,
+    TimeLattice,
+    {
+        let endpoints =
+            [0, 60, 120, 180].map(|seconds| DateTime::from_timestamp(seconds, 0).unwrap());
+        endpoints
+            .into_iter()
+            .flat_map(|from| endpoints.map(|until| TimeLattice::between(from, until)))
+            .collect()
+    },
+    [lattice]
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
