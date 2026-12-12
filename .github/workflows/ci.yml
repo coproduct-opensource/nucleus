@@ -165,7 +165,7 @@ jobs:
   # protection are untouched.
   text-gates:
     name: Text gates (one pod)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 15
     outputs:
       verify_strict: ${{ steps.verify_strict.outcome }}
@@ -231,7 +231,7 @@ jobs:
         continue-on-error: true
         run: scripts/check-declassify-governor-keys-sealed.sh
       - name: Test the text gate verdict
-        run: ruby ci/test-text-gate-verdict.rb
+        run: node ci/test-text-gate-verdict.mts
       - name: Outcomes
         if: always()
         run: |
@@ -1036,7 +1036,7 @@ jobs:
           W
             printf '#!/bin/sh\nexec zig ar "$@"\n' > "$HOME/.local/bin/zig-ar"
             chmod 0755 "$HOME/.local/bin/zig-cc-x86_64-musl" "$HOME/.local/bin/zig-ar"
-            RUSTC_WRAPPER= \
+            RUSTC_WRAPPER='' \
             CC_x86_64_unknown_linux_musl="$HOME/.local/bin/zig-cc-x86_64-musl" \
             AR_x86_64_unknown_linux_musl="$HOME/.local/bin/zig-ar" \
               cargo check -p nucleus-node -p nucleus-tool-proxy --target x86_64-unknown-linux-musl
