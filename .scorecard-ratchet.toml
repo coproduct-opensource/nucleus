@@ -690,7 +690,9 @@ population_floor = 23
 # denominator shrank, not because anything was discharged; pinned at the measurement.
 # 50/153 = 32.67%.
 # Three audit constructor waivers now expire when their lint stops firing.
-floor_bp = 3506
+# The job executor, offer constructor, and bond slashing entry point add
+# three checked expectations, raising coverage from 54/154 to 57/154.
+floor_bp = 3701
 floor_set = "measurement"
 population_floor = 154
 
