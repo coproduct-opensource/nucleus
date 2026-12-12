@@ -271,8 +271,42 @@ jobs:
             SessionCeilingProofs
             ReceiptChainProofs
 
-      # Only reached when the build above succeeded, so a failed build never
-      # becomes the next run's starting point.
+      - name: Reject sorry (proof holes)
+        working-directory: crates/portcullis-core/lean
+        shell: bash
+        run: |
+          proofs=(
+            PortcullisCoreBridge.lean
+            ExposureProofs.lean
+            DecidePureProofs.lean
+            DeclassifyProofs.lean
+            FlowProofs.lean
+            FlowGraphProofs.lean
+            CompartmentProofs.lean
+            DelegationProofs.lean
+            DerivationProofs.lean
+            UnwindingNoninterference.lean
+            UnwindingIFC.lean
+            SessionCeilingProofs.lean
+            ReceiptChainProofs.lean
+            generated/PortcullisCore/FunsExternal.lean
+            generated/PortcullisCore/CoreFuns.lean
+          )
+          for proof in "${proofs[@]}"; do
+            if [[ ! -f "$proof" || ! -s "$proof" ]]; then
+              echo "::error::missing or empty Lean proof input: $proof"
+              exit 1
+            fi
+          done
+          status=0
+          grep -n 'sorry' "${proofs[@]}" || status=$?
+          case "$status" in
+            0) echo "::error::Lean proofs contain 'sorry'"; exit 1 ;;
+            1) echo "No sorry found in the declared proof inputs." ;;
+            *) echo "::error::the Lean proof scan failed"; exit 1 ;;
+          esac
+
+      # Publish only after the proof build and proof-hole check pass.
       - name: Save Lake build output
         if: ${{ github.ref == 'refs/heads/main' && steps.lake-cache.outputs.cache-hit != 'true' }}
         continue-on-error: true
@@ -285,12 +319,3 @@ jobs:
             crates/portcullis-core/lean/.lake/packages/*
             !crates/portcullis-core/lean/.lake/packages/mathlib
           key: ${{ steps.lake-cache.outputs.cache-primary-key }}
-
-      - name: Reject sorry (proof holes)
-        working-directory: crates/portcullis-core/lean
-        run: |
-          if grep -rn 'sorry' PortcullisCoreBridge.lean ExposureProofs.lean DecidePureProofs.lean DeclassifyProofs.lean FlowProofs.lean FlowGraphProofs.lean CompartmentProofs.lean DelegationProofs.lean DerivationProofs.lean UnwindingNoninterference.lean UnwindingIFC.lean SessionCeilingProofs.lean ReceiptChainProofs.lean generated/PortcullisCore/FunsExternal.lean generated/PortcullisCore/CoreFuns.lean; then
-            echo "ERROR: Lean proofs contain 'sorry' — proof has holes."
-            exit 1
-          fi
-          echo "✓ No sorry found — all proofs complete"
