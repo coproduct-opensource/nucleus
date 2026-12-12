@@ -133,7 +133,8 @@ population_floor = 211
 # lands.
 # The temporal bounds law suite and the literal delegation suite both count
 # on this tree: 128 of 278 obligations.
-floor_bp = 4604
+# Exhaustive truth-order checks cover all four Verdict values and their bounds.
+floor_bp = 5071
 floor_set = "measurement"
 population_floor = 278
 
