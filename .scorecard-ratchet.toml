@@ -693,9 +693,10 @@ population_floor = 23
 # The job executor, offer constructor, and bond slashing entry point add
 # three checked expectations, raising coverage from 54/154 to 57/154.
 # Three sealed effect methods now expire their lint waivers.
-floor_bp = 3896
+# Three witness-log functions no longer carry unused argument-count waivers.
+floor_bp = 3973
 floor_set = "measurement"
-population_floor = 154
+population_floor = 151
 
 [family.mediate]
 # How much of what an agent can call is SEALED: the handler mints an
