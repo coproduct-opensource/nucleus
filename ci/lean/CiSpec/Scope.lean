@@ -78,13 +78,13 @@ theorem proj_nil (pats : List Pattern) : proj pats [] = [] := rfl
 /-- An entry the gate may not read drops out of the projection. -/
 theorem proj_cons_unmatched {pats : List Pattern} {e : Entry} {t : Tree}
     (h : matched pats e.1 = false) : proj pats (e :: t) = proj pats t := by
-  simp [proj, List.filter_cons, h]
+  simp [proj, h]
 
 /-- An entry the gate may read stays in it. Non-vacuity for the lemma above:
     `proj` is not the constant empty function. -/
 theorem proj_cons_matched {pats : List Pattern} {e : Entry} {t : Tree}
     (h : matched pats e.1 = true) : proj pats (e :: t) = e :: proj pats t := by
-  simp [proj, List.filter_cons, h]
+  simp [proj, h]
 
 /-- **Reuse is sound.** Two trees differing only in an entry outside the
     declared scope give the same verdict, so a verdict already computed is
