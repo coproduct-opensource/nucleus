@@ -222,6 +222,9 @@ const GATES: &[Gate] = &[
     ("line ratchet --strict", |root| {
         xtask_gate(root, &["line-ratchet", "--strict"])
     }),
+    ("workflow pipeline exit status", |root| {
+        xtask_gate(root, &["pipefail"])
+    }),
     ("fmt (workspace Rustfmt)", fmt_gate),
     ("tests of affected crates", affected_tests),
 ];
