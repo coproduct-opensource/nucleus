@@ -157,45 +157,53 @@ instance instHeytingAlgebra : HeytingAlgebra CapabilityLevel where
 
 open Aeneas.Std (Result)
 
-/-- The Aeneas-generated `meet` never fails — it always returns `ok`. -/
-theorem meet_never_fails (a b : CapabilityLevel) :
-    ∃ r, nucleus_ifc_kernel.CapabilityLevel.meet a b = .ok r := by
-  cases a <;> cases b <;> exact ⟨_, rfl⟩
-
 /-- The Aeneas-generated `meet` computes the lattice inf (min).
     This connects the Rust implementation to the algebraic structure. -/
 theorem meet_eq_inf (a b : CapabilityLevel) :
     nucleus_ifc_kernel.CapabilityLevel.meet a b = .ok (a ⊓ b) := by
-  cases a <;> cases b <;> rfl
+  cases a <;> cases b <;>
+    simp [CapabilityLevel.meet,
+      CapabilityLevel.Insts.CoreCmpPartialOrdCapabilityLevel.le] <;> rfl
 
-/-- The Aeneas-generated `join` never fails. -/
-theorem join_never_fails (a b : CapabilityLevel) :
-    ∃ r, nucleus_ifc_kernel.CapabilityLevel.join a b = .ok r := by
-  cases a <;> cases b <;> exact ⟨_, rfl⟩
+/-- The Aeneas-generated `meet` never fails — it always returns `ok`. -/
+theorem meet_never_fails (a b : CapabilityLevel) :
+    ∃ r, nucleus_ifc_kernel.CapabilityLevel.meet a b = .ok r := by
+  exact ⟨a ⊓ b, meet_eq_inf a b⟩
 
 /-- The Aeneas-generated `join` computes the lattice sup (max). -/
 theorem join_eq_sup (a b : CapabilityLevel) :
     nucleus_ifc_kernel.CapabilityLevel.join a b = .ok (a ⊔ b) := by
-  cases a <;> cases b <;> rfl
+  cases a <;> cases b <;>
+    simp [CapabilityLevel.join,
+      CapabilityLevel.Insts.CoreCmpPartialOrdCapabilityLevel.ge] <;> rfl
+
+/-- The Aeneas-generated `join` never fails. -/
+theorem join_never_fails (a b : CapabilityLevel) :
+    ∃ r, nucleus_ifc_kernel.CapabilityLevel.join a b = .ok r := by
+  exact ⟨a ⊔ b, join_eq_sup a b⟩
 
 /-- The Aeneas-generated `implies` computes the Heyting implication. -/
 theorem implies_eq_himp (a b : CapabilityLevel) :
     nucleus_ifc_kernel.CapabilityLevel.implies a b = .ok (a ⇨ b) := by
-  cases a <;> cases b <;> rfl
+  cases a <;> cases b <;>
+    simp [CapabilityLevel.implies,
+      CapabilityLevel.Insts.CoreCmpPartialOrdCapabilityLevel.le] <;> rfl
 
 -- ═══════════════════════════════════════════════════════════════════════
 -- Complement correspondence
 -- ═══════════════════════════════════════════════════════════════════════
 
-/-- The Aeneas-generated `complement` never fails. -/
-theorem complement_never_fails (a : CapabilityLevel) :
-    ∃ r, nucleus_ifc_kernel.CapabilityLevel.complement a = .ok r := by
-  cases a <;> exact ⟨_, rfl⟩
-
 /-- The Aeneas-generated `complement` computes the lattice complement. -/
 theorem complement_eq_compl (a : CapabilityLevel) :
     nucleus_ifc_kernel.CapabilityLevel.complement a = .ok aᶜ := by
-  cases a <;> rfl
+  cases a <;>
+    simp [CapabilityLevel.complement, CapabilityLevel.implies,
+      CapabilityLevel.Insts.CoreCmpPartialOrdCapabilityLevel.le] <;> rfl
+
+/-- The Aeneas-generated `complement` never fails. -/
+theorem complement_never_fails (a : CapabilityLevel) :
+    ∃ r, nucleus_ifc_kernel.CapabilityLevel.complement a = .ok r := by
+  exact ⟨aᶜ, complement_eq_compl a⟩
 
 /-- The Aeneas-generated `leq` never fails. -/
 theorem leq_never_fails (a b : CapabilityLevel) :
@@ -489,7 +497,7 @@ theorem lattice_bottom_eq_bot :
     nucleus_ifc_kernel.CapabilityLattice.bottom = .ok ⊥ := by
   show _ = Result.ok latticeBot
   simp [nucleus_ifc_kernel.CapabilityLattice.bottom, latticeBot]
-  constructor <;> rfl
+  constructor
 
 open ProductLattice in
 /-- The Aeneas-generated `CapabilityLattice.top` is the lattice ⊤. -/
@@ -497,7 +505,7 @@ theorem lattice_top_eq_top :
     nucleus_ifc_kernel.CapabilityLattice.top = .ok ⊤ := by
   show _ = Result.ok latticeTop
   simp [nucleus_ifc_kernel.CapabilityLattice.top, latticeTop]
-  constructor <;> rfl
+  constructor
 
 -- ═══════════════════════════════════════════════════════════════════════
 -- MONOTONICITY — the core safety claim (VC-001)
