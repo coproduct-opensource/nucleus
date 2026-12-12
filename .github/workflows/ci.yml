@@ -375,10 +375,19 @@ jobs:
           persist-credentials: false
       - name: Exercise SDK verification and consumer failure handling
         run: ruby ci/verifier-sdk-gates.rb
+      - name: Check out the canonical Linux verifier source path
+        shell: bash
+        run: |
+          canonical=/home/runner/_work/nucleus/nucleus
+          mkdir -p "$(dirname "$canonical")"
+          git worktree add --quiet --detach "$canonical" "$GITHUB_SHA"
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
           target: wasm32-unknown-unknown
-          cache-targets: false
+          # Cache dependencies from the actual standalone Cargo workspace. The SDK
+          # itself is rebuilt and both published files are checked against their pins.
+          cache-workspaces: /home/runner/_work/nucleus/nucleus/sdks/verifier-js
+          cache-workspace-crates: false
           cache-bin: false
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
@@ -388,13 +397,10 @@ jobs:
       - name: Build from the source path used by the canonical Linux verifier
         id: build
         shell: bash
+        working-directory: /home/runner/_work/nucleus/nucleus
         run: |
-          canonical=/home/runner/_work/nucleus/nucleus
-          mkdir -p "$(dirname "$canonical")"
-          git worktree add --quiet --detach "$canonical" "$GITHUB_SHA"
-          cd "$canonical"
           wasm-pack build sdks/verifier-js --target web --release
-          echo "dir=$canonical/sdks/verifier-js/pkg" >> "$GITHUB_OUTPUT"
+          echo "dir=$PWD/sdks/verifier-js/pkg" >> "$GITHUB_OUTPUT"
       - name: Verify both embedded SDK digests
         shell: bash
         working-directory: /home/runner/_work/nucleus/nucleus
