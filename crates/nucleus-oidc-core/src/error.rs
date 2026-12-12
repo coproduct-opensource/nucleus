@@ -58,7 +58,7 @@ pub enum OidcError {
     /// The validated claims could not be turned into a SPIFFE/WIMSE ID.
     #[error("could not derive SPIFFE ID: {0}")]
     SpiffeId(String),
-    /// A registration conflict in the federation registry.
+    /// A registration conflict or unavailable state in federation.
     #[error("federation registry conflict: {0}")]
     FederationConflict(String),
     /// The token's `sub` was not a well-formed `spiffe://` SPIFFE ID,

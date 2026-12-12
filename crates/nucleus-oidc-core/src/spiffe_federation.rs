@@ -56,7 +56,7 @@
 //! [`FederationStore::validate_jwt_svid`].
 
 use std::collections::HashMap;
-use std::sync::Mutex;
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 
 use base64::Engine as _;
@@ -337,9 +337,17 @@ impl FederationStore {
 
     /// Pin a foreign trust domain into the federation set (the
     /// out-of-band `[[federates_with]]` binding). No keys are loaded until
-    /// a bundle is ingested.
+    /// a bundle is ingested. If the store is unavailable, log the failure.
+    /// Use [`Self::try_federate_with`] to handle the error directly.
     pub fn federate_with(&self, cfg: FederatesWith) {
-        let mut domains = self.domains.lock().expect("federation store mutex");
+        if let Err(error) = self.try_federate_with(cfg) {
+            tracing::error!(%error, "could not pin SPIFFE trust domain");
+        }
+    }
+
+    /// Pin a domain, returning an error if the federation store is unavailable.
+    pub fn try_federate_with(&self, cfg: FederatesWith) -> Result<(), OidcError> {
+        let mut domains = self.lock_domains()?;
         let refresh_period = Duration::from_secs(DEFAULT_REFRESH_SECS);
         domains.insert(
             cfg.trust_domain.clone(),
@@ -350,14 +358,19 @@ impl FederationStore {
                 refresh_period,
             },
         );
+        Ok(())
+    }
+
+    fn lock_domains(&self) -> Result<MutexGuard<'_, HashMap<String, DomainState>>, OidcError> {
+        self.domains.lock().map_err(|_| {
+            OidcError::FederationConflict("SPIFFE federation store lock poisoned".into())
+        })
     }
 
     /// Is this trust domain in the operator-pinned federation set?
     pub fn is_federated(&self, trust_domain: &str) -> bool {
-        self.domains
-            .lock()
-            .expect("federation store mutex")
-            .contains_key(trust_domain)
+        self.lock_domains()
+            .is_ok_and(|domains| domains.contains_key(trust_domain))
     }
 
     /// The pinned bundle-endpoint URL + profile for a trust domain, if
@@ -414,7 +427,7 @@ impl FederationStore {
         trust_domain: &str,
         bundle: &SpiffeBundle,
     ) -> Result<(), OidcError> {
-        let mut domains = self.domains.lock().expect("federation store mutex");
+        let mut domains = self.lock_domains()?;
         let state = domains
             .get_mut(trust_domain)
             .ok_or_else(|| OidcError::TrustDomainNotFederated(trust_domain.to_string()))?;
@@ -484,7 +497,7 @@ impl FederationStore {
         // candidate keys FROM THAT BUNDLE ONLY, then clone them out so we
         // verify without holding the lock.
         let candidate_keys: Vec<DecodingKey> = {
-            let domains = self.domains.lock().expect("federation store mutex");
+            let domains = self.lock_domains()?;
             let state = domains.get(&spiffe_id.trust_domain).ok_or_else(|| {
                 // Fail-closed: a non-federated domain never authenticates.
                 OidcError::TrustDomainNotFederated(spiffe_id.trust_domain.clone())
@@ -559,17 +572,14 @@ fn peek_svid_sub(token: &str) -> Result<String, OidcError> {
 /// validation. This is the ONLY transport: there is no `https_spiffe`
 /// fetch and no Workload API client.
 pub struct BundleFetcher {
-    http: reqwest::Client,
+    http: Result<reqwest::Client, reqwest::Error>,
 }
 
 impl BundleFetcher {
     /// A fetcher with a 10s request timeout and default Web-PKI TLS.
     pub fn new() -> Self {
         Self {
-            http: reqwest::Client::builder()
-                .timeout(Duration::from_secs(10))
-                .build()
-                .expect("reqwest client builds with default config"),
+            http: crate::default_http_client(),
         }
     }
 
@@ -583,6 +593,8 @@ impl BundleFetcher {
     pub async fn fetch(&self, bundle_endpoint_url: &str) -> Result<SpiffeBundle, OidcError> {
         let bytes = self
             .http
+            .as_ref()
+            .map_err(|e| OidcError::Network(e.to_string()))?
             .get(bundle_endpoint_url)
             .send()
             .await
@@ -605,6 +617,40 @@ impl Default for BundleFetcher {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn poisoned_store_refuses_to_pin_or_serve_a_domain() {
+        let store = FederationStore::new("audience");
+        let config = || FederatesWith {
+            trust_domain: "example.org".into(),
+            bundle_endpoint_url: "https://example.org/bundle".into(),
+            profile: Profile::HttpsWeb,
+        };
+        store.try_federate_with(config()).unwrap();
+        let poison = std::panic::catch_unwind(|| {
+            let _domains = store.domains.lock().unwrap();
+            panic!("poison the federation store");
+        });
+        assert!(poison.is_err());
+        assert!(!store.is_federated("example.org"));
+        assert!(matches!(
+            store.try_federate_with(config()),
+            Err(OidcError::FederationConflict(_))
+        ));
+        store.federate_with(config());
+    }
+
+    #[tokio::test]
+    async fn bundle_fetch_reports_client_setup_failure() {
+        let fetcher = BundleFetcher {
+            http: reqwest::Client::builder().user_agent("\n").build(),
+        };
+        assert!(fetcher.http.is_err());
+        assert!(matches!(
+            fetcher.fetch("https://example.invalid/bundle").await,
+            Err(OidcError::Network(_))
+        ));
+    }
 
     // ---- SPIFFE ID parsing ----
 

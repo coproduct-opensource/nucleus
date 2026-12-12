@@ -85,11 +85,13 @@ pub fn apply_to_store(
 
     // Phase 2: every binding is proven; pin + ingest.
     for (td, binding) in &set.bindings {
-        store.federate_with(FederatesWith {
-            trust_domain: td.clone(),
-            bundle_endpoint_url: binding.metadata.bundle_endpoint_url.clone(),
-            profile: binding.metadata.typed_profile(),
-        });
+        store
+            .try_federate_with(FederatesWith {
+                trust_domain: td.clone(),
+                bundle_endpoint_url: binding.metadata.bundle_endpoint_url.clone(),
+                profile: binding.metadata.typed_profile(),
+            })
+            .map_err(|e| RegistryError::Bundle(format!("pin trust domain {td:?}: {e}")))?;
         store
             .ingest_bundle(td, &binding.bundle)
             .map_err(|e| RegistryError::Bundle(format!("ingest bundle for {td:?}: {e}")))?;
