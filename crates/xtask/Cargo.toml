@@ -13,6 +13,7 @@ readme = "README.md"
 workspace = true
 
 [dependencies]
+semver = "1"
 anyhow = { workspace = true }
 clap = { workspace = true }
 serde = { workspace = true, features = ["derive"] }

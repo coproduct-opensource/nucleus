@@ -4,6 +4,18 @@
   "kind": "tool",
   "description": "Routes tool calls through nucleus-tool-proxy for VM-isolated execution with policy enforcement.",
   "version": "0.1.0",
+  "contracts": {
+    "tools": [
+      "nucleus_read",
+      "nucleus_write",
+      "nucleus_run",
+      "nucleus_web_fetch",
+      "nucleus_glob",
+      "nucleus_grep",
+      "nucleus_web_search",
+      "nucleus_approve"
+    ]
+  },
   "configSchema": {
     "type": "object",
     "additionalProperties": false,
