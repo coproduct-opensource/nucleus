@@ -33,7 +33,8 @@ tree="$(cargo tree --manifest-path "$manifest" --target wasm32-unknown-unknown 2
 
 fail=0
 for c in "${FORBIDDEN[@]}"; do
-  if printf '%s\n' "$tree" | grep -qE "(^|[│├└─ ])${c} v[0-9]"; then
+  # A direct read lets grep stop at its first match without a broken pipe.
+  if grep -qE "(^|[│├└─ ])${c} v[0-9]" <<< "$tree"; then
     echo "  ✖ VIOLATION: '${c}' is in the wasm32 closure — it will not wasm-compile."
     echo "    Trace it with:"
     echo "      cargo tree --manifest-path sdks/verifier-js/Cargo.toml \\"

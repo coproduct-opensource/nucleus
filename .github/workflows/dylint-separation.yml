@@ -65,38 +65,15 @@ on:
       - "tools/nucleus-preimage-lint/**"
       - "scripts/check-preimage-dylint.sh"
       - ".github/workflows/dylint-separation.yml"
-  # REQUIRED since 2026-10-02 (owner decision): `Dylint passes (one pod)` merged
-  # red that day, and the required `Gates must fail on their own subject` re-runs
-  # every gate before perturbing it, so one advisory red on main failed every
-  # later merge group. Being required costs three things, each checked by
-  # `cargo xtask ci-spec check`:
-  #
-  #   * `merge_group:` below -- `paths:` is ignored there, so the queue runs the
-  #     pass on every group (CI-I3-NOMG);
-  #   * dylint-separation-noop.yml, whose `paths-ignore` is THIS list verbatim and
-  #     whose job carries the same name, so a PR outside these paths still
-  #     reports the context (CI-I1-PATHS / CI-I1-JOBS);
-  #   * `ready_for_review` -- the job skips drafts, and that event is not in the
-  #     default set, so without it a draft marked ready would keep its SKIPPED
-  #     (which a required check counts as passed) until the next push.
+      - "scripts/check-mediation-dylint.sh"
+      - "ci/scope/dylint.paths"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+  # One required job handles every PR, including the transition out of draft.
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review]
-    paths:
-      - "crates/**"
-      - "tools/nucleus-mediation-lint/**"
-      - "tools/nucleus-cb4a-lint/**"
-      - "tools/nucleus-identity-lint/**"
-      # egress has run in this job since #2348 and was never in the filter, so a
-      # change confined to that lint did not trigger the job that gates it.
-      - "tools/nucleus-egress-lint/**"
-      - "tools/nucleus-observed-lint/**"
-      - ".observed-ratchet.toml"
-      - "scripts/check-observed-dylint.sh"
-      - "tools/nucleus-rest-pattern-lint/**"
-      - "scripts/check-rest-pattern-dylint.sh"
-      - "tools/nucleus-preimage-lint/**"
-      - "scripts/check-preimage-dylint.sh"
-      - ".github/workflows/dylint-separation.yml"
   merge_group:
   workflow_dispatch:
 
@@ -135,16 +112,35 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+      - name: Determine Dylint scope
+        id: relevance
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+          SCOPE_PATHS: ci/scope/dylint.paths
+        run: |
+          if [ "$EVENT" = pull_request ]; then
+            cargo run -q --locked -p ci-scope
+          else
+            echo "relevant=true" >> "$GITHUB_OUTPUT"
+          fi
+
 
       # The toolchain is a LOCKSTEP TRIPLE with clippy_utils and dylint_linting;
       # rust-toolchain.toml inside each lint crate pins it. `rustc-dev` and
       # `llvm-tools-preview` are mandatory — without them the `extern crate
       # rustc_*` declarations do not resolve.
       - name: Install the pinned nightly
+        if: steps.relevance.outputs.relevant == 'true'
         run: |
           rustup toolchain install nightly-2026-04-16 \
             --component rustc-dev,llvm-tools-preview --profile minimal
       - uses: Swatinem/rust-cache@98c8021b550208e191a6a3145459bfc9fb29c4c0 # v2.8.1
+        if: steps.relevance.outputs.relevant == 'true'
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
@@ -164,6 +160,7 @@ jobs:
       # fires. Built with the pinned nightly because cargo-dylint 6.3.x requires
       # rustc 1.97 and the workspace stable is 1.96.1.
       - name: Install cargo-dylint
+        if: steps.relevance.outputs.relevant == 'true'
         run: command -v cargo-dylint >/dev/null && cargo dylint --version | grep -q " 6.3.2" || cargo +nightly-2026-04-16 install cargo-dylint dylint-link --version 6.3.2 --locked
 
       # ── cb4a_separation (enforced at zero) ──────────────────────────────
@@ -172,6 +169,7 @@ jobs:
       # CURRENT DIRECTORY, so building from the repo root would silently use the
       # workspace's stable toolchain and fail to resolve `extern crate rustc_*`.
       - name: Build the pass
+        if: steps.relevance.outputs.relevant == 'true'
         working-directory: tools/nucleus-cb4a-lint
         run: cargo build
 
@@ -181,6 +179,7 @@ jobs:
       # and would otherwise be "fixed" by dropping the step, silently disabling
       # the check.
       - name: Name the dylib the way dylint resolves it
+        if: steps.relevance.outputs.relevant == 'true'
         run: |
           cd tools/nucleus-cb4a-lint/target/debug
           host=$(rustc -vV | sed -n 's/host: //p')
@@ -192,6 +191,7 @@ jobs:
       # that trusted it would pass through any number of violations. Count the
       # reports instead.
       - name: Run cb4a_separation over the broker crates
+        if: steps.relevance.outputs.relevant == 'true'
         env:
           DYLINT_LIBRARY_PATH: ${{ github.workspace }}/tools/nucleus-cb4a-lint/target/debug
         run: |
@@ -233,10 +233,12 @@ jobs:
 
       # ── mediated (enforced at zero over the sealed effect boundary) ─────
       - name: Build the pass
+        if: steps.relevance.outputs.relevant == 'true'
         working-directory: tools/nucleus-mediation-lint
         run: cargo build
 
       - name: Name the dylib the way dylint resolves it
+        if: steps.relevance.outputs.relevant == 'true'
         run: |
           cd tools/nucleus-mediation-lint/target/debug
           host=$(rustc -vV | sed -n 's/host: //p')
@@ -249,6 +251,7 @@ jobs:
       # a gate. This runs on the pinned toolchain (the scripts/check-gates-can-fail.sh
       # job has only stable Rust and cannot exercise a dylint gate).
       - name: Prove the gate reds on a reverted discharge
+        if: steps.relevance.outputs.relevant == 'true'
         env:
           DYLINT_LIBRARY_PATH: ${{ github.workspace }}/tools/nucleus-mediation-lint/target/debug
         run: scripts/check-mediation-dylint.sh --self-test
@@ -259,16 +262,19 @@ jobs:
       # compile-failure false-green. Closure/unresolved-call reports are printed
       # but NOT counted (advisory).
       - name: Enforce zero unmediated I/O in the sealed effect boundary
+        if: steps.relevance.outputs.relevant == 'true'
         env:
           DYLINT_LIBRARY_PATH: ${{ github.workspace }}/tools/nucleus-mediation-lint/target/debug
         run: scripts/check-mediation-dylint.sh
 
       # ── workload_identity_isolation (enforced at zero) ──────────────────
       - name: Build the pass
+        if: steps.relevance.outputs.relevant == 'true'
         working-directory: tools/nucleus-identity-lint
         run: cargo build
 
       - name: Name the dylib the way dylint resolves it
+        if: steps.relevance.outputs.relevant == 'true'
         run: |
           cd tools/nucleus-identity-lint/target/debug
           host=$(rustc -vV | sed -n 's/host: //p')
@@ -280,6 +286,7 @@ jobs:
       # finding messages (a named hit AND an unresolvable call) contain the
       # fragment grepped for, so an unsound hole in the closure also fails.
       - name: Run workload_identity_isolation over the spawn-path crate
+        if: steps.relevance.outputs.relevant == 'true'
         env:
           DYLINT_LIBRARY_PATH: ${{ github.workspace }}/tools/nucleus-identity-lint/target/debug
         run: |
@@ -312,10 +319,12 @@ jobs:
 
       # ── unpoliced_http_client (guest egress) ────────────────────────────
       - name: Build the pass
+        if: steps.relevance.outputs.relevant == 'true'
         working-directory: tools/nucleus-egress-lint
         run: cargo build
 
       - name: Name the dylib the way dylint resolves it
+        if: steps.relevance.outputs.relevant == 'true'
         run: |
           cd tools/nucleus-egress-lint/target/debug
           host=$(rustc -vV | sed -n 's/host: //p')
@@ -334,6 +343,7 @@ jobs:
       # so without this flag the pass compiles a crate that does not contain the
       # thing it is looking for and reports a confident zero.
       - name: Prove the pass fires (positive control)
+        if: steps.relevance.outputs.relevant == 'true'
         env:
           DYLINT_LIBRARY_PATH: ${{ github.workspace }}/tools/nucleus-egress-lint/target/debug
         run: |
@@ -358,6 +368,7 @@ jobs:
 
       # ZERO findings in the guest, enforced.
       - name: Run unpoliced_http_client over the guest crates
+        if: steps.relevance.outputs.relevant == 'true'
         env:
           DYLINT_LIBRARY_PATH: ${{ github.workspace }}/tools/nucleus-egress-lint/target/debug
         run: |
@@ -425,10 +436,12 @@ jobs:
       # the agent-facing crate also does infrastructure I/O, the two share a
       # crate, and scoping by handler would be a hand-maintained list.
       - name: Build the pass
+        if: steps.relevance.outputs.relevant == 'true'
         working-directory: tools/nucleus-observed-lint
         run: cargo build
 
       - name: Name the dylib the way dylint resolves it
+        if: steps.relevance.outputs.relevant == 'true'
         run: |
           cd tools/nucleus-observed-lint/target/debug
           host=$(rustc -vV | sed -n 's/host: //p')
@@ -440,11 +453,13 @@ jobs:
       # written after — and asserts the count rises ABOVE the ceiling. "Non-zero"
       # would prove nothing here: the clean tree is already 28.
       - name: The observed gate reds when run_command stops observing
+        if: steps.relevance.outputs.relevant == 'true'
         env:
           DYLINT_LIBRARY_PATH: ${{ github.workspace }}/tools/nucleus-observed-lint/target/debug
         run: scripts/check-observed-dylint.sh --self-test
 
       - name: Unobserved ingest is at or under the ceiling
+        if: steps.relevance.outputs.relevant == 'true'
         env:
           DYLINT_LIBRARY_PATH: ${{ github.workspace }}/tools/nucleus-observed-lint/target/debug
         run: scripts/check-observed-dylint.sh
@@ -462,10 +477,12 @@ jobs:
       # test. Crate scoping was measured and rejected: 284 production
       # rest-patterns across the policy crates, almost all correct.
       - name: Build the pass
+        if: steps.relevance.outputs.relevant == 'true'
         working-directory: tools/nucleus-rest-pattern-lint
         run: cargo build
 
       - name: Name the dylib the way dylint resolves it
+        if: steps.relevance.outputs.relevant == 'true'
         run: |
           cd tools/nucleus-rest-pattern-lint/target/debug
           host=$(rustc -vV | sed -n 's/host: //p')
@@ -476,11 +493,13 @@ jobs:
       # a fixture: collapses `create_sub_pod`'s destructure back to `..` — the
       # shape ADR 0006 C4.2 removed — and asserts the count goes non-zero.
       - name: The rest-pattern gate reds on a `..` at the delegation boundary
+        if: steps.relevance.outputs.relevant == 'true'
         env:
           DYLINT_LIBRARY_PATH: ${{ github.workspace }}/tools/nucleus-rest-pattern-lint/target/debug
         run: scripts/check-rest-pattern-dylint.sh --self-test
 
       - name: No `..` in a record pattern on a policy path
+        if: steps.relevance.outputs.relevant == 'true'
         env:
           DYLINT_LIBRARY_PATH: ${{ github.workspace }}/tools/nucleus-rest-pattern-lint/target/debug
         run: scripts/check-rest-pattern-dylint.sh
@@ -503,10 +522,12 @@ jobs:
       # only thing separating "clean" from "the pass never loaded", so it runs
       # first, every time.
       - name: Build the pass
+        if: steps.relevance.outputs.relevant == 'true'
         working-directory: tools/nucleus-preimage-lint
         run: cargo build
 
       - name: Name the dylib the way dylint resolves it
+        if: steps.relevance.outputs.relevant == 'true'
         run: |
           cd tools/nucleus-preimage-lint/target/debug
           host=$(rustc -vV | sed -n 's/host: //p')
@@ -517,11 +538,13 @@ jobs:
       # `format!("{:?}", self.event)` back — the original defect, on the real
       # subject — and asserts the count goes non-zero.
       - name: The preimage gate reds when the audit chain hashes `Debug` again
+        if: steps.relevance.outputs.relevant == 'true'
         env:
           DYLINT_LIBRARY_PATH: ${{ github.workspace }}/tools/nucleus-preimage-lint/target/debug
         run: scripts/check-preimage-dylint.sh --self-test
 
       - name: No formatted value reaches a digest or signature preimage
+        if: steps.relevance.outputs.relevant == 'true'
         env:
           DYLINT_LIBRARY_PATH: ${{ github.workspace }}/tools/nucleus-preimage-lint/target/debug
         run: scripts/check-preimage-dylint.sh

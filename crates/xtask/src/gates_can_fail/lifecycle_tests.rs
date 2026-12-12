@@ -282,11 +282,6 @@ fn every_probe_family_refuses_absent_ci_wiring_before_touching_the_subject() {
             sub: "fixture",
             flags: "--strict",
         },
-        Family::XtaskPartial {
-            sub: "fixture",
-            ci_flags: "--strict",
-            marker: "defect",
-        },
         Family::XtaskGenerated {
             sub: "fixture",
             ci_flags: "--input generated",

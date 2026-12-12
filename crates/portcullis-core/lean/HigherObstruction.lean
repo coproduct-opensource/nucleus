@@ -184,14 +184,14 @@ theorem euler_poincare (P : IndexedPoset Secret) (idx : List Nat)
   omega
 
 /-- **Euler characteristic on the diamond site** (unconditional): the rank terms
-    cancel and `χ = H⁰ − H¹ + H² = 16 − 24 + 8 = 0`. The hypotheses of
-    `euler_poincare` hold here by `native_decide`. -/
+    cancel and `χ = H⁰ − H¹ + H² = 16 − 24 + 8 = 0`. Use the computed cohomology dimensions
+    and evaluate only the cochain lengths. -/
 theorem euler_poincare_diamond :
     reducedCechDim diamondSite [1, 2, 3] 0 + reducedCechDim diamondSite [1, 2, 3] 2
         + (reducedC1 diamondSite [1, 2, 3]).length
       = reducedCechDim diamondSite [1, 2, 3] 1 + (reducedC0 diamondSite [1, 2, 3]).length
         + (reducedC2 diamondSite [1, 2, 3]).length := by
-  native_decide
+  simp only [PresheafCech.diamond_reduced_h0, PresheafCech.diamond_reduced_h2, PresheafCech.diamond_reduced_h1] <;> native_decide
 
 /-- **Euler characteristic on the Borromean site** (unconditional): even with the
     rich degree-2 obstruction (`H² = 64`), the Euler–Poincaré identity holds —
@@ -201,7 +201,7 @@ theorem euler_poincare_borromean :
         + (reducedC1 borromeanSite [1, 2, 3, 4]).length
       = reducedCechDim borromeanSite [1, 2, 3, 4] 1 + (reducedC0 borromeanSite [1, 2, 3, 4]).length
         + (reducedC2 borromeanSite [1, 2, 3, 4]).length := by
-  native_decide
+  simp only [BorromeanH2.borromean_reduced_h0, BorromeanH2.borromean_reduced_h2, BorromeanH2.borromean_reduced_h1] <;> native_decide
 
 /-! ## Concrete non-vacuity: h2Obstruction evaluates to real values
 

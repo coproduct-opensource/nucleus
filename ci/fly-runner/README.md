@@ -134,9 +134,8 @@ comment above `POOLS` in `manager.toml`.
 fly deploy . --config ci/fly-runner/manager.toml --remote-only --ha=false --yes
 ```
 
-Then: dispatch `runner-smoke.yml` with `runner=nucleus-fly-build`, read its cold and warm
-timings and the sccache line the job hook prints, and set `CI_BUILD_RUNNER`. The manager's
-log (`fly logs -a nucleus-fly-runner-manager`) shows every start, warm-up and retirement.
+The manager log (`fly logs -a nucleus-fly-runner-manager`) records starts, warm-ups and retirements.
+The manual `runner-smoke.yml` workflow measures the portcullis test build on GitHub-hosted Ubuntu.
 
 ## Cost and capacity
 

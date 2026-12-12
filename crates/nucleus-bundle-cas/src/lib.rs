@@ -74,6 +74,19 @@
 //! [`Bundle`]: nucleus_envelope::Bundle
 //! [`TrustAnchor`]: nucleus_envelope::TrustAnchor
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo
+    )
+)]
+
 use std::fmt;
 use std::str::FromStr;
 
@@ -116,13 +129,7 @@ impl BundleHash {
 
     /// Lowercase hex encoding (64 chars).
     pub fn to_hex(&self) -> String {
-        let mut s = String::with_capacity(BUNDLE_HASH_LEN * 2);
-        for b in self.0 {
-            // Two lowercase hex nibbles per byte.
-            s.push(char::from_digit(u32::from(b >> 4), 16).unwrap());
-            s.push(char::from_digit(u32::from(b & 0x0f), 16).unwrap());
-        }
-        s
+        blake3::Hash::from_bytes(self.0).to_hex().to_string()
     }
 }
 
@@ -160,14 +167,15 @@ impl FromStr for BundleHash {
             return Err(BundleHashParseError::BadLength(s.len()));
         }
         let mut out = [0u8; BUNDLE_HASH_LEN];
-        let bytes = s.as_bytes();
-        for (i, byte) in out.iter_mut().enumerate() {
-            let hi = (bytes[2 * i] as char)
+        let (pairs, _) = s.as_bytes().as_chunks::<2>();
+        for (i, ([hi, lo], byte)) in pairs.iter().zip(&mut out).enumerate() {
+            let offset = i.saturating_mul(2);
+            let hi = char::from(*hi)
                 .to_digit(16)
-                .ok_or(BundleHashParseError::BadHexDigit(2 * i))?;
-            let lo = (bytes[2 * i + 1] as char)
+                .ok_or(BundleHashParseError::BadHexDigit(offset))?;
+            let lo = char::from(*lo)
                 .to_digit(16)
-                .ok_or(BundleHashParseError::BadHexDigit(2 * i + 1))?;
+                .ok_or(BundleHashParseError::BadHexDigit(offset.saturating_add(1)))?;
             *byte = ((hi << 4) | lo) as u8;
         }
         Ok(BundleHash(out))
@@ -213,6 +221,20 @@ mod tests {
         let bad = "z".repeat(64);
         let err = BundleHash::from_str(&bad).unwrap_err();
         assert!(matches!(err, BundleHashParseError::BadHexDigit(0)));
+    }
+
+    #[test]
+    fn from_str_accepts_uppercase_with_outer_whitespace() {
+        let h = BundleHash::from_str(&format!("  {}  ", "AB".repeat(32))).unwrap();
+        assert_eq!(h, BundleHash([0xab; BUNDLE_HASH_LEN]));
+    }
+
+    #[test]
+    fn from_str_reports_the_first_bad_byte() {
+        let err = BundleHash::from_str(&format!("{}fZ", "01".repeat(31))).unwrap_err();
+        assert!(matches!(err, BundleHashParseError::BadHexDigit(63)));
+        let err = BundleHash::from_str(&format!("{}é", "01".repeat(31))).unwrap_err();
+        assert!(matches!(err, BundleHashParseError::BadHexDigit(62)));
     }
 
     #[test]
