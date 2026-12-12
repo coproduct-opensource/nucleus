@@ -700,9 +700,10 @@ jobs:
   # skipped by scoping passes (nothing it covers changed on this PR); a job
   # that was skipped as a whole passes (docs-only PR / draft — same as before);
   # a job that failed before reaching its steps fails EVERY context it carries.
+  # The workspace reports run a shell verdict from job outputs and fit the small runner.
   test:
     name: Tests
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
@@ -718,7 +719,7 @@ jobs:
 
   doctests:
     name: Doctests
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
@@ -733,7 +734,7 @@ jobs:
 
   owasp-gauntlet:
     name: OWASP LLM Security Gauntlet
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
@@ -748,7 +749,7 @@ jobs:
 
   policy-kernel-parity:
     name: Policy-kernel model↔Rust parity (K4)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
@@ -765,7 +766,7 @@ jobs:
     name: Declassify sink scope is enforced
     # GitHub-hosted: a relay that only reads a step outcome should not hold a
     # pool slot. See `text-gates`.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: live-path-gates
     if: always()
@@ -782,7 +783,7 @@ jobs:
     name: The node records pod lineage on the live path (C2)
     # GitHub-hosted: a relay that only reads a step outcome should not hold a
     # pool slot. See `text-gates`.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: live-path-gates
     if: always()
@@ -799,7 +800,7 @@ jobs:
     name: C1 inbound fences are enforced
     # GitHub-hosted: a relay that only reads a step outcome should not hold a
     # pool slot. See `text-gates`.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: live-path-gates
     if: always()
@@ -816,7 +817,7 @@ jobs:
     name: Gates must fail on their own subject
     # GitHub-hosted: a relay that only reads a step outcome should not hold a
     # pool slot. See `text-gates`.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: live-path-gates
     if: always()
@@ -993,7 +994,20 @@ jobs:
           cache-on-failure: false
       - name: Install musl-gcc (hosted x86 only)
         if: ${{ steps.skip.outcome == 'skipped' && runner.environment == 'github-hosted' }}
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
+        shell: bash
+        run: |
+          if command -v x86_64-linux-musl-gcc >/dev/null; then
+            exit 0
+          fi
+          # The runner image also configures third-party feeds. musl-tools and
+          # its dependencies come from Ubuntu's signed package archive.
+          ubuntu_sources=(
+            -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources
+            -o Dir::Etc::sourceparts=-
+          )
+          sudo apt-get "${ubuntu_sources[@]}" update --error-on=any
+          sudo apt-get "${ubuntu_sources[@]}" install --no-install-recommends -y musl-tools
+          command -v x86_64-linux-musl-gcc
       - name: Ensure musl target (cache-safe)
         if: ${{ steps.skip.outcome == 'skipped' }}
         # setup-rust-toolchain's `targets:` is skipped on a toolchain cache hit,
