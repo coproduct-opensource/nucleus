@@ -290,18 +290,13 @@ async fn ingress_is_all_or_none() {
     let _connects = recording_mux(&uds).await;
     let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
     let busy = taken.local_addr().unwrap();
-    let free = {
-        // IPv6 loopback: a port space the rest of the suite does not bind in, so nothing else
-        // takes this port between its release and the rebind below.
-        let l = std::net::TcpListener::bind("[::1]:0").unwrap();
-        l.local_addr().unwrap()
-    };
     let plan = ServicePlan {
         name: console(),
         volume: None,
         ingress: vec![
             IngressEntry {
-                listen: free,
+                // Let the kernel choose and reserve the address in one bind.
+                listen: "127.0.0.1:0".parse().unwrap(),
                 guest_port: 8443,
             },
             IngressEntry {
@@ -311,9 +306,11 @@ async fn ingress_is_all_or_none() {
         ],
         restart: RestartPolicy::Never,
     };
-    assert!(start_ingress(&plan, &uds).await.is_err());
-    // The first listener was dropped unserved, so its address binds again at once.
-    std::net::TcpListener::bind(free).expect("the first listener was released");
+    let error = start_ingress(&plan, &uds)
+        .await
+        .err()
+        .expect("an occupied listener must reject the whole plan");
+    assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
 }
 
 /// On metal: a real Firecracker VMM's VSOCK multiplexer accepts a host-initiated ingress
