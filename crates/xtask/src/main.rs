@@ -637,6 +637,11 @@ enum CiSpecCmd {
         #[arg(long)]
         repo: Option<String>,
     },
+    /// Check the shared golden vectors. Exit 1 for drift and 2 if regeneration fails.
+    CheckGolden {
+        #[arg(long)]
+        repo: Option<String>,
+    },
     /// Replay the merge queue's recent history (PR timeline events via
     /// `gh api graphql`) through the queue model. Exit 0 clean, 1 a
     /// transition the model rejects, 2 vacuous window / could not look.
@@ -974,6 +979,14 @@ fn main() -> Result<()> {
                 ci_spec::live_parity(repo, &github, json)
             }
             CiSpecCmd::GenGolden { repo } => ci_spec::gen_golden(repo),
+            CiSpecCmd::CheckGolden { repo } => match ci_spec::check_golden(repo) {
+                Ok(true) => Ok(()),
+                Ok(false) => std::process::exit(1),
+                Err(error) => {
+                    eprintln!("could not check the golden vectors: {error:#}");
+                    std::process::exit(2);
+                }
+            },
             CiSpecCmd::TraceCheck {
                 github,
                 since_hours,

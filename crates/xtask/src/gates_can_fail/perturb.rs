@@ -573,8 +573,8 @@ pub fn perturb_dep_ceiling_raise(_: &Path, t: &str) -> Perturbed {
 pub fn perturb_portability_bsd_only(_: &Path, t: &str) -> Perturbed {
     ok(perl_first(
         t,
-        &regex::escape(r#"tmp="$(mktemp)""#),
-        concat!("tmp=\"$$(mk", "temp -", "t golden)\""),
+        &regex::escape(r#"RAW=$(mktemp)"#),
+        concat!("RAW=$$(mk", "temp -", "t portability)"),
     ))
 }
 
@@ -814,7 +814,7 @@ mod tests {
 
     #[test]
     fn the_portability_payload_is_the_bsd_spelling() {
-        let got = perturb_portability_bsd_only(Path::new("."), "tmp=\"$(mktemp)\"\n");
-        assert_eq!(got.text, concat!("tmp=\"$(mk", "temp -t golden)\"\n"));
+        let got = perturb_portability_bsd_only(Path::new("."), "RAW=$(mktemp)\n");
+        assert_eq!(got.text, concat!("RAW=$(mk", "temp -t portability)\n"));
     }
 }

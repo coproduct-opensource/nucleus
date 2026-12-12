@@ -99,7 +99,7 @@ jobs:
 
       - name: Golden.lean matches its vectors (Rust mirror ↔ Lean model)
         if: steps.relevance.outputs.relevant == 'true'
-        run: scripts/check-ci-spec-golden.sh
+        run: cargo run --locked -q -p xtask -- ci-spec check-golden
 
       - name: Ban sorry / admit / native_decide / sorryAx in the CI model
         if: steps.relevance.outputs.relevant == 'true'

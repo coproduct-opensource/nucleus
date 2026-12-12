@@ -18,7 +18,7 @@
 #                               -> "Required-check ledger and merge-queue pin match GitHub"
 #                                  "The merge queue's last day replays through the model"
 #                                                                                    not required
-#   CI-6, CI-7 (PROVED)         check-ci-spec-golden.sh / -bite.sh
+#   CI-6, CI-7 (PROVED)         ci-spec check-golden / check-ci-spec-bite.sh
 #                               -> "lake build CiSpec (pipeline + merge-queue theorems)"  REQUIRED
 #
 # I counted FOUR by reading the table before writing this gate, and it found six: CI-5 and CI-8

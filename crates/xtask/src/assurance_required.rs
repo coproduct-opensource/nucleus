@@ -20,7 +20,7 @@
 //! | CI-1, CI-2 (PROVED), CI-3 | `scripts/check-ci-spec.sh` | `CI configuration is sound (CI-1)` | no |
 //! | CI-4 | `scripts/check-gates-can-fail.sh` | `Live-path gates (one pod)` | no |
 //! | CI-5, CI-8 | `.github/workflows/ci-assurance.yml` | its two jobs' contexts | no |
-//! | CI-6, CI-7 (PROVED) | `check-ci-spec-golden.sh`, `-bite.sh` | `lake build CiSpec (…)` | yes |
+//! | CI-6, CI-7 (PROVED) | `ci-spec check-golden`, `check-ci-spec-bite.sh` | `lake build CiSpec (…)` | yes |
 //!
 //! I counted FOUR by reading the table before writing this gate, and it found six. CI-5 and CI-8
 //! name a WORKFLOW as their falsifier rather than a script, so their contexts are that workflow's
