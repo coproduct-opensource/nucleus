@@ -26,6 +26,7 @@ use tracing::{error, info, warn};
 
 mod api_error;
 mod approval;
+mod approval_route;
 mod art12;
 mod art12_shipper;
 mod art12_sink;
@@ -88,9 +89,10 @@ mod workload_door;
 mod workload_supervisor;
 
 use approval::{
-    ApprovalNonceCache, ApprovalRateLimiter, ApprovalRegistry, approval_lapsed, approve_operation,
+    ApprovalNonceCache, ApprovalRateLimiter, ApprovalRegistry, approval_lapsed,
     load_approval_bundle,
 };
+use approval_route::approve_operation;
 use attestation::AttestationVerifier;
 use audit_log::AuditLog;
 use nucleus_client::drand::{DrandConfig, DrandFailMode};
@@ -1072,28 +1074,6 @@ struct SerializedTraceLink {
     expires_at: Option<u64>,
     /// Reason for this link.
     reason: String,
-}
-
-/// Response from an escalation request.
-#[derive(Debug, Serialize)]
-pub(crate) struct EscalateResponse {
-    /// Whether the escalation was granted.
-    granted: bool,
-    /// The grant ID (if granted).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    grant_id: Option<String>,
-    /// Granted permission preset (if granted).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    granted_preset: Option<String>,
-    /// Expiry timestamp (Unix seconds).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    expires_at: Option<u64>,
-    /// Drand round of the grant.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    drand_round: Option<u64>,
-    /// Error message (if denied).
-    #[serde(skip_serializing_if = "Option::is_none")]
-    error: Option<String>,
 }
 
 /// Write one line to the guest console log (`firecracker.log`), the sink

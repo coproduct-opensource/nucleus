@@ -4,6 +4,9 @@
 //! The handler is a coherent unit on its own: it is the one place a pod's
 //! permissions can widen at runtime, which is worth being able to find.
 
+mod response;
+use response::{AuthorizedEscalation, EscalateResponse};
+
 use axum::Json;
 use axum::extract::State;
 
@@ -12,10 +15,8 @@ use tracing::warn;
 
 use crate::auth;
 use crate::{
-    EscalateRequest, EscalateResponse, actor_from_auth, deserialize_trace_chain,
-    escalation_error_to_string, now_unix, preset_to_permissions,
+    EscalateRequest, actor_from_auth, deserialize_trace_chain, escalation_error_to_string, now_unix,
 };
-use nucleus::portcullis::escalation::{EscalationGrant, EscalationRequest};
 use portcullis::Operation;
 use portcullis::verdict_sink::{VerdictContext, VerdictOutcome};
 use std::collections::BTreeMap;
@@ -81,12 +82,12 @@ pub(crate) async fn escalate_permissions(
     }
 
     // Extract approver's SPIFFE identity from mTLS
-    let approver_spiffe_id = auth_ctx
-        .as_ref()
-        .and_then(|a| a.spiffe_id.clone())
-        .ok_or_else(|| {
-            ApiError::Escalation("escalation requires SPIFFE mTLS authentication".to_string())
-        })?;
+    let identity = auth_ctx.as_ref().ok_or_else(|| {
+        ApiError::Escalation("escalation requires SPIFFE mTLS authentication".into())
+    })?;
+    let approver_spiffe_id = identity.spiffe_id.as_deref().ok_or_else(|| {
+        ApiError::Escalation("escalation requires SPIFFE mTLS authentication".into())
+    })?;
 
     // Reconstruct the requestor's trace chain
     let requestor_chain = deserialize_trace_chain(&req.requestor_chain)?;
@@ -130,9 +131,6 @@ pub(crate) async fn escalate_permissions(
         )));
     }
 
-    // Get the requested permissions
-    let requested = preset_to_permissions(&req.requested_preset);
-
     // Fetch current drand round for cryptographic timestamping
     let drand_round = if let Some(ref audit_log) = state.audit.drand_client {
         match audit_log.current_round().await {
@@ -150,19 +148,15 @@ pub(crate) async fn escalate_permissions(
         ));
     };
 
-    // Create the escalation request
-    let escalation_request = EscalationRequest::new(
+    let grant_result = AuthorizedEscalation::authorize(
+        state.policy_engine.escalation_policies(),
+        &req,
         requestor_chain.clone(),
-        requested,
-        &req.reason,
-        req.ttl_seconds,
-    );
-
-    // Validate against escalation policies
-    let policy_result = state
-        .policy_engine
-        .escalation_policies()
-        .validate_escalation(&escalation_request, &approver_chain);
+        approver_chain,
+        identity,
+        drand_round,
+    )
+    .and_then(AuthorizedEscalation::issue);
 
     let escalation_subject = format!(
         "escalation:{} -> {} (ttl={}s)",
@@ -171,76 +165,31 @@ pub(crate) async fn escalate_permissions(
         req.ttl_seconds
     );
 
-    match policy_result {
-        Ok(_policy) => {
-            // Create the grant
-            match EscalationGrant::new(&escalation_request, approver_chain, drand_round) {
-                Ok(grant) => {
-                    if let Err(e) = sink.record(VerdictContext {
-                        operation,
-                        subject: escalation_subject,
-                        outcome: VerdictOutcome::Allow,
-                        actor,
-                        policy_rule: None,
-                        extensions: BTreeMap::new(),
-                    }) {
-                        warn!(error = %e, "verdict recording failed -- audit gap");
-                    }
-
-                    tracing::info!(
-                        requestor = %requestor_chain.current_spiffe_id().unwrap_or("unknown"),
-                        approver = %approver_spiffe_id,
-                        preset = %req.requested_preset,
-                        ttl_seconds = %req.ttl_seconds,
-                        drand_round = %drand_round,
-                        grant_id = %grant.id,
-                        event = "escalation_granted",
-                        "escalation request approved"
-                    );
-
-                    Ok(Json(EscalateResponse {
-                        granted: true,
-                        grant_id: Some(grant.id.to_string()),
-                        granted_preset: Some(req.requested_preset.clone()),
-                        expires_at: Some(grant.expires_at.timestamp() as u64),
-                        drand_round: Some(drand_round),
-                        error: None,
-                    }))
-                }
-                Err(e) => {
-                    let error_msg = escalation_error_to_string(&e);
-
-                    if let Err(e) = sink.record(VerdictContext {
-                        operation,
-                        subject: escalation_subject,
-                        outcome: VerdictOutcome::Deny {
-                            reason: error_msg.clone(),
-                        },
-                        actor,
-                        policy_rule: None,
-                        extensions: BTreeMap::new(),
-                    }) {
-                        warn!(error = %e, "verdict recording failed -- audit gap");
-                    }
-
-                    tracing::warn!(
-                        requestor = %requestor_chain.current_spiffe_id().unwrap_or("unknown"),
-                        approver = %approver_spiffe_id,
-                        error = %error_msg,
-                        event = "escalation_denied",
-                        "escalation grant creation failed"
-                    );
-
-                    Ok(Json(EscalateResponse {
-                        granted: false,
-                        grant_id: None,
-                        granted_preset: None,
-                        expires_at: None,
-                        drand_round: None,
-                        error: Some(error_msg),
-                    }))
-                }
+    match grant_result {
+        Ok(response) => {
+            if let Err(e) = sink.record(VerdictContext {
+                operation,
+                subject: escalation_subject,
+                outcome: VerdictOutcome::Allow,
+                actor,
+                policy_rule: None,
+                extensions: BTreeMap::new(),
+            }) {
+                warn!(error = %e, "verdict recording failed -- audit gap");
             }
+
+            tracing::info!(
+                requestor = %requestor_chain.current_spiffe_id().unwrap_or("unknown"),
+                approver = %approver_spiffe_id,
+                preset = %req.requested_preset,
+                ttl_seconds = %req.ttl_seconds,
+                drand_round = %drand_round,
+                grant_id = response.grant_id(),
+                event = "escalation_granted",
+                "escalation request approved"
+            );
+
+            Ok(Json(response))
         }
         Err(e) => {
             let error_msg = escalation_error_to_string(&e);
@@ -263,17 +212,10 @@ pub(crate) async fn escalate_permissions(
                 approver = %approver_spiffe_id,
                 error = %error_msg,
                 event = "escalation_denied",
-                "escalation request denied by policy"
+                "escalation request denied"
             );
 
-            Ok(Json(EscalateResponse {
-                granted: false,
-                grant_id: None,
-                granted_preset: None,
-                expires_at: None,
-                drand_round: None,
-                error: Some(error_msg),
-            }))
+            Ok(Json(EscalateResponse::denied(error_msg)))
         }
     }
 }
