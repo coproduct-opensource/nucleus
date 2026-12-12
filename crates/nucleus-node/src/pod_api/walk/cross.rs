@@ -415,7 +415,7 @@ impl Run {
             personalized: self.personalized.load(Ordering::SeqCst),
         };
         drop(self.open);
-        for (_, h) in self.st.pods.lock().await.iter() {
+        for h in self.st.pods.lock().await.values() {
             let _ = h.cancel().await;
         }
         record

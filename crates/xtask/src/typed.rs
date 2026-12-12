@@ -103,7 +103,7 @@ pub fn lifts(src: &str) -> Vec<(String, String)> {
         return Vec::new();
     };
     let body = &src[start..];
-    let end = body.find("];").map_or(body.len(), |i| i);
+    let end = body.find("];").unwrap_or(body.len());
     let mut out = Vec::new();
     let mut rest = &body[..end];
     while let Some(i) = rest.find("(\"") {

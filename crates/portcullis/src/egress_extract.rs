@@ -201,15 +201,12 @@ fn extract_host_from_url(url: &str) -> Option<(String, Option<u16>)> {
     // Handle IPv6: [::1]:8080
     let (host, port) = if host_port.starts_with('[') {
         // IPv6
-        if let Some(bracket_end) = host_port.find(']') {
-            let h = &host_port[1..bracket_end];
-            let p = host_port[bracket_end + 1..]
-                .strip_prefix(':')
-                .and_then(|s| s.parse::<u16>().ok());
-            (h.to_string(), p)
-        } else {
-            return None;
-        }
+        let bracket_end = host_port.find(']')?;
+        let h = &host_port[1..bracket_end];
+        let p = host_port[bracket_end + 1..]
+            .strip_prefix(':')
+            .and_then(|s| s.parse::<u16>().ok());
+        (h.to_string(), p)
     } else if let Some(colon_pos) = host_port.rfind(':') {
         let maybe_port = &host_port[colon_pos + 1..];
         if let Ok(p) = maybe_port.parse::<u16>() {

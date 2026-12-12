@@ -1266,8 +1266,7 @@ impl FlowGraph {
         let mut visited = vec![false; self.nodes.len()];
 
         if let Some(node) = self.get(id) {
-            for i in 0..node.parent_count as usize {
-                let pid = node.parents[i];
+            for &pid in &node.parents[..usize::from(node.parent_count)] {
                 if pid > 0 && (pid as usize) < self.nodes.len() && !visited[pid as usize] {
                     queue.push_back(pid);
                     visited[pid as usize] = true;
@@ -1287,8 +1286,7 @@ impl FlowGraph {
             }
             if let Some(node) = self.get(nid) {
                 result.push(node);
-                for i in 0..node.parent_count as usize {
-                    let pid = node.parents[i];
+                for &pid in &node.parents[..usize::from(node.parent_count)] {
                     if pid > 0 && (pid as usize) < self.nodes.len() && !visited[pid as usize] {
                         queue.push_back(pid);
                         visited[pid as usize] = true;
@@ -2016,8 +2014,7 @@ impl FlowGraph {
         visited[node_id as usize] = true;
 
         // Seed the queue with direct parents
-        for i in 0..node.parent_count as usize {
-            let pid = node.parents[i];
+        for &pid in &node.parents[..usize::from(node.parent_count)] {
             if pid > 0 && (pid as usize) < self.nodes.len() && !visited[pid as usize] {
                 queue.push_back(pid);
                 visited[pid as usize] = true;
@@ -2037,8 +2034,7 @@ impl FlowGraph {
                 }
 
                 // Continue BFS through this ancestor's parents
-                for i in 0..ancestor.parent_count as usize {
-                    let pid = ancestor.parents[i];
+                for &pid in &ancestor.parents[..usize::from(ancestor.parent_count)] {
                     if pid > 0 && (pid as usize) < self.nodes.len() && !visited[pid as usize] {
                         queue.push_back(pid);
                         visited[pid as usize] = true;
@@ -2153,8 +2149,7 @@ impl FlowGraph {
         let mut visited = vec![false; self.nodes.len()];
 
         if let Some(node) = self.get(node_id) {
-            for i in 0..node.parent_count as usize {
-                let pid = node.parents[i];
+            for &pid in &node.parents[..usize::from(node.parent_count)] {
                 if pid > 0 && (pid as usize) < self.nodes.len() && !visited[pid as usize] {
                     queue.push_back(pid);
                     visited[pid as usize] = true;
@@ -2167,8 +2162,7 @@ impl FlowGraph {
                 result.push(nid);
             }
             if let Some(node) = self.get(nid) {
-                for i in 0..node.parent_count as usize {
-                    let pid = node.parents[i];
+                for &pid in &node.parents[..usize::from(node.parent_count)] {
                     if pid > 0 && (pid as usize) < self.nodes.len() && !visited[pid as usize] {
                         queue.push_back(pid);
                         visited[pid as usize] = true;

@@ -112,8 +112,8 @@ pub fn canonical_externality_bytes(p: &ExternalityProfile) -> Vec<u8> {
     let mut out = Vec::with_capacity(256);
     out.extend_from_slice(PROFILE_DOMAIN);
     out.extend_from_slice(&crate::be_len::be_len(p.dimensions.len()));
-    // BTreeMap's iter is in `Ord` order, which is deterministic.
-    for (_dim, claim) in p.dimensions.iter() {
+    // BTreeMap yields values in key order.
+    for claim in p.dimensions.values() {
         out.extend_from_slice(&canonical_claim_bytes(claim));
     }
     out

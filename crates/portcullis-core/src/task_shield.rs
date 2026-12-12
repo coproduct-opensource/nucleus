@@ -407,10 +407,7 @@ fn is_docs_path(path: &str) -> bool {
     }
     // Suffix heuristics
     let doc_suffixes = [".md", ".rst", ".txt", ".adoc", ".asciidoc"];
-    if doc_suffixes.iter().any(|s| lower.ends_with(s)) {
-        return true;
-    }
-    false
+    doc_suffixes.iter().any(|s| lower.ends_with(s))
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
