@@ -1,7 +1,7 @@
 //! Building [`Inputs`] for a context out of a repository.
 //!
 //! The host does this, never the pod. Everything here reads the tree directly:
-//! the workflow's declared filter, the files that match it, the gate's own
+//! the workflow's declared read-set, the files that match it, the gate's own
 //! code, and the toolchain pins. Nothing is taken on a running job's word,
 //! which is the property that makes a cross-tree hit admissible at all.
 
@@ -154,49 +154,90 @@ fn digest_of(root: &Path, rel: &str) -> Result<[u8; 32]> {
     Ok(out)
 }
 
-/// The read-set: tracked files matching `paths:` and not `paths-ignore:`.
-///
-/// Returns `Err` when a pattern is outside the recognised subset. That is
-/// deliberately not a silent empty match: "I could not read this filter" and
-/// "this filter selects nothing" must never be the same answer (ADR 0007 A-2).
-fn read_set(root: &Path, filter: &PathFilter) -> Result<Vec<ReadEntry>> {
-    let files = tracked_files(root)?;
+/// Hash the tracked files selected by a declared read-set.
+fn read_set(root: &Path, select: impl Fn(&str) -> Result<bool>) -> Result<Vec<ReadEntry>> {
     let mut out = Vec::new();
-    for f in files {
-        let mut included = false;
-        for p in &filter.paths {
-            match matches(p, &f) {
-                Some(true) => included = true,
-                Some(false) => {}
-                None => anyhow::bail!(
-                    "unrecognised path pattern {p:?}: refusing to guess at a read-set"
-                ),
-            }
-        }
-        if !included {
-            continue;
-        }
-        for p in &filter.paths_ignore {
-            match matches(p, &f) {
-                Some(true) => {
-                    included = false;
-                    break;
-                }
-                Some(false) => {}
-                None => anyhow::bail!(
-                    "unrecognised path-ignore pattern {p:?}: refusing to guess at a read-set"
-                ),
-            }
-        }
-        if included {
-            out.push(ReadEntry {
-                path: f.clone(),
-                digest: digest_of(root, &f)?,
-            });
+    for path in tracked_files(root)? {
+        if select(&path)? {
+            let digest = digest_of(root, &path)?;
+            out.push(ReadEntry { path, digest });
         }
     }
     out.sort();
     Ok(out)
+}
+
+/// Apply the positive and negative trigger patterns. Unsupported syntax is an error.
+fn filter_includes(filter: &PathFilter, path: &str) -> Result<bool> {
+    let mut included = false;
+    for pattern in &filter.paths {
+        included |= matches(pattern, path).with_context(|| {
+            format!("unrecognised path pattern {pattern:?}: refusing to guess at a read-set")
+        })?;
+    }
+    if included {
+        for pattern in &filter.paths_ignore {
+            match matches(pattern, path) {
+                Some(true) => return Ok(false),
+                Some(false) => {}
+                None => anyhow::bail!(
+                    "unrecognised path-ignore pattern {pattern:?}: refusing to guess at a read-set"
+                ),
+            }
+        }
+    }
+    Ok(included)
+}
+
+/// A job can declare its read-set through the shared scope decider instead of a workflow
+/// trigger. Read the scope from the same model and parser used by the CI invariant.
+fn decided_read_set(
+    root: &Path,
+    model: &Model,
+    workflow: &Workflow,
+    job: &ci_spec::model::Job,
+) -> Result<Option<Vec<ReadEntry>>> {
+    let mut declarations = job
+        .steps
+        .iter()
+        .filter_map(|step| step.env.get("SCOPE_PATHS").map(|path| (step, path)));
+    let Some((step, path)) = declarations.next() else {
+        return Ok(None);
+    };
+    if declarations.next().is_some()
+        || step.if_expr.is_some()
+        || step.continue_on_error
+        || step.working_directory.is_some()
+        || !matches!(step.shell.as_deref(), None | Some("bash" | "sh"))
+    {
+        return Ok(None);
+    }
+    let launcher_inputs: &[&str] = match step.run.as_deref().map(str::trim) {
+        Some("cargo run -q --locked -p ci-scope") => &["crates/ci-scope/Cargo.toml"],
+        Some("bash scripts/run-ci-scope.sh") => &["scripts/run-ci-scope.sh"],
+        _ => return Ok(None),
+    };
+    let Some(Ok(scope)) = model.scope_lists.get(path) else {
+        anyhow::bail!(
+            "could not read the scope declaration {path:?} for {}",
+            workflow.path
+        );
+    };
+    for required in [
+        workflow.path.as_str(),
+        path.as_str(),
+        "crates/ci-scope/src/lib.rs",
+        "crates/ci-scope/src/main.rs",
+    ]
+    .into_iter()
+    .chain(launcher_inputs.iter().copied())
+    {
+        anyhow::ensure!(
+            scope.covers(required),
+            "scope {path:?} does not cover {required:?}"
+        );
+    }
+    read_set(root, |file| Ok(scope.covers(file))).map(Some)
 }
 
 /// The gate's own code: the workflow file, plus every `scripts/*.sh` its text
@@ -297,7 +338,7 @@ pub fn inputs_for(root: &Path, model: &Model, context: &str) -> Result<Result<In
     // The `match` above established exactly one producer, but "established by
     // an earlier branch" is the reasoning that `[0]` panics on when someone
     // edits the branch. Ask for it.
-    let Some(&(wi, _)) = producers.first() else {
+    let Some(&(wi, ji)) = producers.first() else {
         return Ok(Err(Refusal::NoProducer {
             context: context.to_string(),
         }));
@@ -309,29 +350,34 @@ pub fn inputs_for(root: &Path, model: &Model, context: &str) -> Result<Result<In
         );
     };
 
-    let Some(filter) = filter_of(w) else {
-        return Ok(Err(Refusal::Unfiltered {
-            context: context.to_string(),
-            workflow: w.path.clone(),
-        }));
+    let read_set = match filter_of(w) {
+        Some(filter) if !filter.paths.is_empty() => {
+            read_set(root, |file| filter_includes(filter, file))?
+        }
+        Some(filter) if !filter.paths_ignore.is_empty() => {
+            return Ok(Err(Refusal::IgnoreOnly {
+                context: context.to_string(),
+                workflow: w.path.clone(),
+            }));
+        }
+        _ => {
+            let job = w
+                .jobs
+                .get(ji)
+                .with_context(|| format!("missing job index {ji} in {}", w.path))?;
+            let Some(reads) = decided_read_set(root, model, w, job)? else {
+                return Ok(Err(Refusal::Unfiltered {
+                    context: context.to_string(),
+                    workflow: w.path.clone(),
+                }));
+            };
+            reads
+        }
     };
-    if filter.paths.is_empty() {
-        return Ok(Err(if filter.paths_ignore.is_empty() {
-            Refusal::Unfiltered {
-                context: context.to_string(),
-                workflow: w.path.clone(),
-            }
-        } else {
-            Refusal::IgnoreOnly {
-                context: context.to_string(),
-                workflow: w.path.clone(),
-            }
-        }));
-    }
 
     Ok(Ok(Inputs {
         context: context.to_string(),
-        read_set: read_set(root, filter)?,
+        read_set,
         gate: gate_set(root, w)?,
         toolchain: toolchain(root)?,
     }))
