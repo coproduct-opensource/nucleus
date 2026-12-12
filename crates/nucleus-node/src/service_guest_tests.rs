@@ -306,10 +306,9 @@ async fn ingress_is_all_or_none() {
         ],
         restart: RestartPolicy::Never,
     };
-    let error = start_ingress(&plan, &uds)
-        .await
-        .err()
-        .expect("an occupied listener must reject the whole plan");
+    let Err(error) = start_ingress(&plan, &uds).await else {
+        panic!("an occupied listener must reject the whole plan");
+    };
     assert_eq!(error.kind(), std::io::ErrorKind::AddrInUse);
 }
 
