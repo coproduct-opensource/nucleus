@@ -23,7 +23,7 @@ use std::collections::HashMap;
 use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Map, Value};
 
 use crate::auth::AuthStrategy;
 use crate::auth::MtlsConfig;
@@ -217,7 +217,7 @@ impl ProxyClient {
         let mut headers = reqwest::header::HeaderMap::new();
         headers.insert(
             reqwest::header::CONTENT_TYPE,
-            "application/json".parse().unwrap(),
+            reqwest::header::HeaderValue::from_static("application/json"),
         );
 
         if let Some(auth) = &self.auth {
@@ -311,14 +311,16 @@ impl ProxyClient {
         directory: Option<&str>,
         max_results: Option<u32>,
     ) -> Result<GlobOutput, Error> {
-        let mut payload = serde_json::json!({"pattern": pattern});
+        let mut payload = Map::from_iter([("pattern".into(), Value::String(pattern.to_string()))]);
         if let Some(dir) = directory {
-            payload["directory"] = Value::String(dir.to_string());
+            payload.insert("directory".into(), Value::String(dir.to_string()));
         }
         if let Some(max) = max_results {
-            payload["max_results"] = Value::Number(max.into());
+            payload.insert("max_results".into(), Value::Number(max.into()));
         }
-        let data = self.request("POST", "/v1/glob", Some(&payload)).await?;
+        let data = self
+            .request("POST", "/v1/glob", Some(&Value::Object(payload)))
+            .await?;
         Ok(serde_json::from_value(data)?)
     }
 
@@ -332,23 +334,25 @@ impl ProxyClient {
         max_matches: Option<u32>,
         case_insensitive: Option<bool>,
     ) -> Result<GrepOutput, Error> {
-        let mut payload = serde_json::json!({"pattern": pattern});
+        let mut payload = Map::from_iter([("pattern".into(), Value::String(pattern.to_string()))]);
         if let Some(p) = path {
-            payload["path"] = Value::String(p.to_string());
+            payload.insert("path".into(), Value::String(p.to_string()));
         }
         if let Some(g) = file_glob {
-            payload["glob"] = Value::String(g.to_string());
+            payload.insert("glob".into(), Value::String(g.to_string()));
         }
         if let Some(c) = context_lines {
-            payload["context_lines"] = Value::Number(c.into());
+            payload.insert("context_lines".into(), Value::Number(c.into()));
         }
         if let Some(m) = max_matches {
-            payload["max_matches"] = Value::Number(m.into());
+            payload.insert("max_matches".into(), Value::Number(m.into()));
         }
         if let Some(i) = case_insensitive {
-            payload["case_insensitive"] = Value::Bool(i);
+            payload.insert("case_insensitive".into(), Value::Bool(i));
         }
-        let data = self.request("POST", "/v1/grep", Some(&payload)).await?;
+        let data = self
+            .request("POST", "/v1/grep", Some(&Value::Object(payload)))
+            .await?;
         Ok(serde_json::from_value(data)?)
     }
 
@@ -362,26 +366,28 @@ impl ProxyClient {
         headers: Option<&HashMap<String, String>>,
         body: Option<&str>,
     ) -> Result<Value, Error> {
-        let mut payload = serde_json::json!({"url": url});
+        let mut payload = Map::from_iter([("url".into(), Value::String(url.to_string()))]);
         if let Some(m) = method {
-            payload["method"] = Value::String(m.to_string());
+            payload.insert("method".into(), Value::String(m.to_string()));
         }
         if let Some(h) = headers {
-            payload["headers"] = serde_json::to_value(h)?;
+            payload.insert("headers".into(), serde_json::to_value(h)?);
         }
         if let Some(b) = body {
-            payload["body"] = Value::String(b.to_string());
+            payload.insert("body".into(), Value::String(b.to_string()));
         }
-        self.request("POST", "/v1/web_fetch", Some(&payload)).await
+        self.request("POST", "/v1/web_fetch", Some(&Value::Object(payload)))
+            .await
     }
 
     /// Search the web.
     pub async fn web_search(&self, query: &str, max_results: Option<u32>) -> Result<Value, Error> {
-        let mut payload = serde_json::json!({"query": query});
+        let mut payload = Map::from_iter([("query".into(), Value::String(query.to_string()))]);
         if let Some(max) = max_results {
-            payload["max_results"] = Value::Number(max.into());
+            payload.insert("max_results".into(), Value::Number(max.into()));
         }
-        self.request("POST", "/v1/web_search", Some(&payload)).await
+        self.request("POST", "/v1/web_search", Some(&Value::Object(payload)))
+            .await
     }
 
     // -- Approval --
@@ -394,17 +400,18 @@ impl ProxyClient {
         expires_at_unix: Option<u64>,
         nonce: Option<&str>,
     ) -> Result<Value, Error> {
-        let mut payload = serde_json::json!({
-            "operation": operation,
-            "count": count,
-        });
+        let mut payload = Map::from_iter([
+            ("operation".into(), Value::String(operation.to_string())),
+            ("count".into(), Value::Number(count.into())),
+        ]);
         if let Some(exp) = expires_at_unix {
-            payload["expires_at_unix"] = Value::Number(exp.into());
+            payload.insert("expires_at_unix".into(), Value::Number(exp.into()));
         }
         if let Some(n) = nonce {
-            payload["nonce"] = Value::String(n.to_string());
+            payload.insert("nonce".into(), Value::String(n.to_string()));
         }
-        self.request("POST", "/v1/approve", Some(&payload)).await
+        self.request("POST", "/v1/approve", Some(&Value::Object(payload)))
+            .await
     }
 
     // -- Pod management (orchestrator mode) --
@@ -629,6 +636,34 @@ mod tests {
         );
         let req: ReadRequest = serde_json::from_slice(&seen.body).expect("a wire ReadRequest");
         assert_eq!(req.path, "hello.txt");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn grep_preserves_explicit_values_and_omits_missing_options() {
+        let dir = tempfile::tempdir().expect("tempdir");
+        let socket = dir.path().join("workload.sock");
+        let listener = std::os::unix::net::UnixListener::bind(&socket).expect("bind");
+        let door = door_once(listener, r#"{"matches":[]}"#.into());
+        let url = ProxyEndpoint::unix(&socket).to_string();
+        let client = ProxyClient::new(&url, None, None).expect("a door client");
+
+        let result = client
+            .grep("needle", Some("notes"), None, Some(0), None, Some(false))
+            .await
+            .expect("grep over the door");
+        assert!(result.matches.is_empty());
+
+        let seen = door.join().expect("door thread");
+        assert!(seen.head.starts_with("post /v1/grep "));
+        assert!(seen.head.contains("content-type: application/json"));
+        let expected = serde_json::json!({
+            "pattern": "needle",
+            "path": "notes",
+            "context_lines": 0,
+            "case_insensitive": false,
+        });
+        assert_eq!(seen.body, serde_json::to_vec(&expected).expect("wire JSON"));
     }
 
     /// A credential handed to a door client is refused at construction, not
