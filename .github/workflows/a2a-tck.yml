@@ -94,6 +94,9 @@ jobs:
           path: a2a-tck
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          cache-dependency-glob: .github/workflows/a2a-tck.yml
       - name: Run the TCK (MUST level)
         id: tck
         continue-on-error: true

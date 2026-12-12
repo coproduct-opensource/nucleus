@@ -8,9 +8,8 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut config = tonic_prost_build::Config::new();
     config.protoc_executable(protoc);
 
-    let crates_root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .parent()
-        .unwrap();
+    // Cargo runs this script in the consuming crate, including on a cache hit.
+    let crates_root = std::path::Path::new("..");
 
     // nucleus-node service.
     let node_dir = crates_root.join("nucleus-node/proto");
