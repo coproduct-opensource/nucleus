@@ -2273,8 +2273,11 @@ measured_ms = 1
             .expect("workspace root");
         let committed = fs::read_to_string(root.join(PLAN)).unwrap();
         assert_eq!(
-            crate::gatehouse_pin::imported_digest(&committed).unwrap(),
-            CI_IMPORT
+            committed
+                .lines()
+                .filter(|line| line.starts_with("import "))
+                .collect::<Vec<_>>(),
+            [format!("import \"sha256:{CI_IMPORT}\" as ci")]
         );
     }
 }

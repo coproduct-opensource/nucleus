@@ -21,6 +21,7 @@ serde_json = { workspace = true }
 sha2 = { workspace = true }
 hex = { workspace = true }
 # TLS over a link (ADR 0015 E3): trusts only the bundle guest-init installed.
+nucleus-tls-provider = { path = "../nucleus-tls-provider" }
 rustls = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]

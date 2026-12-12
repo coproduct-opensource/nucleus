@@ -624,7 +624,7 @@ mod chaos {
         let csr_options = CsrOptions::new(identity.to_spiffe_uri());
         let cert_sign = csr_options.generate().unwrap();
 
-        // 1 second TTL
+        let before = chrono::Utc::now().timestamp();
         let cert = ca
             .sign_csr(
                 cert_sign.csr(),
@@ -635,14 +635,17 @@ mod chaos {
             .await
             .unwrap();
 
-        assert!(
-            !cert.is_expired(),
-            "Freshly issued cert should not be expired"
-        );
-
-        // After waiting, it should expire
-        tokio::time::sleep(Duration::from_secs(2)).await;
-        assert!(cert.is_expired(), "Cert should be expired after TTL");
+        // X.509 encodes whole seconds. A thread waking after issuance can
+        // already be in the next second even when signing took milliseconds.
+        let issued = cert.leaf().not_before().unwrap();
+        let after = chrono::Utc::now().timestamp();
+        assert!((before..=after).contains(&issued.timestamp()));
+        let expires = issued + chrono::Duration::seconds(1);
+        assert_eq!(cert.leaf().not_after().unwrap(), expires);
+        assert!(!cert.is_expired_at(issued));
+        assert!(!cert.is_expired_at(expires - chrono::Duration::nanoseconds(1)));
+        assert!(cert.is_expired_at(expires));
+        assert!(cert.is_expired_at(expires + chrono::Duration::seconds(1)));
     }
 
     /// Very long TTL should be handled
