@@ -281,6 +281,8 @@ fn affected_tests(root: &Path) -> Verdict {
             "default",
             "--retries",
             "0",
+            "--no-tests=pass",
+            "--ignore-default-filter",
             "--status-level",
             "fail",
             "--final-status-level",
