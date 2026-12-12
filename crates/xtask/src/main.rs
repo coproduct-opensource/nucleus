@@ -1078,15 +1078,23 @@ fn scripts() -> Result<()> {
     Ok(())
 }
 
-/// The workspace root = parent of this crate's manifest dir's parent
-/// (`crates/xtask` → `crates` → root).
+/// Prefer the workspace containing the invocation so a cached xtask binary
+/// can serve multiple checkouts. Keep the build checkout as a fallback for
+/// callers that invoke the binary from outside a workspace.
 fn repo_root() -> Result<std::path::PathBuf> {
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    manifest
-        .ancestors()
-        .nth(2)
-        .map(|p| p.to_path_buf())
-        .ok_or_else(|| anyhow::anyhow!("could not locate workspace root from {manifest:?}"))
+    let current = std::env::current_dir()?;
+    workspace_root_from(&current)
+        .or_else(|| workspace_root_from(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))))
+        .map(std::path::Path::to_path_buf)
+        .ok_or_else(|| anyhow::anyhow!("could not locate the Nucleus workspace from {current:?}"))
+}
+
+fn workspace_root_from(start: &std::path::Path) -> Option<&std::path::Path> {
+    start.ancestors().find(|dir| {
+        dir.join("Cargo.toml").is_file()
+            && dir.join("crates/xtask/Cargo.toml").is_file()
+            && dir.join("crates/nucleus/Cargo.toml").is_file()
+    })
 }
 
 fn collect_sh(root: &std::path::Path, dir: &std::path::Path, out: &mut Vec<String>) -> Result<()> {
@@ -1254,6 +1262,31 @@ fn rerun_plan_cmd() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn workspace_root_from_finds_the_checkout_containing_the_invocation() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = temp.path().join("first");
+        let second = temp.path().join("second");
+        for root in [&first, &second] {
+            for manifest in [
+                "Cargo.toml",
+                "crates/xtask/Cargo.toml",
+                "crates/nucleus/Cargo.toml",
+            ] {
+                let path = root.join(manifest);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, "").unwrap();
+            }
+        }
+
+        assert_eq!(super::workspace_root_from(&first), Some(first.as_path()));
+        assert_eq!(
+            super::workspace_root_from(&second.join("crates/nucleus")),
+            Some(second.as_path())
+        );
+        assert_eq!(super::workspace_root_from(temp.path()), None);
+    }
+
     #[test]
     fn the_inventory_does_not_descend_into_another_checkout() {
         // A git worktree carries a `.git` FILE, so the dot-dir rule misses it and the

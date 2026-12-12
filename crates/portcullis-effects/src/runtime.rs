@@ -371,6 +371,32 @@ pub const LIFTED_TO_TYPES: [(&str, &str); 3] = [
     ("ToolResponse", "ToolResponseOutput"),
 ];
 
+/// Successful payload from the authenticated node management API.
+/// The tags match the runtime HTTP response observation.
+pub struct NodeHttpResponse<T> {
+    payload: Labeled<T, labeled::Untrusted, labeled::Internal>,
+}
+
+impl<T> std::fmt::Debug for NodeHttpResponse<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NodeHttpResponse").finish_non_exhaustive()
+    }
+}
+
+impl<T> NodeHttpResponse<T> {
+    pub fn from_node_payload(payload: T) -> Self {
+        Self {
+            payload: Labeled::new(payload),
+        }
+    }
+
+    /// Release the value at the authorized workload response boundary. The caller
+    /// remains responsible for runtime flow observation.
+    pub fn into_workload_payload(self) -> T {
+        self.payload.into_inner()
+    }
+}
+
 /// Binary tool response at the authenticated artifact read boundary.
 /// Its label agrees with the intrinsic IFC label of `NodeKind::ToolResponse`.
 ///

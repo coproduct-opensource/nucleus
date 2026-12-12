@@ -125,18 +125,13 @@ jobs:
             if ! diff -q <(sed 's/^import PortcullisCoreCertChain\./import PortcullisCore./; s/^-- Filled from FunsExternal_Template.lean:.*$/-- This is a template file: rename it to "FunsExternal.lean" and fill the holes./' "$DST/$dst") "$SRC/$src" > /dev/null 2>&1; then
               echo "::warning::generated-certchain $dst drifted from the committed copy — building against the fresh canonical extraction"
             fi
-            sed 's/^import PortcullisCore\./import PortcullisCoreCertChain./; s/^-- This is a template file: rename it to "FunsExternal.lean" and fill the holes.$/-- Filled from FunsExternal_Template.lean: the one external, `Iter::fold`, stays an axiom (see CertChainMonotoneExtracted.lean)./' "$SRC/$src" > "$DST/$dst"
+            sed 's/^import PortcullisCore\./import PortcullisCoreCertChain./; s/^-- This is a template file: rename it to "FunsExternal.lean" and fill the holes.$/-- Filled from FunsExternal_Template.lean: the one external, '"\`Iter::fold\`"', stays an axiom (see CertChainMonotoneExtracted.lean)./' "$SRC/$src" > "$DST/$dst"
           done
           echo "generated-certchain/ canonicalized from the fresh extraction; theorem builds against it."
 
-      # Reuse the previous run's Lake output. Lake decides freshness by content-hash
-      # traces, not mtimes, so an older .lake is sound: what changed rebuilds, the
-      # rest replays. Saved from main only (a merge-group or PR cache is visible to
-      # that ref alone). A miss or a failed restore costs time, never a verdict.
-      # Mathlib is left out: `lake exe cache get` fetches its oleans every run, and
-      # its checkout plus build is ~8 GB, most of the repository's cache quota.
+      # Read compatible portcullis-core caches from main. Building the extra
+      # certificate targets is cheaper than saving another multi-GiB archive.
       - name: Restore Lake build output
-        id: lake-cache
         continue-on-error: true
         timeout-minutes: 10
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -183,21 +178,6 @@ jobs:
           build-args: >-
             PortcullisCoreCertChain
             CertChainMonotoneExtracted
-
-      # Only reached when the build above succeeded, so a failed build never
-      # becomes the next run's starting point.
-      - name: Save Lake build output
-        if: ${{ github.ref == 'refs/heads/main' && steps.lake-cache.outputs.cache-hit != 'true' }}
-        continue-on-error: true
-        timeout-minutes: 10
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            crates/portcullis-core/lean/.lake/*
-            !crates/portcullis-core/lean/.lake/packages
-            crates/portcullis-core/lean/.lake/packages/*
-            !crates/portcullis-core/lean/.lake/packages/mathlib
-          key: ${{ steps.lake-cache.outputs.cache-primary-key }}
 
       - name: Replay build messages for axiom-profile checks (extracted core + theorem)
         working-directory: crates/portcullis-core/lean

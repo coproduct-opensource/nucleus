@@ -17,8 +17,8 @@
 //! same construction the 2026 literature calls Denning-style IFC in Rust's type
 //! system, built here already.
 //!
-//! It is applied to **two** of the twenty-four kinds `NodeKind` distinguishes.
-//! The other twenty-two are tracked by `FlowTracker` at runtime. Runtime
+//! `LIFTED_TO_TYPES` records the distinct `NodeKind` variants lifted to types.
+//! The other kinds are tracked by `FlowTracker` at runtime. Runtime
 //! tracking is sound and it is also a check, which means it has to be reached:
 //! `nucleus-observed-lint` exists precisely because an ingest path can forget to
 //! call `observe`, and its own doc names the defect it was built from — `/v1/run`
@@ -57,7 +57,7 @@
 //!   would be worse than reporting none.
 
 use anyhow::{Result, bail};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::scorecard::{Census, Family};
 
@@ -127,13 +127,25 @@ pub fn lifts(src: &str) -> Vec<(String, String)> {
 ///
 /// The anti-over-claim check: a registry row naming a type that does not label
 /// its data would otherwise buy a point for nothing.
-pub fn labels_its_data(src: &str, ty: &str) -> bool {
-    let Some(i) = src.find(&format!("pub struct {ty} {{")) else {
-        return false;
-    };
-    let body = &src[i..];
-    let end = body.find("\n}").map_or(body.len(), |j| j);
-    body[..end].contains("Labeled<")
+fn labels_its_data(file: &syn::File, ty: &str) -> bool {
+    file.items.iter().any(|item| {
+        let syn::Item::Struct(item) = item else {
+            return false;
+        };
+        item.ident == ty
+            && matches!(item.vis, syn::Visibility::Public(_))
+            && item.fields.iter().any(|field| {
+                let syn::Type::Path(path) = &field.ty else {
+                    return false;
+                };
+                path.path.segments.last().is_some_and(|segment| {
+                    segment.ident == "Labeled"
+                        && matches!(&segment.arguments, syn::PathArguments::AngleBracketed(args)
+                            if args.args.len() == 3
+                                && args.args.iter().all(|arg| matches!(arg, syn::GenericArgument::Type(_))))
+                })
+            })
+    })
 }
 
 pub struct Typed;
@@ -163,7 +175,9 @@ impl Family for Typed {
             );
         }
 
-        let mut discharged = 0usize;
+        let runtime_ast = syn::parse_file(runtime)
+            .map_err(|error| anyhow::anyhow!("cannot parse {RUNTIME}: {error}"))?;
+        let mut discharged = BTreeSet::new();
         for (kind, ty) in lifts(runtime) {
             if !kinds.contains(&kind) {
                 bail!(
@@ -171,18 +185,20 @@ impl Family for Typed {
                      discharges an obligation that does not exist."
                 );
             }
-            if !labels_its_data(runtime, &ty) {
+            if !labels_its_data(&runtime_ast, &ty) {
                 bail!(
                     "LIFTED_TO_TYPES says {ty} lifts NodeKind::{kind}, but {ty} carries no \
                      `Labeled<` field. A row cannot buy a point without the type behind it."
                 );
             }
-            discharged += 1;
+            if let Some(kind) = discharged.replace(kind) {
+                bail!("NodeKind::{kind} appears twice in LIFTED_TO_TYPES");
+            }
         }
 
         Ok(Census {
             population: kinds.len(),
-            discharged,
+            discharged: discharged.len(),
             // A kind is in the enum or it is not. There is no shape-without-
             // declaration here, and a guess would be worse than nothing.
             undeclared: 0,
@@ -229,9 +245,24 @@ mod tests {
     #[test]
     fn a_type_without_a_labeled_field_does_not_discharge() {
         let src = "pub struct Bare {\n    data: Vec<u8>,\n}\n";
-        assert!(!labels_its_data(src, "Bare"));
+        assert!(!labels_its_data(&syn::parse_file(src).unwrap(), "Bare"));
         let ok = "pub struct Tagged {\n    data: Labeled<Vec<u8>, Trusted, Internal>,\n}\n";
-        assert!(labels_its_data(ok, "Tagged"));
+        assert!(labels_its_data(&syn::parse_file(ok).unwrap(), "Tagged"));
+    }
+
+    #[test]
+    fn only_a_direct_labeled_field_counts() {
+        let ast = syn::parse_file(
+            r#"
+            pub struct CommentOnly { data: Vec<u8> /* Labeled<Vec<u8>, Trusted, Internal> */ }
+            pub struct Phantom { data: PhantomData<Labeled<Vec<u8>, Trusted, Internal>> }
+            pub struct Qualified { data: labels::Labeled<Vec<u8>, Trusted, Internal> }
+        "#,
+        )
+        .unwrap();
+        assert!(!labels_its_data(&ast, "CommentOnly"));
+        assert!(!labels_its_data(&ast, "Phantom"));
+        assert!(labels_its_data(&ast, "Qualified"));
     }
 
     fn corpus(flow: &str, runtime: &str) -> BTreeMap<String, String> {
@@ -248,6 +279,28 @@ mod tests {
         assert_eq!(c.population, 3);
         assert_eq!(c.discharged, 1);
         assert_eq!(c.undeclared, 0);
+    }
+
+    #[test]
+    fn each_kind_can_discharge_only_one_obligation() {
+        let runtime = r#"pub const LIFTED_TO_TYPES: [(&str, &str); 2] = [
+    ("WebContent", "FetchOutput"),
+    ("WebContent", "AlternateOutput"),
+];
+pub struct FetchOutput {
+    data: Labeled<Vec<u8>, Adversarial, Public>,
+}
+pub struct AlternateOutput {
+    data: Labeled<String, Adversarial, Public>,
+}
+"#;
+        let err = Typed
+            .census(&corpus(ENUM, runtime))
+            .expect_err("duplicate kind");
+        assert!(
+            err.to_string().contains("WebContent appears twice"),
+            "{err}"
+        );
     }
 
     #[test]

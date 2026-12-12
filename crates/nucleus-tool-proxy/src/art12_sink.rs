@@ -403,7 +403,10 @@ pub(crate) struct Art12Sink {
 }
 
 impl Art12Sink {
-    #[allow(clippy::too_many_arguments)] // one constructor, one place to assemble the chain
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "one constructor assembles the complete audit chain"
+    )]
     pub(crate) fn new(
         inner: Arc<dyn VerdictSink>,
         log: Arc<Art12Log>,

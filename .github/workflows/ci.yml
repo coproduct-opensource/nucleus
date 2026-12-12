@@ -10,11 +10,9 @@ on:
   merge_group:
 
 concurrency:
-  # Supersede a PR's older in-flight runs; NEVER cancel anything else.
-  # cancel-in-progress is scoped to pull_request on purpose: cancelling a
-  # merge_group run would abort a queue entry mid-flight, and cancelling a
-  # push to main would drop the signal for a commit that already landed.
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  # Revisions of one PR share a group. Each main push and merge-group run
+  # gets its own slot so a newer arrival cannot replace a pending verdict.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -57,9 +55,6 @@ jobs:
             # it is the same reasoning as a PR diff, against the queue's own base. Missing refs
             # fail this required detector rather than silently widening or skipping.
             changed="$(git diff --name-only "${MERGE_BASE:?missing merge-group base}" "${MERGE_HEAD:?missing merge-group head}")"
-            if printf '%s\n' "$changed" | grep -qE '^Cargo\.toml$|^Cargo\.lock$|^\.github/'; then
-              all=true
-            fi
           elif [ "$EVENT_NAME" = "push" ]; then
             all=true
           else
@@ -71,9 +66,10 @@ jobs:
             # vacating.
             git fetch origin "$BASE"
             changed="$(git diff --name-only "origin/$BASE...HEAD")"
-            if printf '%s\n' "$changed" | grep -qE '^Cargo\.toml$|^Cargo\.lock$|^\.github/'; then
-              all=true
-            fi
+          fi
+
+          if grep -qE '^Cargo\.toml$|^Cargo\.lock$|^\.github/' <<<"$changed"; then
+            all=true
           fi
 
           crates=""
@@ -133,7 +129,7 @@ jobs:
           components: rustfmt
           cache: false
       - name: cargo fmt
-        run: cargo fmt --all -- --check
+        run: cargo fmt-check
 
   # ── The grep-only gates, ONCE per pod ─────────────────────────────────────
   #
@@ -359,7 +355,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
           components: rustc-dev
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-shared-key: ci-spec
+          cache-save-if: 'false'
           cache-on-failure: false
       - name: Check compiled mirror eligibility on a populated fixture
         run: cargo test --locked -p xtask --bin xtask proof_obligations::tests::cli_checks_the_resolved_mirror_in_its_cargo_target -- --exact --ignored
@@ -703,9 +700,10 @@ jobs:
   # skipped by scoping passes (nothing it covers changed on this PR); a job
   # that was skipped as a whole passes (docs-only PR / draft — same as before);
   # a job that failed before reaching its steps fails EVERY context it carries.
+  # The workspace reports run a shell verdict from job outputs and fit the small runner.
   test:
     name: Tests
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
@@ -721,7 +719,7 @@ jobs:
 
   doctests:
     name: Doctests
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
@@ -736,7 +734,7 @@ jobs:
 
   owasp-gauntlet:
     name: OWASP LLM Security Gauntlet
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
@@ -751,7 +749,7 @@ jobs:
 
   policy-kernel-parity:
     name: Policy-kernel model↔Rust parity (K4)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
@@ -920,10 +918,11 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.ref }}
         run: |
-          if git diff --name-only "origin/$BASE...HEAD" | grep -q '^examples/a2a-server/'; then
-            echo "examples/a2a-server changed — running"; echo "run=true" >> "$GITHUB_OUTPUT"
-          else
+          # Only a successful, empty diff proves the example is unchanged.
+          if git diff --quiet "origin/$BASE...HEAD" -- examples/a2a-server/; then
             echo "A2A example not affected by this pull request"; echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "examples/a2a-server changed or diff unavailable — running"; echo "run=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         if: ${{ steps.skip.outcome == 'skipped' || steps.skip.outputs.run == 'true' }}
@@ -995,7 +994,20 @@ jobs:
           cache-on-failure: false
       - name: Install musl-gcc (hosted x86 only)
         if: ${{ steps.skip.outcome == 'skipped' && runner.environment == 'github-hosted' }}
-        run: sudo apt-get update && sudo apt-get install -y musl-tools
+        shell: bash
+        run: |
+          if command -v x86_64-linux-musl-gcc >/dev/null; then
+            exit 0
+          fi
+          # The runner image also configures third-party feeds. musl-tools and
+          # its dependencies come from Ubuntu's signed package archive.
+          ubuntu_sources=(
+            -o Dir::Etc::sourcelist=/etc/apt/sources.list.d/ubuntu.sources
+            -o Dir::Etc::sourceparts=-
+          )
+          sudo apt-get "${ubuntu_sources[@]}" update --error-on=any
+          sudo apt-get "${ubuntu_sources[@]}" install --no-install-recommends -y musl-tools
+          command -v x86_64-linux-musl-gcc
       - name: Ensure musl target (cache-safe)
         if: ${{ steps.skip.outcome == 'skipped' }}
         # setup-rust-toolchain's `targets:` is skipped on a toolchain cache hit,

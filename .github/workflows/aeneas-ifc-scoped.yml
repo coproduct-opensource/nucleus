@@ -45,6 +45,7 @@ on:
       - "crates/portcullis-core/lean/**"
       - ".github/workflows/aeneas-ifc-scoped.yml"
       - ".github/actions/setup-aeneas/action.yml"
+      - ".github/actions/hydrate-mathlib/action.yml"
   pull_request:
     paths:
       # C8 "re-checked on every change": the proof's production domain is the
@@ -57,6 +58,7 @@ on:
       - "crates/portcullis-core/lean/**"
       - ".github/workflows/aeneas-ifc-scoped.yml"
       - ".github/actions/setup-aeneas/action.yml"
+      - ".github/actions/hydrate-mathlib/action.yml"
   merge_group:
   workflow_dispatch:
 
@@ -115,7 +117,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.merge_group.base_sha }}
           HEAD: ${{ github.event.merge_group.head_sha }}
-          PATTERN: '^\.github/actions/setup\-aeneas/action\.yml$|^\.github/workflows/aeneas\-ifc\-scoped\.yml$|^crates/nucleus\-ifc\-kernel/|^crates/portcullis\-core/lean/'
+          PATTERN: '^\.github/actions/hydrate\-mathlib/action\.yml$|^\.github/actions/setup\-aeneas/action\.yml$|^\.github/workflows/aeneas\-ifc\-scoped\.yml$|^crates/nucleus\-ifc\-kernel/|^crates/portcullis\-core/lean/'
         run: |
           set -euo pipefail
           if [ "$EVENT" != "merge_group" ]; then
@@ -449,6 +451,12 @@ jobs:
             lake-v1-portcullis-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/portcullis-core/lean/lean-toolchain', 'crates/portcullis-core/lean/lake-manifest.json', 'crates/portcullis-core/lean/lakefile.lean') }}-
 
       # --- Build the theorem + capture the REAL axiom set ---
+      - name: Hydrate Mathlib artifacts
+        if: needs.scope.outputs.relevant == 'true'
+        uses: ./.github/actions/hydrate-mathlib
+        with:
+          package: crates/portcullis-core/lean
+
       - name: Build Lean project with cached artifacts
         if: needs.scope.outputs.relevant == 'true'
         uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
@@ -460,7 +468,7 @@ jobs:
           build: "true"
           test: "false"
           lint: "false"
-          use-mathlib-cache: "true"
+          use-mathlib-cache: "false"
           use-github-cache: "false"
           build-args: >-
             PortcullisCoreIFC
