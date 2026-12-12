@@ -39,4 +39,5 @@
 # guarded must lower this number in the same change, or the ratchet stops ratcheting.
 # 2026-10-05: 44 -> 43. The quickstart guest receipt marker step was replaced
 # by `cargo xtask host-evidence-live`; its unguarded shell pipelines are gone.
-UNGUARDED=41
+# The changed-crate scope detector now checks the complete diff.
+UNGUARDED=40

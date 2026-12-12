@@ -131,7 +131,7 @@ population_floor = 211
 # CommandLattice, BudgetLattice and TimeLattice have never had associativity or
 # absorption checked -- so it is its own commit. This number rises when that
 # lands.
-floor_bp = 3956
+floor_bp = 4280
 floor_set = "measurement"
 population_floor = 278
 
@@ -689,7 +689,8 @@ population_floor = 23
 # with the code they excused (155 -> 153). As with #3419, the ratio rises because the
 # denominator shrank, not because anything was discharged; pinned at the measurement.
 # 50/153 = 32.67%.
-floor_bp = 3311
+# Three audit constructor waivers now expire when their lint stops firing.
+floor_bp = 3506
 floor_set = "measurement"
 population_floor = 154
 
