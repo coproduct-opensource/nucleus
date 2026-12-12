@@ -14,6 +14,7 @@ concurrency:
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # The main-only ratchet-down job seeds dependencies for both measurements.
   check:
     name: Check clippy ceiling
     runs-on: ubuntu-24.04
@@ -24,7 +25,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
           components: clippy
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-shared-key: ratchet-down
+          cache-save-if: 'false'
           cache-on-failure: false
       - name: Check clippy ratchet
         run: scripts/check-clippy-ratchet.sh --strict
@@ -49,7 +51,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
           components: clippy
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-shared-key: ratchet-down
+          cache-save-if: 'false'
           cache-on-failure: false
       - name: RED on a ceiling below actual, GREEN when restored
         run: |
@@ -126,6 +129,7 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
           components: clippy
+          cache-shared-key: ratchet-down
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
 

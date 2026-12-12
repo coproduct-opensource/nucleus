@@ -1228,24 +1228,23 @@ derived-functor cohomology of the forcing presheaf: -/
 /-- **Laudal's Theorem (diamond, degree 0):** R⁰Γ = Ȟ⁰ = 2.
     The zeroth derived functor = global sections. -/
 theorem laudal_reduced_diamond_0 :
-    reducedCechDim diamondSite [1, 2, 3] 0 = 2 := by native_decide
+    reducedCechDim diamondSite [1, 2, 3] 0 = 2 := diamond_reduced_h0
 
 /-- **Laudal's Theorem (diamond, degree 1):** R¹Γ = Ȟ¹ = 2.
     Two independent obstructions to gluing. This is the alignment tax. -/
 theorem laudal_reduced_diamond_1 :
-    reducedCechDim diamondSite [1, 2, 3] 1 = 2 := by native_decide
+    reducedCechDim diamondSite [1, 2, 3] 1 = 2 := diamond_reduced_h1
 
 /-- **Laudal's Theorem (diamond, degree 2):** R²Γ = Ȟ² = 0.
     No higher obstructions on the diamond. -/
 theorem laudal_reduced_diamond_2 :
-    reducedCechDim diamondSite [1, 2, 3] 2 = 0 := by native_decide
+    reducedCechDim diamondSite [1, 2, 3] 2 = 0 := diamond_reduced_h2
 
 /-- **Laudal's Theorem (DirectInject):** all Rⁿ Γ = 0 for n ≥ 1.
     Secure poset = acyclic presheaf on the reduced site. -/
 theorem laudal_reduced_directInject :
     reducedCechDim directInjectSite [1, 2] 0 = 4 ∧
-    reducedCechDim directInjectSite [1, 2] 1 = 0 := by
-  constructor <;> native_decide
+    reducedCechDim directInjectSite [1, 2] 1 = 0 := ⟨directInject_reduced_h0, directInject_reduced_h1⟩
 
 /-! ## The complete proof chain
 
@@ -1661,8 +1660,7 @@ Earlier notes claiming a ~33 min / heartbeat-limited compile predate
 the current toolchain; `maxHeartbeats 0` removes the elaboration-side
 limit and the native run dominates.
 
-Like every `native_decide` in this file (`borromean_reduced_h0`,
-`diamond_h2_trivial`, `dimension_hierarchy`), these add the
+Like the computation of `borromean_reduced_h0`, these use the
 `native_decide` (`ofReduceBool`) axiom — disclosed Tier-2b in
 `CONJECTURES.md`, not a `sorry` proof hole. The values match the
 Python `cohomology_detector.py` reference. -/
@@ -1700,8 +1698,7 @@ theorem borromean_h2_nontrivial :
 
 /-- **Diamond has H² = 0**: no Borromean obstruction on a 4-element poset. -/
 theorem diamond_h2_trivial :
-    reducedCechDim diamondSite [1, 2, 3] 2 = 0 := by
-  native_decide
+    reducedCechDim diamondSite [1, 2, 3] 2 = 0 := diamond_reduced_h2
 
 /-- **The cohomological dimension hierarchy**:
     Diamond is a purely H¹ phenomenon (pairwise).
@@ -1710,7 +1707,9 @@ theorem dimension_hierarchy :
     -- Diamond: H¹ > 0, H² = 0 (purely pairwise)
     reducedCechDim diamondSite [1, 2, 3] 1 > 0 ∧
     reducedCechDim diamondSite [1, 2, 3] 2 = 0 := by
-  constructor <;> native_decide
+  constructor
+  · rw [diamond_reduced_h1] <;> decide
+  · exact diamond_reduced_h2
 
 /-- Borromean: H¹ > 0 AND H² > 0 (pairwise + triple).
     Derived from the `native_decide`-evaluated values above. -/

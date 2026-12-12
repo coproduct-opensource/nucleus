@@ -21,6 +21,8 @@ use crate::invariants::finding;
 use crate::model::Model;
 use crate::{Finding, Severity};
 
+const GITHUB_ACTIONS_APP_ID: u64 = 15368;
+
 /// What `GET /branches/{branch}/protection` says about required checks.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct LiveProtection {
@@ -190,10 +192,18 @@ pub fn parity(m: &Model, live: &LiveProtection, queue: Option<&LiveQueue>) -> Ve
                  or, if it was retired on purpose, remove it from the ledger with a dated note and \
                  lower the pin",
             ));
+            continue;
         }
-    }
-    for (c, app) in &m.ledger.app_contexts {
-        if live.contexts.contains(c) && live.apps.get(c) != Some(app) {
+
+        // Bare ledger entries name workflow jobs. An explicit @app binding
+        // identifies the producer for an external check.
+        let app = m
+            .ledger
+            .app_contexts
+            .get(c)
+            .copied()
+            .unwrap_or(GITHUB_ACTIONS_APP_ID);
+        if live.apps.get(c).copied() != Some(app) {
             out.push(finding(
                 "CI-LP-APP",
                 Severity::Critical,
@@ -201,9 +211,7 @@ pub fn parity(m: &Model, live: &LiveProtection, queue: Option<&LiveQueue>) -> Ve
                 0,
                 c,
                 format!(
-                    "the ledger says app {app} produces this context but branch protection binds \
-                     it to {:?}: any check run with this name could satisfy it, including one a \
-                     workflow writes",
+                    "required context {c} expects app {app}; branch protection reports {:?}",
                     live.apps.get(c)
                 ),
                 "bind the context to the app id in branch protection (`checks: [{context, app_id}]`)",

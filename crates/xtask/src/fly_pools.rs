@@ -67,19 +67,9 @@ pub fn pools_json(manager_toml: &str) -> Result<String> {
     bail!("{MANAGER_TOML}: no POOLS assignment")
 }
 
-/// Runner variables with a dedicated hardware requirement. The retired Linux pools have no
-/// variable routes. A typo or reintroduction of a retired label must fail this check.
-const RUNNER_VARS: &[(&str, &str)] = &[(
-    "ARM64_METAL_RUNNER",
-    "arm64 with KVM and vsock, provisioned per-fork",
-)];
-
-/// Self-hosted labels a `runs-on:` may name as a LITERAL without a pool declaring them. Listed
-/// rather than omitted, each with the reason, and shrink-only.
-const OUTSIDE_LABELS: &[(&str, &str)] = &[(
-    "nucleus-k3s",
-    "runner-smoke.yml's default target: a k3s runner the smoke test provisions for itself",
-)];
+/// No CI jobs currently route through repository variables. Any new route
+/// needs an explicit entry with its hardware requirement.
+const RUNNER_VARS: &[(&str, &str)] = &[];
 
 /// GitHub-hosted label families. A `runs-on:` naming one of these needs no pool.
 const HOSTED_PREFIXES: &[&str] = &["ubuntu-", "macos-", "windows-", "self-hosted"];
@@ -96,8 +86,7 @@ struct Site {
 /// the job that owns it.
 ///
 /// The `if:` matters and collecting it is the point: an expression that can evaluate to the empty
-/// string is only safe when something refuses the empty case, and in this repository exactly one
-/// site relies on that.
+/// string needs a guard that refuses the empty case.
 fn runs_on_sites(root: &Path) -> Result<Vec<Site>> {
     let mut out = Vec::new();
     let dir = root.join(".github/workflows");
@@ -282,7 +271,7 @@ fn routing(root: &Path, pools: &[ci_fly_runner::PoolSpec]) -> Result<()> {
         }
 
         for l in &lits {
-            if is_hosted(l) || OUTSIDE_LABELS.iter().any(|(n, _)| n == l) {
+            if is_hosted(l) {
                 continue;
             }
             if pools.iter().any(|p| p.label == *l) {
@@ -290,7 +279,7 @@ fn routing(root: &Path, pools: &[ci_fly_runner::PoolSpec]) -> Result<()> {
             }
             println!(
                 "  FAIL  {}:{} can route to the literal label {l:?}, which is not a GitHub-hosted \
-                 family, not a label {MANAGER_TOML} declares, and not a listed exception.",
+                 family or a label {MANAGER_TOML} declares.",
                 s.file, s.line
             );
             failures += 1;
@@ -303,11 +292,10 @@ fn routing(root: &Path, pools: &[ci_fly_runner::PoolSpec]) -> Result<()> {
         );
     }
     println!(
-        "ok: {} `runs-on:` site(s), all routable — {} hardware variable(s), {} guarded against an unset variable, {} listed exception(s)",
+        "ok: {} `runs-on:` site(s), all routable — {} hardware variable(s), {} guarded against an unset variable",
         sites.len(),
         RUNNER_VARS.len(),
-        guarded,
-        OUTSIDE_LABELS.len()
+        guarded
     );
     Ok(())
 }
@@ -674,10 +662,7 @@ mod tests {
         assert_eq!(sites[0].expr, "${{ vars.CI_RUNNER || 'ubuntu-latest' }}");
     }
 
-    /// Exactly one site in this repository routes at a variable with no literal fallback, and it
-    /// is safe only because an `if:` refuses the unset case. If that pairing is ever broken the
-    /// gate must be the thing that notices, so this pins that the guard is FOUND, not just that
-    /// the gate passes.
+    /// Each route with no literal fallback needs a guard for its own variable.
     #[test]
     fn the_unfallbacked_site_is_guarded_by_its_own_variable() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

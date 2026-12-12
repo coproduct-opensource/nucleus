@@ -1422,7 +1422,7 @@ mod tests {
         assert_eq!(
             probes.len(),
             // The hosted cutover retires six probes exclusive to the private plan workflows.
-            // The plugin SDK floor adds one probe.
+            // The plugin dependency floor adds one probe.
             62,
             "the probe count is part of the accounting line"
         );

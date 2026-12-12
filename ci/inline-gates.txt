@@ -144,7 +144,7 @@ portcullis-core-proven-lean.yml::portcullis-core-proven-lean::Proof-hole scan (n
 portcullis-core-proven-lean.yml::portcullis-core-proven-lean::Per-theorem axiom audit (every declaration under every proven-tier root) | UNCOVERED: no falsifier yet
 quickstart-boot.yml::pins-resolve::Kernels must resolve and match their baked digest | UNCOVERED: no falsifier yet
 quickstart-boot.yml::pins-resolve::Release assets — missing is an error, unpublished is a notice | UNCOVERED: no falsifier yet
-quickstart-boot.yml::boot-a-real-pod-aarch64::This runner must be arm64 with KVM and vsock | UNCOVERED: no falsifier yet
+quickstart-boot.yml::native-arm64::Run native host and pod spec tests | UNCOVERED: no falsifier yet
 quickstart-boot.yml::boot-a-real-pod::This runner must actually have KVM | UNCOVERED: no falsifier yet
 quickstart-boot.yml::boot-a-real-pod::Build the guest rootfs | UNCOVERED: no falsifier yet
 quickstart-boot.yml::boot-a-real-pod::The in-guest posture probe actually ran (presence, not just verdict) | UNCOVERED: no falsifier yet
@@ -164,3 +164,4 @@ trust-registry.yml::enrollment-gate::Determine the single claimed domain | UNCOV
 trust-registry.yml::enrollment-gate::Request OIDC proof-of-control token | UNCOVERED: no falsifier yet
 uniform-primitive-lean.yml::uniform-primitive-lean::Reject sorry / admit (the spine must stay sorry-free) | UNCOVERED: no falsifier yet
 uniform-primitive-lean.yml::uniform-primitive-lean::Axiom ratchet (layer-bridge count = distance-to-done; may only drop) | UNCOVERED: no falsifier yet
+ci.yml::text-gates::Outcomes | ci/test-text-gate-verdict.rb injects a missing or unsuccessful outcome for each gate
