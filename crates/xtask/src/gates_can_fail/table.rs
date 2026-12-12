@@ -217,10 +217,10 @@ pub fn probes() -> Vec<Probe> {
             perturb: pert!(perturb_unported_shell_gate),
         },
         Probe {
-            family: xtask("fly-pools"),
-            target: "ci/fly-runner/manager.toml",
-            desc: "the committed POOLS default the manager refuses",
-            perturb: pert!(perturb_fly_pool_volumes),
+            family: xtask("runner-routes"),
+            target: ".github/workflows/audit.yml",
+            desc: "a job routed at a retired Fly runner",
+            perturb: pert!(perturb_runs_on_retired_pool),
         },
         Probe {
             family: xtask("pipefail"),
@@ -266,7 +266,7 @@ pub fn probes() -> Vec<Probe> {
         },
         // An unroutable job looks exactly like a busy pool: "waiting" is the normal state.
         Probe {
-            family: xtask("fly-pools"),
+            family: xtask("runner-routes"),
             target: ".github/workflows/audit.yml",
             desc: "a job routed at a runner variable nobody declared",
             perturb: pert!(perturb_runs_on_undeclared_var),

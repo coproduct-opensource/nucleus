@@ -276,9 +276,8 @@ enum Command {
         #[arg(long, requires = "fix")]
         push: Option<String>,
     },
-    /// The committed `POOLS` default in ci/fly-runner/manager.toml must be a
-    /// configuration the manager accepts, checked with the manager's own validator.
-    FlyPools,
+    /// Check runner labels and declared hardware exceptions in live CI.
+    RunnerRoutes,
     /// A workflow step that runs `git push` must carry its own credential, rather than
     /// the one `actions/checkout` left behind — that one is wired with `includeIf.gitdir`
     /// and depends on the runner's filesystem layout. Decided from the workflows alone.
@@ -666,7 +665,6 @@ mod econ_boundary;
 mod egress_census;
 mod escape_lane;
 mod exemplar_scoreboard;
-mod fly_pools;
 mod gate_budget;
 mod gates_can_fail;
 mod guest_kernel_mirror;
@@ -698,6 +696,7 @@ mod proof_obligations;
 mod push_auth;
 mod release_reference;
 mod rerun_plan;
+mod runner_routes;
 mod schedule_liveness;
 mod scoreboard;
 mod scorecard;
@@ -868,7 +867,7 @@ fn main() -> Result<()> {
             Ok(())
         }
         Command::AgentBuilder { action } => agent_builder::run(action),
-        Command::FlyPools => fly_pools::check(&std::env::current_dir()?),
+        Command::RunnerRoutes => runner_routes::check(&repo_root()?),
         Command::PushAuth => push_auth::check(&std::env::current_dir()?),
         Command::CoverageFloor => coverage_floor::check(&std::env::current_dir()?),
         Command::GateBudget => gate_budget::check(&std::env::current_dir()?),
