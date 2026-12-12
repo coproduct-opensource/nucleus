@@ -4,7 +4,10 @@ use super::*;
 fn discovers_every_visible_ancestor_and_respects_mount_root() {
     let paths = cgroup_paths(
         "0::/system.slice/node.service\n",
-        "24 20 0:22 / /sys/fs/cgroup rw - cgroup2 cgroup rw\n",
+        concat!(
+            "23 20 0:21 / - cgroup2 cgroup rw\n",
+            "24 20 0:22 / /sys/fs/cgroup rw - cgroup2 cgroup rw\n"
+        ),
     )
     .unwrap();
     assert_eq!(
