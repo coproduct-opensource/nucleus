@@ -1,0 +1,18 @@
+# Inputs to the rubric Lean proof, axiom audit, and kernel replay.
+.github/workflows/rubric-lean.yml
+.github/workflows/rubric-lean-noop.yml
+ci/scope/rubric-lean.paths
+crates/nucleus-rubric/lean/**
+crates/ci-scope/**
+crates/xtask/src/lean_action_builds.rs
+crates/xtask/src/lean_axiom_audit/**
+crates/xtask/src/lean_replay/**
+crates/xtask/src/lean_tier.rs
+crates/xtask/src/main.rs
+scripts/check-lean-external-state.py
+scripts/lean-axiom-audit.sh
+scripts/run-ci-scope.sh
+Cargo.toml
+Cargo.lock
+rust-toolchain.toml
+.cargo/**
