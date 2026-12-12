@@ -186,7 +186,7 @@ theorem den_cons (e : Exp A T) (a : Atom) (q : A) (a' : Atom) (w : List (A × At
               cases l1 with
               | nil =>
                   rw [List.nil_append] at hl'
-                  simpa using ih q a' w (by simpa using hl')
+                  simpa [lastAtom] using ih q a' w (by simpa using hl')
               | cons hd tl =>
                   obtain ⟨rfl, htl⟩ : hd = (q, a') ∧ tl ++ rest = w := by
                     simpa [List.cons_append] using hl'

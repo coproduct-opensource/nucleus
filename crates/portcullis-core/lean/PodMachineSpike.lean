@@ -32,6 +32,7 @@
 import PortcullisCoreIdentity.Types
 import PortcullisCoreIdentity.Funs
 import IdentityMaterialNoninterferenceExtracted
+import ConfidentialityOracleMirror
 
 open Aeneas Aeneas.Std Result
 
@@ -49,17 +50,18 @@ monad and are total (never `fail`/`div`; see the `*_never_fails` theorems in
 the machine can branch on. -/
 
 /-- The shipped delivery decision: may this material be delivered to the
-    workload? Consults the extracted `identity_reaches_workload` — the universal-
-    contract idiom (the semantics is defined OVER the shipped oracle). -/
+    workload? The mirror below is proved equal to the shipped decision for every material. -/
 def deliverable (m : Material) : Bool :=
-  match extracted.identity.identity_reaches_workload m with
-  | .ok b => b
-  | _ => false
+  ConfidentialityOracleMirror.mirrorMayDeliver m .Workload
 
-/-- Classification: is this material `Secret`? Reads the extracted `mat_label`. -/
+theorem deliverable_faithful (m : Material) :
+    ok (deliverable m) = extracted.identity.identity_reaches_workload m :=
+  ConfidentialityOracleMirror.reaches_is_a_flow_faithful m
+
+/-- Classify the material using the proved mirror of the extracted label. -/
 def isSecret (m : Material) : Bool :=
-  match extracted.identity.mat_label m with
-  | .ok .Secret => true
+  match ConfidentialityOracleMirror.mirrorMatLabel m with
+  | .Secret => true
   | _ => false
 
 /-! ## The machine (a coarse-grained monitor LTS)
@@ -155,16 +157,16 @@ theorem deliverable_excludes_secret (m : Material) :
     | false => exact absurd hs hsec
   have hmat : extracted.identity.mat_label m
       = ok extracted.ifc_confidentiality.ConfLevel.Secret := by
+    rw [← ConfidentialityOracleMirror.mat_label_faithful]
     unfold isSecret at hlab
     split at hlab
-    · assumption
+    · congr 1
     · simp at hlab
   -- the extracted theorem: Secret ⇒ not delivered
   have hzero := IdentityMaterialNoninterference.identity_material_never_reaches_the_workload m hmat
   -- but hd says it IS delivered
-  unfold deliverable at hd
-  rw [hzero] at hd
-  simp at hd
+  rw [← deliverable_faithful, Result.ok.injEq] at hzero
+  simp [hzero] at hd
 
 /-! ## Noninterference (the two-run payoff)
 

@@ -56,6 +56,13 @@ def mirrorReachesWorkload : Material → Bool
     remaining refinement-equal to the decision that actually ships. -/
 theorem mirror_faithful (m : Material) :
     ok (mirrorReachesWorkload m) = extracted.identity.identity_reaches_workload m := by
-  cases m <;> rfl
+  cases m <;>
+    simp only [extracted.identity.identity_reaches_workload,
+      extracted.identity.ident_may_deliver,
+      extracted.identity.mat_label,
+      extracted.identity.principal_ceiling,
+      extracted.ifc_confidentiality.cflows_to,
+      extracted.ifc_confidentiality.crank,
+      bind_ok] <;> rfl
 
 end IdentityOracleMirror

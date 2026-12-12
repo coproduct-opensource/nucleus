@@ -1081,7 +1081,7 @@ theorem full_topos_chain {Secret : Type}
     Transitivity: if S covers and R covers everywhere S does, then
     R covers — because R covers at bottom (from S covering at bottom). -/
 def obsLevelCoverage' (Secret : Type) : GrothendieckTopology (ObsLevel Secret) where
-  sieves E S := S.arrows (homOfLE (ObsLevel.bottom_le E))
+  sieves E := { S | S.arrows (homOfLE (ObsLevel.bottom_le E)) }
   top_mem' _ := trivial
   pullback_stable' := by
     intro X Y S f hS

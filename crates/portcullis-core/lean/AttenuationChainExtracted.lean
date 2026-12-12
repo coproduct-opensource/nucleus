@@ -145,16 +145,16 @@ theorem m_comm (a b : L) : m h a b = m h b a := by
   have hba := meet_eq_ok_m h b a
   have hc := h.comm a b
   rw [hab, hba] at hc
-  exact ok.inj hc
+  simpa only [Result.ok.injEq] using hc
 
 theorem m_assoc (a b c : L) : m h (m h a b) c = m h a (m h b c) := by
   have h1 := h.assoc a b c
   -- h1 : (meet a b >>= fun ab => meet ab c) = (meet b c >>= fun bc => meet a bc)
   rw [meet_eq_ok_m h a b, meet_eq_ok_m h b c] at h1
-  simp only [bind_tc_ok] at h1
+  simp only [bind_tc_eq, bind_ok] at h1
   -- h1 : meet (m h a b) c = meet a (m h b c)
   rw [meet_eq_ok_m h (m h a b) c, meet_eq_ok_m h a (m h b c)] at h1
-  exact ok.inj h1
+  simpa only [Result.ok.injEq] using h1
 
 /-- `foldChain` always succeeds, and its value is the plain `List.foldl` of the
     pure step `m`. This collapses ALL `Result`-monad bookkeeping: the extracted
@@ -165,7 +165,7 @@ theorem foldChain_eq_ok_foldl (start : L) (caps : List L) :
   induction caps generalizing start with
   | nil => rfl
   | cons cap rest ih =>
-    simp only [foldChain, meet_eq_ok_m h start cap, bind_tc_ok, List.foldl_cons]
+    simp only [foldChain, meet_eq_ok_m h start cap, bind_ok, List.foldl_cons]
     exact ih (m h start cap)
 
 end LawfulReasoning

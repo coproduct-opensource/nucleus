@@ -63,7 +63,10 @@ def mirrorCjoin (a b : Conf) : Conf :=
 /-- **Faithfulness of the join.** -/
 theorem cjoin_faithful (a b : Conf) :
     ok (mirrorCjoin a b) = extracted.ifc_confidentiality.cjoin a b := by
-  cases a <;> cases b <;> rfl
+  cases a <;> cases b <;>
+    simp only [extracted.ifc_confidentiality.cjoin,
+      extracted.ifc_confidentiality.crank,
+      bind_ok] <;> rfl
 
 /-- Plain-Lean mirror of the extracted flows-to (BLP no-read-up). -/
 def mirrorCflows (a ceiling : Conf) : Bool := mirrorCrank a ≤ mirrorCrank ceiling
@@ -71,7 +74,10 @@ def mirrorCflows (a ceiling : Conf) : Bool := mirrorCrank a ≤ mirrorCrank ceil
 /-- **Faithfulness of flows-to.** -/
 theorem cflows_faithful (a ceiling : Conf) :
     ok (mirrorCflows a ceiling) = extracted.ifc_confidentiality.cflows_to a ceiling := by
-  cases a <;> cases ceiling <;> rfl
+  cases a <;> cases ceiling <;>
+    simp only [extracted.ifc_confidentiality.cflows_to,
+      extracted.ifc_confidentiality.crank,
+      bind_ok] <;> rfl
 
 /-! ## The tables -/
 
@@ -119,7 +125,12 @@ def mirrorMayDeliver (m : Material) (p : Principal) : Bool :=
 /-- **Faithfulness of the delivery decision**, over the full 11 × 3 product. -/
 theorem may_deliver_faithful (m : Material) (p : Principal) :
     ok (mirrorMayDeliver m p) = extracted.identity.ident_may_deliver m p := by
-  cases m <;> cases p <;> rfl
+  cases m <;> cases p <;>
+    simp only [extracted.identity.ident_may_deliver,
+      ← mat_label_faithful,
+      ← ceiling_faithful,
+      ← cflows_faithful,
+      bind_ok] <;> rfl
 
 /-- **The v1 guard is the v2 oracle at the workload's ceiling.** The pod machine's
     `reachesWorkload` and the floating-label machine's flow check are the SAME
@@ -127,6 +138,8 @@ theorem may_deliver_faithful (m : Material) (p : Principal) :
     docstring, which is where it lived before. -/
 theorem reaches_is_a_flow_faithful (m : Material) :
     ok (mirrorMayDeliver m .Workload) = extracted.identity.identity_reaches_workload m := by
-  cases m <;> rfl
+  cases m <;>
+    simp only [extracted.identity.identity_reaches_workload,
+      ← may_deliver_faithful]
 
 end ConfidentialityOracleMirror
