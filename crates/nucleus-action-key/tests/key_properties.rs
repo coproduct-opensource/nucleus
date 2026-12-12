@@ -206,3 +206,79 @@ fn an_untracked_file_in_the_read_set_does_not_move_the_key() {
     assert_eq!(before, key_of(&root));
     let _ = std::fs::remove_dir_all(&root);
 }
+
+#[test]
+fn a_single_producer_uses_its_decider_read_set() {
+    let root = fixture();
+    let workflow = ".github/workflows/gate.yml";
+    let contents = r#"name: Gate
+on:
+  pull_request:
+  merge_group:
+jobs:
+  gate:
+    name: The Gate
+    runs-on: ubuntu-latest
+    steps:
+      - id: relevance
+        env:
+          SCOPE_PATHS: ci/scope/gate.paths
+        run: cargo run -q --locked -p ci-scope
+      - if: steps.relevance.outputs.relevant == 'true'
+        run: scripts/check-thing.sh
+"#;
+    write(&root, workflow, contents);
+    write(&root, "ci/required-checks.txt", "# PINNED = 1\nThe Gate\n");
+    write(&root, "ci/merge-queue.toml", QUEUE_FIXTURE);
+    write(&root, "ci/inline-gates.txt", "");
+    let scope = "ci/scope/gate.paths";
+    let paths = "src/**\n.github/workflows/gate.yml\nci/scope/gate.paths\ncrates/ci-scope/**\n";
+    write(&root, scope, paths);
+    write(&root, "crates/ci-scope/src/lib.rs", "// scope decider\n");
+    git(&root, &["add", "-A"]);
+
+    let key = || {
+        let model = ci_spec::loader::from_repo(&root).expect("model");
+        derive::key_for(&root, &model, "The Gate")
+    };
+    let before = key().unwrap().unwrap();
+    write(&root, "docs/readme.md", "unrelated edit\n");
+    assert_eq!(before, key().unwrap().unwrap());
+    write(&root, "src/lib.rs", "fn updated() {}\n");
+    assert_ne!(before, key().unwrap().unwrap());
+    write(&root, "src/lib.rs", "fn a() {}\n");
+    write(
+        &root,
+        "crates/ci-scope/src/lib.rs",
+        "// changed scope decider\n",
+    );
+    assert_ne!(before, key().unwrap().unwrap());
+    write(&root, scope, "src/**\n");
+    assert!(key().is_err());
+    write(&root, scope, paths);
+    write(
+        &root,
+        workflow,
+        &contents.replace("cargo run -q --locked -p ci-scope", "echo ci-scope"),
+    );
+    assert!(key().unwrap().is_err());
+
+    let launcher = "scripts/run-ci-scope.sh";
+    write(
+        &root,
+        workflow,
+        &contents.replace(
+            "cargo run -q --locked -p ci-scope",
+            "bash scripts/run-ci-scope.sh",
+        ),
+    );
+    assert!(key().is_err(), "the scope must cover the launcher");
+    write(&root, scope, &format!("{paths}{launcher}\n"));
+    write(&root, launcher, "#!/bin/bash\n");
+    git(&root, &["add", launcher]);
+    let before = key().unwrap().unwrap();
+    write(&root, launcher, "#!/bin/bash\n# updated\n");
+    assert_ne!(before, key().unwrap().unwrap());
+
+    std::fs::remove_dir_all(&root).unwrap();
+}
