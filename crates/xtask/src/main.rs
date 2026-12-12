@@ -201,20 +201,6 @@ enum Command {
         #[arg(long)]
         only: Option<String>,
     },
-    /// Compare executor gate definitions with the elaborated plan snapshot.
-    GateDefs {
-        /// An alternative elaborated gates JSON; defaults to the committed snapshot.
-        elaborated: Option<std::path::PathBuf>,
-    },
-    /// The two pins naming gatehouse must agree: `.gatehouse/pipeline.writ`'s import
-    /// digest must be the SHA-256 of `prelude/ci.writ` at `gatehouse-plan.yml`'s
-    /// `GATEHOUSE_REF`. Decided from declarations alone; reads no source tree.
-    GatehousePin {
-        /// A checkout of `coproduct-private/gatehouse`, which must be AT the pinned ref.
-        /// Without it only the two nucleus-side declarations can be read.
-        #[arg(long)]
-        gatehouse: Option<std::path::PathBuf>,
-    },
     /// Line-count ratchet, split by what decides the verdict.
     ///
     /// The declaration half is decided by `.line-ratchet.toml` alone and would give
@@ -301,9 +287,7 @@ enum Command {
     /// ci/coverage-floor.txt, so moving a coverage floor has to be written down. Decided
     /// from two committed files; measures no coverage.
     CoverageFloor,
-    /// A gate's own timeout must fire before the job running it is killed, or a gate
-    /// that overruns is reported as `cancelled` and carries no verdict. Decided from the
-    /// workflow and the action definition alone.
+    /// Require job timeouts across GitHub workflows and reject stale exceptions.
     GateBudget,
     /// A `run:` block that pipes without `pipefail` discards the exit status of every command
     /// but the last. Decided from workflow YAML alone; reads no source tree.
@@ -695,8 +679,6 @@ mod escape_lane;
 mod exemplar_scoreboard;
 mod fly_pools;
 mod gate_budget;
-mod gate_defs;
-mod gatehouse_pin;
 mod gates_can_fail;
 mod guest_kernel_mirror;
 mod guest_layer;
@@ -982,12 +964,6 @@ fn main() -> Result<()> {
             0 => Ok(()),
             code => std::process::exit(code),
         },
-        Command::GateDefs { elaborated } => {
-            gate_defs::check(&std::env::current_dir()?, elaborated.as_deref())
-        }
-        Command::GatehousePin { gatehouse } => {
-            gatehouse_pin::check(&std::env::current_dir()?, gatehouse)
-        }
         Command::LineRatchet { strict, entries } => {
             if entries {
                 line_ratchet::entries_json()
@@ -1114,15 +1090,23 @@ fn scripts() -> Result<()> {
     Ok(())
 }
 
-/// The workspace root = parent of this crate's manifest dir's parent
-/// (`crates/xtask` → `crates` → root).
+/// Prefer the workspace containing the invocation so a cached xtask binary
+/// can serve multiple checkouts. Keep the build checkout as a fallback for
+/// callers that invoke the binary from outside a workspace.
 fn repo_root() -> Result<std::path::PathBuf> {
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    manifest
-        .ancestors()
-        .nth(2)
-        .map(|p| p.to_path_buf())
-        .ok_or_else(|| anyhow::anyhow!("could not locate workspace root from {manifest:?}"))
+    let current = std::env::current_dir()?;
+    workspace_root_from(&current)
+        .or_else(|| workspace_root_from(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))))
+        .map(std::path::Path::to_path_buf)
+        .ok_or_else(|| anyhow::anyhow!("could not locate the Nucleus workspace from {current:?}"))
+}
+
+fn workspace_root_from(start: &std::path::Path) -> Option<&std::path::Path> {
+    start.ancestors().find(|dir| {
+        dir.join("Cargo.toml").is_file()
+            && dir.join("crates/xtask/Cargo.toml").is_file()
+            && dir.join("crates/nucleus/Cargo.toml").is_file()
+    })
 }
 
 fn collect_sh(root: &std::path::Path, dir: &std::path::Path, out: &mut Vec<String>) -> Result<()> {
@@ -1290,6 +1274,31 @@ fn rerun_plan_cmd() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn workspace_root_from_finds_the_checkout_containing_the_invocation() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = temp.path().join("first");
+        let second = temp.path().join("second");
+        for root in [&first, &second] {
+            for manifest in [
+                "Cargo.toml",
+                "crates/xtask/Cargo.toml",
+                "crates/nucleus/Cargo.toml",
+            ] {
+                let path = root.join(manifest);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, "").unwrap();
+            }
+        }
+
+        assert_eq!(super::workspace_root_from(&first), Some(first.as_path()));
+        assert_eq!(
+            super::workspace_root_from(&second.join("crates/nucleus")),
+            Some(second.as_path())
+        );
+        assert_eq!(super::workspace_root_from(temp.path()), None);
+    }
+
     #[test]
     fn the_inventory_does_not_descend_into_another_checkout() {
         // A git worktree carries a `.git` FILE, so the dot-dir rule misses it and the

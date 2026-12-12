@@ -1,0 +1,16 @@
+# Inputs of the hosted cross-pod guest check.
+crates/nucleus-podlist-probe/**
+crates/nucleus-node/**
+crates/nucleus-tool-proxy/**
+crates/nucleus-guest-init/**
+examples/openclaw-demo/podlist-probe-pod.yaml
+crates/nucleus-cli/src/host_evidence_live/**
+crates/xtask/src/host_evidence_live.rs
+scripts/firecracker/build-rootfs.sh
+scripts/cross-build.sh
+.github/workflows/podlist-probe.yml
+.github/actions/musl-compiler-cache/action.yml
+Cargo.lock
+rust-toolchain.toml
+ci/scope/podlist-probe.paths
+crates/ci-scope/**

@@ -1,0 +1,20 @@
+# Inputs to the required Dylint job on pull requests. Merge groups run every pass.
+crates/**
+tools/nucleus-mediation-lint/**
+tools/nucleus-cb4a-lint/**
+tools/nucleus-identity-lint/**
+tools/nucleus-egress-lint/**
+tools/nucleus-observed-lint/**
+.observed-ratchet.toml
+scripts/check-observed-dylint.sh
+tools/nucleus-rest-pattern-lint/**
+scripts/check-rest-pattern-dylint.sh
+tools/nucleus-preimage-lint/**
+scripts/check-preimage-dylint.sh
+.github/workflows/dylint-separation.yml
+scripts/check-mediation-dylint.sh
+ci/scope/dylint.paths
+Cargo.toml
+Cargo.lock
+rust-toolchain.toml
+.cargo/**

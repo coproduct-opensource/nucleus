@@ -375,9 +375,9 @@ impl Probe {
             Family::Script { gate, flags: "" } => format!("{gate} ({})", self.desc),
             Family::Script { gate, flags } => format!("{gate} {flags} ({})", self.desc),
             Family::XtaskFlagged { sub, flags } => format!("xtask {sub} {flags} ({})", self.desc),
-            Family::Xtask { sub }
-            | Family::XtaskPartial { sub, .. }
-            | Family::XtaskGenerated { sub, .. } => format!("xtask {sub} ({})", self.desc),
+            Family::Xtask { sub } | Family::XtaskGenerated { sub, .. } => {
+                format!("xtask {sub} ({})", self.desc)
+            }
         }
     }
 
@@ -386,9 +386,7 @@ impl Probe {
         match &self.family {
             Family::Script { gate, .. } => (*gate).to_string(),
             Family::XtaskFlagged { sub, flags } => format!("xtask {sub} {flags}"),
-            Family::Xtask { sub }
-            | Family::XtaskPartial { sub, .. }
-            | Family::XtaskGenerated { sub, .. } => format!("xtask {sub}"),
+            Family::Xtask { sub } | Family::XtaskGenerated { sub, .. } => format!("xtask {sub}"),
         }
     }
 
@@ -399,7 +397,7 @@ impl Probe {
             Family::Script { gate, flags } => {
                 (idx.script_inputs(&format!("scripts/{gate}")), *flags)
             }
-            Family::Xtask { sub } | Family::XtaskPartial { sub, .. } => (idx.xtask_inputs(sub), ""),
+            Family::Xtask { sub } => (idx.xtask_inputs(sub), ""),
             Family::XtaskFlagged { sub, flags } => (idx.xtask_inputs(sub), *flags),
             Family::XtaskGenerated { sub, ci_flags, .. } => (idx.xtask_inputs(sub), *ci_flags),
         };
@@ -552,26 +550,17 @@ impl Harness {
     }
 
     /// The gate was red before anything was touched. Charged, unless main is red the same way.
-    fn already_red(
-        &mut self,
-        name: &str,
-        rc: i32,
-        base: &BaseRequest,
-        partial_flags: Option<&str>,
-    ) {
+    fn already_red(&mut self, name: &str, rc: i32, base: &BaseRequest) {
         if matches!(self.scope.main, MainRef::NotApplicable) {
-            let lines: Vec<String> = match partial_flags {
-                Some(f) => vec![
-                    format!("  FAIL  {name} — bare (without '{f}') the gate already exits {rc}"),
-                    "        on a clean tree, so a red under perturbation would not be evidence.".into(),
-                ],
-                None => vec![
-                    format!("  FAIL  {name} — already red (exit {rc}) BEFORE any perturbation."),
-                    "        Not a restore failure and not a broken probe: this gate is failing on".into(),
-                    "        this tree for its own reasons, so nothing it says under perturbation".into(),
-                    "        would be evidence. Fix that red first, then this probe means something.".into(),
-                ],
-            };
+            let lines = vec![
+                format!("  FAIL  {name} — already red (exit {rc}) BEFORE any perturbation."),
+                "        Not a restore failure and not a broken probe: this gate is failing on"
+                    .into(),
+                "        this tree for its own reasons, so nothing it says under perturbation"
+                    .into(),
+                "        would be evidence. Fix that red first, then this probe means something."
+                    .into(),
+            ];
             self.fail(&lines);
             return;
         }
@@ -646,7 +635,7 @@ impl Harness {
         let name = probe.name();
         // Family preflight: CI parity, the target, and the invocation the probe runs.
         let mut temps: Vec<tempfile::NamedTempFile> = Vec::new();
-        let (inv, dedup, partial) = match &probe.family {
+        let (inv, dedup) = match &probe.family {
             Family::Script { gate, flags } => {
                 if self.seen(format!("<{gate}|{flags}>")) {
                     return;
@@ -686,7 +675,7 @@ impl Harness {
                 } else {
                     format!("  ok    {gate} {flags}")
                 };
-                (invocation, ok, None)
+                (invocation, ok)
             }
             Family::Xtask { sub } => {
                 if self.seen(format!("<xtask {sub}>")) {
@@ -710,11 +699,7 @@ impl Harness {
                 if !self.root.join(probe.target).is_file() {
                     return self.fail(&[format!("  ERROR: {} does not exist", probe.target)]);
                 }
-                (
-                    xtask_inv(sub, "", &[]),
-                    format!("  ok    xtask {sub}"),
-                    None,
-                )
+                (xtask_inv(sub, "", &[]), format!("  ok    xtask {sub}"))
             }
             Family::XtaskFlagged { sub, flags } => {
                 let inv = wiring::xtask_invocations(&self.root, sub);
@@ -735,36 +720,6 @@ impl Harness {
                 (
                     xtask_inv(sub, flags, &[]),
                     format!("  ok    xtask {sub} {flags}"),
-                    None,
-                )
-            }
-            Family::XtaskPartial {
-                sub,
-                ci_flags,
-                marker,
-            } => {
-                let inv = wiring::xtask_invocations(&self.root, sub);
-                if wiring::cmdsub(&inv).is_empty() {
-                    return self.fail(&[format!("  FAIL  xtask {sub} — no workflow invokes it")]);
-                }
-                let lines = wiring::cmdsub_lines(&inv);
-                if let Some(unexpected) = lines.iter().find(|l| l != ci_flags) {
-                    return self.fail(&[
-                        format!("  FAIL  xtask {sub} — CI invokes it as '{unexpected}',"),
-                        format!("        but this probe is licensed against '{ci_flags}'. The flags moved:"),
-                        "        re-read what the probe still covers before widening this.".into(),
-                    ]);
-                }
-                if !self.root.join(probe.target).is_file() {
-                    return self.fail(&[format!("  ERROR: {} does not exist", probe.target)]);
-                }
-                if self.seen(format!("<xtask {sub}>")) {
-                    return;
-                }
-                (
-                    xtask_inv(sub, "", &[]),
-                    format!("  ok    xtask {sub}"),
-                    Some((*ci_flags, *marker)),
                 )
             }
             Family::XtaskGenerated {
@@ -850,7 +805,7 @@ impl Harness {
                 }
                 let mut invocation = xtask_inv(sub, ci_flags, generated);
                 invocation.args = split(&local);
-                (invocation, format!("  ok    xtask {sub}"), None)
+                (invocation, format!("  ok    xtask {sub}"))
             }
         };
 
@@ -860,7 +815,7 @@ impl Harness {
         if self.opts.mode != Mode::VacuityOnly {
             let rc = self.run_gate(&inv, None);
             if rc != 0 {
-                self.already_red(&name, rc, &inv.base, partial.map(|(f, _)| f));
+                self.already_red(&name, rc, &inv.base);
                 return;
             }
         }
@@ -920,18 +875,7 @@ impl Harness {
             return;
         }
 
-        let (perturbed_rc, perturbed_out) = if partial.is_some() {
-            let (rc, text) = main_red::output_of(main_red::gate_command(
-                &inv.program,
-                &inv.args,
-                &self.root,
-                None,
-            ));
-            self.interrupted(Some(&mut guard));
-            (rc, text)
-        } else {
-            (self.run_gate(&inv, Some(&mut guard)), String::new())
-        };
+        let perturbed_rc = self.run_gate(&inv, Some(&mut guard));
         if !self.restore(&mut guard) {
             return;
         }
@@ -948,20 +892,6 @@ impl Harness {
                 lines.push("        The gate cannot detect the thing it is named for.".into());
             }
             return self.fail(&lines);
-        }
-        if let Some((_, marker)) = partial {
-            if !perturbed_out.contains(marker) {
-                return self.fail(&[
-                    format!(
-                        "  FAIL  {name} — {} red the gate, but not for the reason under test:",
-                        probe.desc
-                    ),
-                    format!(
-                        "        expected '{marker}' in the output, got: {}",
-                        perturbed_out.lines().next().unwrap_or("")
-                    ),
-                ]);
-            }
         }
         if restored_rc != 0 {
             let lines: Vec<String> = match probe.family {
@@ -1185,7 +1115,6 @@ fn account(h: &mut Harness, probes: &[Probe]) -> i32 {
             Family::Script { .. } => None,
             Family::Xtask { sub }
             | Family::XtaskFlagged { sub, .. }
-            | Family::XtaskPartial { sub, .. }
             | Family::XtaskGenerated { sub, .. } => Some(sub),
         })
         .collect();
@@ -1492,10 +1421,9 @@ mod tests {
         let probes = table::probes();
         assert_eq!(
             probes.len(),
-            // 66: `xtask clippy-config` (ADR 0007 G-2), 2026-11-22.
-            // 67: `xtask lockfiles` (Goal 2, derived drift), 2026-11-23.
-            // 68: `xtask egress-proofs` checks the committed proof count.
-            68,
+            // The hosted cutover retires six probes exclusive to the private plan workflows.
+            // The egress proof probe checks that the badge matches the committed proof count.
+            62,
             "the probe count is part of the accounting line"
         );
         let shell = probes

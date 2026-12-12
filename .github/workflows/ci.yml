@@ -10,11 +10,9 @@ on:
   merge_group:
 
 concurrency:
-  # Supersede a PR's older in-flight runs; NEVER cancel anything else.
-  # cancel-in-progress is scoped to pull_request on purpose: cancelling a
-  # merge_group run would abort a queue entry mid-flight, and cancelling a
-  # push to main would drop the signal for a commit that already landed.
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  # Revisions of one PR share a group. Each main push and merge-group run
+  # gets its own slot so a newer arrival cannot replace a pending verdict.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -57,9 +55,6 @@ jobs:
             # it is the same reasoning as a PR diff, against the queue's own base. Missing refs
             # fail this required detector rather than silently widening or skipping.
             changed="$(git diff --name-only "${MERGE_BASE:?missing merge-group base}" "${MERGE_HEAD:?missing merge-group head}")"
-            if printf '%s\n' "$changed" | grep -qE '^Cargo\.toml$|^Cargo\.lock$|^\.github/'; then
-              all=true
-            fi
           elif [ "$EVENT_NAME" = "push" ]; then
             all=true
           else
@@ -71,9 +66,10 @@ jobs:
             # vacating.
             git fetch origin "$BASE"
             changed="$(git diff --name-only "origin/$BASE...HEAD")"
-            if printf '%s\n' "$changed" | grep -qE '^Cargo\.toml$|^Cargo\.lock$|^\.github/'; then
-              all=true
-            fi
+          fi
+
+          if grep -qE '^Cargo\.toml$|^Cargo\.lock$|^\.github/' <<<"$changed"; then
+            all=true
           fi
 
           crates=""
@@ -108,9 +104,7 @@ jobs:
   # coverage, not a matrix.
   darwin-build:
     name: Build (macOS, release crates)
-    # CI_MACOS_RUNNER names the self-hosted macOS runner registered on the
-    # owner's Apple-silicon machine (deploy/k8s/ci-runner/README.md); unset, hosted.
-    runs-on: ${{ vars.CI_MACOS_RUNNER || 'macos-15' }}
+    runs-on: macos-15
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -135,7 +129,7 @@ jobs:
           components: rustfmt
           cache: false
       - name: cargo fmt
-        run: cargo fmt --all -- --check
+        run: cargo fmt-check
 
   # ── The grep-only gates, ONCE per pod ─────────────────────────────────────
   #
@@ -236,20 +230,32 @@ jobs:
         id: governor_keys
         continue-on-error: true
         run: scripts/check-declassify-governor-keys-sealed.sh
+      - name: Test the text gate verdict
+        run: ruby ci/test-text-gate-verdict.rb
       - name: Outcomes
         if: always()
         run: |
-          echo "- verify_strict: ${{ steps.verify_strict.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- sandbox_trusted_base: ${{ steps.sandbox_trusted_base.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- failclosed: ${{ steps.failclosed.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- mediation: ${{ steps.mediation.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- north_star: ${{ steps.north_star.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- extracted_callsites: ${{ steps.extracted_callsites.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- task_compiler: ${{ steps.task_compiler.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- ingest_hash: ${{ steps.ingest_hash.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- kani_divergence: ${{ steps.kani_divergence.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- sealed_home: ${{ steps.sealed_home.outcome }}" >> "$GITHUB_STEP_SUMMARY"
-          echo "- governor_keys: ${{ steps.governor_keys.outcome }}" >> "$GITHUB_STEP_SUMMARY"
+          failed=0
+          while IFS=: read -r gate outcome; do
+            printf -- '- %s: %s\n' "$gate" "$outcome" >> "$GITHUB_STEP_SUMMARY"
+            case "$outcome" in
+              success) ;;
+              *) echo "::error::$gate reported '$outcome'"; failed=1 ;;
+            esac
+          done <<'OUTCOMES'
+          verify_strict:${{ steps.verify_strict.outcome }}
+          sandbox_trusted_base:${{ steps.sandbox_trusted_base.outcome }}
+          failclosed:${{ steps.failclosed.outcome }}
+          mediation:${{ steps.mediation.outcome }}
+          north_star:${{ steps.north_star.outcome }}
+          extracted_callsites:${{ steps.extracted_callsites.outcome }}
+          task_compiler:${{ steps.task_compiler.outcome }}
+          ingest_hash:${{ steps.ingest_hash.outcome }}
+          kani_divergence:${{ steps.kani_divergence.outcome }}
+          sealed_home:${{ steps.sealed_home.outcome }}
+          governor_keys:${{ steps.governor_keys.outcome }}
+          OUTCOMES
+          exit "$failed"
 
   test-helpers-seal:
     name: test-helpers is not reachable from a shipping build
@@ -325,8 +331,7 @@ jobs:
         run: scripts/check-ci-assurance-ledger.sh
       # The second half of "a gate CI does not run enforces nothing": a gate CI RUNS,
       # that goes red, and that the merge queue merges past anyway also enforces nothing.
-      # The queue gates on ci/required-checks.txt and nothing else, and six of the eight
-      # non-NOT-YET claims have a falsifier outside it -- including two PROVED rows.
+      # The remaining population is pinned in ci/assurance-required-ratchet.txt.
       # Ratcheted rather than driven to zero: whether a given check should be required is a
       # judgement about cost, and this only makes the gap visible and un-growable.
       - name: A claim's falsifier produces a required context
@@ -350,7 +355,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
           components: rustc-dev
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-shared-key: ci-spec
+          cache-save-if: 'false'
           cache-on-failure: false
       - name: Check compiled mirror eligibility on a populated fixture
         run: cargo test --locked -p xtask --bin xtask proof_obligations::tests::cli_checks_the_resolved_mirror_in_its_cargo_target -- --exact --ignored
@@ -558,9 +564,13 @@ jobs:
           D: ${{ steps.doctests.outcome }}
           O: ${{ steps.owasp.outcome }}
           K: ${{ steps.k4.outcome }}
+          EXPECT_OWASP: ${{ (steps.affected.outputs.full == 'true' || contains(steps.affected.outputs.list, ' portcullis ')) && 'success' || 'skipped' }}
+          EXPECT_K4: ${{ (steps.affected.outputs.full == 'true' || contains(steps.affected.outputs.list, ' nucleus-policy-kernel ')) && 'success' || 'skipped' }}
         run: |
           echo "tests=$T sdk=$S doctests=$D owasp=$O k4=$K"
           echo "- tests: $T · sdk: $S · doctests: $D · owasp: $O · k4: $K" >> "$GITHUB_STEP_SUMMARY"
+          [[ "$T" == success && "$S" == success && "$D" == success &&
+             "$O" == "$EXPECT_OWASP" && "$K" == "$EXPECT_K4" ]]
 
   # ── The live-path gates, ONCE per pod ─────────────────────────────────────
   #
@@ -572,7 +582,7 @@ jobs:
     name: Live-path gates (one pod)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
-    needs: changed-crates
+    # This job scopes its own probes from Git. Change detection is separately required.
     if: ${{ github.event.pull_request.draft != true }}
     outputs:
       declassify: ${{ steps.declassify.outcome }}
@@ -674,12 +684,15 @@ jobs:
         run: scripts/check-gates-can-fail.sh --for-event "$EVENT_NAME" "$MERGE_BASE"
       - name: Outcomes
         if: always()
+        shell: bash
         env:
           D: ${{ steps.declassify.outcome }}
           L: ${{ steps.lineage.outcome }}
           C: ${{ steps.c1.outcome }}
           G: ${{ steps.gates.outcome }}
-        run: echo "declassify=$D lineage=$L c1=$C gates=$G"
+        run: |
+          echo "declassify=$D lineage=$L c1=$C gates=$G" | tee -a "$GITHUB_STEP_SUMMARY"
+          [[ "$D" == success && "$L" == success && "$C" == success && "$G" == success ]]
 
   # ── Status contexts (branch protection names these; keep the names) ──────
   #
@@ -687,9 +700,10 @@ jobs:
   # skipped by scoping passes (nothing it covers changed on this PR); a job
   # that was skipped as a whole passes (docs-only PR / draft — same as before);
   # a job that failed before reaching its steps fails EVERY context it carries.
+  # The workspace reports run a shell verdict from job outputs and fit the small runner.
   test:
     name: Tests
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
@@ -705,7 +719,7 @@ jobs:
 
   doctests:
     name: Doctests
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
@@ -720,7 +734,7 @@ jobs:
 
   owasp-gauntlet:
     name: OWASP LLM Security Gauntlet
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
@@ -735,7 +749,7 @@ jobs:
 
   policy-kernel-parity:
     name: Policy-kernel model↔Rust parity (K4)
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: workspace-tests
     if: always()
@@ -821,7 +835,7 @@ jobs:
     runs-on: ubuntu-24.04
     needs: verifier-sdk
     timeout-minutes: 15
-    if: ${{ !cancelled() && github.event.pull_request.draft != true }}
+    if: ${{ always() && github.event.pull_request.draft != true }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
@@ -904,10 +918,11 @@ jobs:
         env:
           BASE: ${{ github.event.pull_request.base.ref }}
         run: |
-          if git diff --name-only "origin/$BASE...HEAD" | grep -q '^examples/a2a-server/'; then
-            echo "examples/a2a-server changed — running"; echo "run=true" >> "$GITHUB_OUTPUT"
-          else
+          # Only a successful, empty diff proves the example is unchanged.
+          if git diff --quiet "origin/$BASE...HEAD" -- examples/a2a-server/; then
             echo "A2A example not affected by this pull request"; echo "run=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "examples/a2a-server changed or diff unavailable — running"; echo "run=true" >> "$GITHUB_OUTPUT"
           fi
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         if: ${{ steps.skip.outcome == 'skipped' || steps.skip.outputs.run == 'true' }}

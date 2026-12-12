@@ -136,6 +136,8 @@ impl Job {
 /// One step.
 #[derive(Debug, Clone)]
 pub struct Step {
+    /// Literal step deadline in minutes, when declared.
+    pub timeout_minutes: Option<u64>,
     pub name: String,
     pub id: Option<String>,
     pub run: Option<String>,

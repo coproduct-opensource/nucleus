@@ -349,11 +349,14 @@ pub(crate) async fn create_sub_pod(
 
     // 6. Forward to nucleus-node; a refusal hands the reservation back.
     let result = match node.create_pod(&spec_yaml, authority).await {
-        Ok(r) => r,
+        Ok(r) => r.into_workload_payload(),
         Err(e) => {
             state.runtime.budget().release(reservation);
             state.kernel.lock().await.refund(child_budget_usd);
-            return Err(ApiError::Spec(format!("node create_pod failed: {e}")));
+            return Err(ApiError::Spec(format!(
+                "node create_pod failed: {}",
+                e.into_workload_error()
+            )));
         }
     };
 
@@ -408,12 +411,14 @@ pub(crate) async fn list_sub_pods(
             }
         }
     };
-    let pods = node
-        .list_pods(authority)
-        .await
-        .map_err(|e| ApiError::Spec(format!("node list_pods failed: {e}")))?;
+    let pods = node.list_pods(authority).await.map_err(|e| {
+        ApiError::Spec(format!(
+            "node list_pods failed: {}",
+            e.into_workload_error()
+        ))
+    })?;
 
-    Ok(Json(pods))
+    Ok(Json(pods.into_workload_payload()))
 }
 
 /// Spends the LIST act (`*`), because what it sends the node is a listing;
@@ -444,12 +449,15 @@ pub(crate) async fn get_pod_status(
             }
         }
     };
-    let pods = node
-        .list_pods(authority)
-        .await
-        .map_err(|e| ApiError::Spec(format!("node list_pods failed: {e}")))?;
+    let pods = node.list_pods(authority).await.map_err(|e| {
+        ApiError::Spec(format!(
+            "node list_pods failed: {}",
+            e.into_workload_error()
+        ))
+    })?;
 
     let filtered: Vec<_> = pods
+        .into_workload_payload()
         .into_iter()
         .filter(|p| p.id.to_string() == req.pod_id)
         .collect();
@@ -488,13 +496,12 @@ pub(crate) async fn get_pod_logs(
             }
         }
     };
-    let logs = node
-        .pod_logs(pod_id, authority)
-        .await
-        .map_err(|e| ApiError::Spec(format!("node pod_logs failed: {e}")))?;
+    let logs = node.pod_logs(pod_id, authority).await.map_err(|e| {
+        ApiError::Spec(format!("node pod_logs failed: {}", e.into_workload_error()))
+    })?;
 
     Ok(Json(
-        serde_json::json!({ "pod_id": req.pod_id, "logs": logs }),
+        serde_json::json!({ "pod_id": req.pod_id, "logs": logs.into_workload_payload() }),
     ))
 }
 
@@ -537,9 +544,13 @@ pub(crate) async fn cancel_sub_pod(
             }
         }
     };
-    node.cancel_pod(pod_id, authority)
-        .await
-        .map_err(|e| ApiError::Spec(format!("node cancel_pod failed: {e}")))?;
+    let acknowledgment = node.cancel_pod(pod_id, authority).await.map_err(|e| {
+        ApiError::Spec(format!(
+            "node cancel_pod failed: {}",
+            e.into_workload_error()
+        ))
+    })?;
+    acknowledgment.into_workload_payload();
 
     if let Err(e) = sink.record(VerdictContext {
         operation: Operation::ManagePods,

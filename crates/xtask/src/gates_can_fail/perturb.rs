@@ -534,12 +534,8 @@ pub fn perturb_coverage_floor(_: &Path, t: &str) -> Perturbed {
     ok(sed_s(t, r"(--fail-under-lines )[0-9.]+", "${1}82.4"))
 }
 
-pub fn perturb_gate_budget_timeout(_: &Path, t: &str) -> Perturbed {
-    ok(sed_s(
-        t,
-        r#"^( *)timeout: "[0-9]+""#,
-        r#"${1}timeout: "9999""#,
-    ))
+pub fn perturb_remove_job_timeout(_: &Path, t: &str) -> Perturbed {
+    ok(sed_s(t, r"^    timeout-minutes:.*$", ""))
 }
 
 pub fn perturb_pipefail_new_unguarded_pipe(_: &Path, t: &str) -> Perturbed {
@@ -552,20 +548,6 @@ pub fn perturb_pipefail_new_unguarded_pipe(_: &Path, t: &str) -> Perturbed {
 
 pub fn perturb_wasm_closure_forbid_present(_: &Path, t: &str) -> Perturbed {
     ok(sed_s(t, r"^FORBIDDEN=\((.*)\)$", "FORBIDDEN=(${1} serde)"))
-}
-
-/// The 2026-09-19 outage state: a gate definition that declares no `tools`. The key is removed
-/// as text, so every other byte of the file is what was committed.
-pub fn perturb_gate_def_tools_dropped(_: &Path, t: &str) -> Perturbed {
-    let out = perl_first(t, r#"(?m)^  "tools": \[[^\]]*\],\n"#, "");
-    let parsed: Option<serde_json::Value> = serde_json::from_str(&out).ok();
-    match parsed {
-        Some(v) if v.get("tools").is_none() => ok(out),
-        _ => moved(
-            t.to_string(),
-            "the gate definition's top-level \"tools\" list changed shape;\n         this perturbation no longer applies and must be updated.",
-        ),
-    }
 }
 
 pub fn perturb_dep_ceiling_raise(_: &Path, t: &str) -> Perturbed {
@@ -589,8 +571,8 @@ pub fn perturb_portability_bsd_only(_: &Path, t: &str) -> Perturbed {
 pub fn perturb_action_inputs_undeclared_key(_: &Path, t: &str) -> Perturbed {
     ok(perl_first(
         t,
-        r"(?m)^(\s*)(scope: \$\{\{ matrix\.scope \}\})$",
-        "${1}${2}\n${1}tarjets: wasm32-unknown-unknown",
+        r"(?m)^(\s*)(release: \$\{\{ env\.AENEAS_RELEASE \}\})$",
+        "${1}${2}\n${1}releaze: invalid-input",
     ))
 }
 
@@ -637,18 +619,6 @@ pub fn perturb_fly_pool_volumes(_: &Path, t: &str) -> Perturbed {
     ok(perl_first(t, r#","volumes":\[[^\]]*\]"#, ""))
 }
 
-pub fn perturb_gatehouse_ref_skew(_: &Path, t: &str) -> Perturbed {
-    ok(perl_first(
-        t,
-        r"(GATEHOUSE_REF:\s*)[0-9a-f]{40}",
-        "${1}4d425108b1a4de0e0c0f3f0e0d0c0b0a09080706",
-    ))
-}
-
-pub fn perturb_gatehouse_bin_dir_dropped(_: &Path, t: &str) -> Perturbed {
-    ok(perl_first(t, r"(?m)^\s*bin-dir:.*\n", ""))
-}
-
 pub fn perturb_runs_on_undeclared_var(_: &Path, t: &str) -> Perturbed {
     ok(perl_first(
         t,
@@ -667,43 +637,6 @@ pub fn perturb_workspace_member_dropped(_: &Path, t: &str) -> Perturbed {
         r#"(?m)^\s*"crates/nucleus-audit",[^\n]*\n"#,
         "",
     ))
-}
-
-/// The defect `cargo xtask test-shards` caught on its first run: a crate that depends on a
-/// `test-node` crate left in `test-libs`, where that crate is an empty stub.
-pub fn perturb_test_shards_layout_drops_a_node_crate(_: &Path, t: &str) -> Perturbed {
-    let out = t.replacen("\"nucleus-microvm-host\", ", "", 1);
-    if out == t {
-        return moved(
-            t.to_string(),
-            "nucleus-microvm-host is no longer in test-node's packages;\n         this perturbation no longer applies and must be updated.",
-        );
-    }
-    ok(out)
-}
-
-/// A committed shard generation that is not what the layout generates: one exclude gone.
-pub fn perturb_test_shards_generation_stale(_: &Path, t: &str) -> Perturbed {
-    let out = perl_first(t, r#"(?m)^\s*"crates/xtask/\*/\*/\*\*",\n"#, "");
-    if out == t {
-        return moved(
-            t.to_string(),
-            "test-libs.json no longer excludes crates/xtask/*/*/**;\n         this perturbation no longer applies and must be updated.",
-        );
-    }
-    ok(out)
-}
-
-/// The plan's generated test-libs term edited by hand: its first `crates/xtask/*/*/**` gone.
-pub fn perturb_test_shards_plan_term_stale(_: &Path, t: &str) -> Perturbed {
-    let out = t.replacen(r#"#b"crates/xtask/*/*/**", "#, "", 1);
-    if out == t {
-        return moved(
-            t.to_string(),
-            "pipeline.writ's generated test-libs term no longer names crates/xtask/*/*/**;\n         this perturbation no longer applies and must be updated.",
-        );
-    }
-    ok(out)
 }
 
 pub fn perturb_unported_shell_gate(_: &Path, t: &str) -> Perturbed {
@@ -886,13 +819,5 @@ mod tests {
     fn the_portability_payload_is_the_bsd_spelling() {
         let got = perturb_portability_bsd_only(Path::new("."), "tmp=\"$(mktemp)\"\n");
         assert_eq!(got.text, concat!("tmp=\"$(mk", "temp -t golden)\"\n"));
-    }
-
-    #[test]
-    fn dropping_tools_leaves_valid_json() {
-        let src = "{\n  \"a\": 1,\n  \"tools\": [\n    \"x\"\n  ],\n  \"b\": 2\n}\n";
-        let got = perturb_gate_def_tools_dropped(Path::new("."), src);
-        assert!(got.complaint.is_none());
-        assert_eq!(got.text, "{\n  \"a\": 1,\n  \"b\": 2\n}\n");
     }
 }
