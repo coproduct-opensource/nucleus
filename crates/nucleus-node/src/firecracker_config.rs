@@ -904,10 +904,7 @@ impl FirecrackerConfig {
         self
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the launch plan takes the independently resolved host and pod inputs"
-    )]
+    #[expect(clippy::too_many_arguments, reason = "independent launch inputs")]
     pub(crate) fn from_spec(
         spec: &PodSpec,
         log_path: &Path,
