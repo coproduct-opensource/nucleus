@@ -48,9 +48,9 @@
 //!
 //! # The satellites
 //!
-//! Satellite directories under this repository carry their own `[workspace]` — the dylint
-//! passes, the zkVM guest, the fuzz targets, and three standalone examples whose dependency
-//! trees are deliberately kept out of the main build. A new one would escape a root-level
+//! Satellite directories under this repository carry their own `[workspace]` — the retired Fly
+//! pool manager, dylint passes, zkVM guest, fuzz targets, and standalone examples. Their
+//! dependency trees stay outside the main build. A new one would escape a root-level
 //! check entirely, so the gate pins the set: a workspace root that is not in
 //! `DECLARED_SATELLITES` fails until someone lists it.
 
@@ -69,6 +69,7 @@ const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 /// each is swept. A root that is not listed here fails the gate: an unlisted satellite is a
 /// place the rule would not be checked.
 const DECLARED_SATELLITES: &[&str] = &[
+    "crates/ci-fly-runner",
     "crates/nucleus-decision-protocol/fuzz",
     "crates/nucleus-egress-proxy/fuzz",
     "crates/portcullis-zkvm-guest",
