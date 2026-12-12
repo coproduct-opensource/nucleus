@@ -287,7 +287,8 @@ population_floor = 278
 # Together with bundle CAS, 50 of 105 production crates enforce all seven lints.
 # Telemetry now handles optional exporters and incomplete mount records through checked paths.
 # 51 of 105 production crates enforce the totality lints.
-floor_bp = 4857
+# In-memory machine drivers reject poisoned state and exhausted IDs. 52 of 105.
+floor_bp = 4952
 floor_set = "measurement"
 population_floor = 105
 
