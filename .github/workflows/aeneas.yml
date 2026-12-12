@@ -8,12 +8,14 @@ on:
       - "crates/nucleus-ifc-kernel/src/**"
       - ".github/workflows/aeneas.yml"
       - ".github/actions/setup-aeneas/action.yml"
+      - ".github/actions/hydrate-mathlib/action.yml"
   pull_request:
     paths:
       - "crates/portcullis-core/lean/**"
       - "crates/nucleus-ifc-kernel/src/**"
       - ".github/workflows/aeneas.yml"
       - ".github/actions/setup-aeneas/action.yml"
+      - ".github/actions/hydrate-mathlib/action.yml"
   # Weekly canary to catch Mathlib/toolchain drift
   schedule:
     - cron: "0 8 * * 1"  # Every Monday at 8am UTC
@@ -244,31 +246,28 @@ jobs:
             lake-v1-portcullis-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/portcullis-core/lean/lean-toolchain', 'crates/portcullis-core/lean/lake-manifest.json', 'crates/portcullis-core/lean/lakefile.lean') }}-
 
       # --- Verify proofs type-check ---
+      - name: Hydrate Mathlib artifacts
+        uses: ./.github/actions/hydrate-mathlib
+        with:
+          package: crates/portcullis-core/lean
       - name: Build Lean project with cached artifacts
-        uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
+        working-directory: crates/portcullis-core/lean
         env:
           LEAN_NUM_THREADS: "4"
-        with:
-          lake-package-directory: crates/portcullis-core/lean
-          auto-config: "false"
-          build: "true"
-          test: "false"
-          lint: "false"
-          use-mathlib-cache: "true"
-          use-github-cache: "false"
-          build-args: >-
-            PortcullisCoreBridge
-            ExposureProofs
-            DecidePureProofs
-            DeclassifyProofs
-            FlowProofs
-            FlowGraphProofs
-            CompartmentProofs
-            DelegationProofs
-            DerivationProofs
-            UnwindingNoninterference
-            UnwindingIFC
-            SessionCeilingProofs
+        run: |
+          lake build \
+            PortcullisCoreBridge \
+            ExposureProofs \
+            DecidePureProofs \
+            DeclassifyProofs \
+            FlowProofs \
+            FlowGraphProofs \
+            CompartmentProofs \
+            DelegationProofs \
+            DerivationProofs \
+            UnwindingNoninterference \
+            UnwindingIFC \
+            SessionCeilingProofs \
             ReceiptChainProofs
 
       # Only reached when the build above succeeded, so a failed build never
