@@ -618,6 +618,13 @@ pub fn from_repo(root: &Path) -> Result<Model> {
         }
     }
     gate_scripts.sort();
+    let replacements = read("ci/gatehouse-replacements.txt").unwrap_or_default();
+    // Hosted CI has no replacement entries and does not read archived gate definitions.
+    let legacy_gates = if parse_pin_list(&replacements).is_empty() {
+        std::collections::BTreeMap::new()
+    } else {
+        gate_defs(root)
+    };
     let mut model = from_parts_with_pins(
         &workflows,
         &ledger,
@@ -626,8 +633,8 @@ pub fn from_repo(root: &Path) -> Result<Model> {
         &allow,
         gate_scripts,
         &image_dependent,
-        &read("ci/gatehouse-replacements.txt").unwrap_or_default(),
-        &gate_defs(root),
+        &replacements,
+        &legacy_gates,
     )?;
     model.scope_lists = scope_lists(root, &model.workflows);
     Ok(model)
