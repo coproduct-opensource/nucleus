@@ -1092,7 +1092,7 @@ jobs:
     name: Ed25519 verify_strict gate (M-3)
     # GitHub-hosted on purpose: see `text-gates`. A relay on the pool costs a
     # slot and undoes the consolidation.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
     if: always()
@@ -1109,7 +1109,7 @@ jobs:
     name: Sandbox trusted-base gate
     # GitHub-hosted on purpose: see `text-gates`. A relay on the pool costs a
     # slot and undoes the consolidation.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
     if: always()
@@ -1126,7 +1126,7 @@ jobs:
     name: Fail-closed verifier gate
     # GitHub-hosted on purpose: see `text-gates`. A relay on the pool costs a
     # slot and undoes the consolidation.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
     if: always()
@@ -1143,7 +1143,7 @@ jobs:
     name: Mediation backstop gate (North Star)
     # GitHub-hosted on purpose: see `text-gates`. A relay on the pool costs a
     # slot and undoes the consolidation.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
     if: always()
@@ -1160,7 +1160,7 @@ jobs:
     name: The North Star status table cannot outrun its wiring
     # GitHub-hosted on purpose: see `text-gates`. A relay on the pool costs a
     # slot and undoes the consolidation.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
     if: always()
@@ -1177,7 +1177,7 @@ jobs:
     name: Extracted predicates have live call sites (C8)
     # GitHub-hosted on purpose: see `text-gates`. A relay on the pool costs a
     # slot and undoes the consolidation.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
     if: always()
@@ -1194,7 +1194,7 @@ jobs:
     name: The task compiler is offline by construction
     # GitHub-hosted on purpose: see `text-gates`. A relay on the pool costs a
     # slot and undoes the consolidation.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
     if: always()
@@ -1211,7 +1211,7 @@ jobs:
     name: No-unwitnessed-ingest gate (InputsAuthorized)
     # GitHub-hosted on purpose: see `text-gates`. A relay on the pool costs a
     # slot and undoes the consolidation.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
     if: always()
@@ -1228,7 +1228,7 @@ jobs:
     name: cfg(kani) divergences are inventoried and ratcheted
     # GitHub-hosted on purpose: see `text-gates`. A relay on the pool costs a
     # slot and undoes the consolidation.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
     if: always()
@@ -1245,7 +1245,7 @@ jobs:
     name: Sealed-home integrity gate (North Star)
     # GitHub-hosted on purpose: see `text-gates`. A relay on the pool costs a
     # slot and undoes the consolidation.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
     if: always()
@@ -1262,7 +1262,7 @@ jobs:
     name: Governor trusted-key set is not workload-writable
     # GitHub-hosted on purpose: see `text-gates`. A relay on the pool costs a
     # slot and undoes the consolidation.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
     if: always()
