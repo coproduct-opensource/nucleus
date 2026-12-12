@@ -21,7 +21,7 @@ permissions:
 jobs:
   changed-crates:
     name: Detect changed crates
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 10
     outputs:
       all: ${{ steps.detect.outputs.all }}
