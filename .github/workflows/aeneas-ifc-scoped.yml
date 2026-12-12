@@ -44,6 +44,8 @@ on:
       - "crates/nucleus-ifc-kernel/**"
       - "crates/portcullis-core/lean/**"
       - ".github/workflows/aeneas-ifc-scoped.yml"
+      - ".github/actions/setup-aeneas/action.yml"
+      - ".github/actions/hydrate-mathlib/action.yml"
   pull_request:
     paths:
       # C8 "re-checked on every change": the proof's production domain is the
@@ -55,6 +57,8 @@ on:
       - "crates/nucleus-ifc-kernel/**"
       - "crates/portcullis-core/lean/**"
       - ".github/workflows/aeneas-ifc-scoped.yml"
+      - ".github/actions/setup-aeneas/action.yml"
+      - ".github/actions/hydrate-mathlib/action.yml"
   merge_group:
   workflow_dispatch:
 
@@ -91,7 +95,7 @@ jobs:
   # single group's fifty required contexts already saturate the pool".
   scope:
     name: Scoped Aeneas (Rust → Lean 4) — routing decision
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 5
     outputs:
       relevant: ${{ steps.scope.outputs.relevant }}
@@ -113,7 +117,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.merge_group.base_sha }}
           HEAD: ${{ github.event.merge_group.head_sha }}
-          PATTERN: '^\.github/workflows/aeneas\-ifc\-scoped\.yml$|^crates/nucleus\-ifc\-kernel/|^crates/portcullis\-core/lean/'
+          PATTERN: '^\.github/actions/hydrate\-mathlib/action\.yml$|^\.github/actions/setup\-aeneas/action\.yml$|^\.github/workflows/aeneas\-ifc\-scoped\.yml$|^crates/nucleus\-ifc\-kernel/|^crates/portcullis\-core/lean/'
         run: |
           set -euo pipefail
           if [ "$EVENT" != "merge_group" ]; then
@@ -134,22 +138,8 @@ jobs:
   aeneas-ifc-scoped:
     name: Scoped Aeneas (Rust → Lean 4) + parity tests
     needs: scope
-    # The build pool ONLY when there is something to build; otherwise the gate
-    # pool, where a job that reports and exits costs nothing scarce.
-    #
-    # The job still RUNS either way. That is deliberate: it keeps the required
-    # context reporting for the reason the `-noop` twin exists — a workflow that
-    # `paths:` filters out never reports its context at all and blocks forever.
-    # This does NOT lean on "a skipped required check counts as passed", even
-    # though `coverage-matrix.yml` documents that it does.
-    #
-    # GitHub expressions return VALUES, not booleans, so `c && a || b` is a
-    # ternary: false picks `b`, and an unset `CI_BUILD_RUNNER` falls through its
-    # own `||` chain rather than yielding an empty label.
-    runs-on: >-
-      ${{ needs.scope.outputs.relevant == 'true'
-          && (vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest')
-          || (vars.CI_RUNNER || 'ubuntu-latest') }}
+    # Out-of-scope groups still report the required context.
+    runs-on: ubuntu-24.04
     timeout-minutes: 40
 
     steps:
@@ -188,60 +178,11 @@ jobs:
         if: needs.scope.outputs.relevant == 'true'
         run: cargo test -p nucleus-ifc-kernel --lib extracted
 
-      # --- Aeneas prebuilt binaries (Charon + Aeneas, no OCaml build) ---
-      - name: Cache Aeneas binary
-        if: runner.environment == 'github-hosted' && (needs.scope.outputs.relevant == 'true')
-        id: cache-aeneas-bin
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
-        with:
-          path: /tmp/aeneas-bin
-          key: aeneas-bin-${{ runner.os }}-${{ runner.arch }}-${{ env.AENEAS_RELEASE }}
-
-      - name: Download Aeneas pre-built binaries
-        if: needs.scope.outputs.relevant == 'true' && (steps.cache-aeneas-bin.outputs.cache-hit != 'true') && runner.environment == 'github-hosted'
-        run: |
-          gh release download "$AENEAS_RELEASE" \
-            --repo AeneasVerif/aeneas \
-            --pattern "aeneas-linux-$(uname -m).tar.gz" \
-            --dir /tmp
-          mkdir -p /tmp/aeneas-bin
-          tar xzf /tmp/aeneas-linux-"$(uname -m)".tar.gz -C /tmp/aeneas-bin
-        env:
-          GH_TOKEN: ${{ github.token }}
-
-      - name: Add Aeneas to PATH
+      - name: Install verified Aeneas and Charon
         if: needs.scope.outputs.relevant == 'true'
-        # Self-hosted: use the baked copy when the image has one, and otherwise
-        # install to the machine's persistent volume.
-        run: |
-          set -euo pipefail
-          if [ "${{ runner.environment }}" = "github-hosted" ]; then
-            echo "/tmp/aeneas-bin" >> "$GITHUB_PATH"
-          elif [ -x /opt/aeneas/aeneas ]; then
-            echo "/opt/aeneas" >> "$GITHUB_PATH"
-          else
-            # Not baked, and on the Fly pool it cannot be: Charon + Aeneas do not
-            # fit under Fly's 8 GB uncompressed rootfs cap, which is why the
-            # image that tried took the pool down (#2719, #2721). The machine's
-            # 40 GB volume has room, so this downloads once per MACHINE rather
-            # than once per job, and falls back to scratch where there is no
-            # volume so the lane never depends on one existing.
-            dir="${AENEAS_CACHE:-/data/cache/aeneas}/$AENEAS_RELEASE"
-            mkdir -p "$dir" 2>/dev/null || dir="${RUNNER_TEMP:-/tmp}/aeneas/$AENEAS_RELEASE"
-            mkdir -p "$dir"
-            if [ ! -x "$dir/aeneas" ]; then
-              tmp="$(mktemp -d)"
-              gh release download "$AENEAS_RELEASE" \
-                --repo AeneasVerif/aeneas \
-                --pattern "aeneas-linux-$(uname -m).tar.gz" \
-                --dir "$tmp"
-              tar xzf "$tmp/aeneas-linux-$(uname -m).tar.gz" -C "$dir"
-              rm -rf "$tmp"
-            fi
-            echo "$dir" >> "$GITHUB_PATH"
-          fi
-        env:
-          GH_TOKEN: ${{ github.token }}
+        uses: ./.github/actions/setup-aeneas
+        with:
+          release: ${{ env.AENEAS_RELEASE }}
 
       - name: Verify tools
         if: needs.scope.outputs.relevant == 'true'
@@ -500,7 +441,9 @@ jobs:
           SEGMENT_DOWNLOAD_TIMEOUT_MINS: "5"
         with:
           path: |
-            crates/portcullis-core/lean/.lake
+            crates/portcullis-core/lean/.lake/*
+            !crates/portcullis-core/lean/.lake/packages
+            crates/portcullis-core/lean/.lake/packages/*
             !crates/portcullis-core/lean/.lake/packages/mathlib
           key: lake-v1-portcullis-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/portcullis-core/lean/lean-toolchain', 'crates/portcullis-core/lean/lake-manifest.json', 'crates/portcullis-core/lean/lakefile.lean') }}-${{ github.job }}-${{ hashFiles('crates/portcullis-core/lean/**/*.lean', '!crates/portcullis-core/lean/.lake/**') }}
           restore-keys: |
@@ -508,6 +451,12 @@ jobs:
             lake-v1-portcullis-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/portcullis-core/lean/lean-toolchain', 'crates/portcullis-core/lean/lake-manifest.json', 'crates/portcullis-core/lean/lakefile.lean') }}-
 
       # --- Build the theorem + capture the REAL axiom set ---
+      - name: Hydrate Mathlib artifacts
+        if: needs.scope.outputs.relevant == 'true'
+        uses: ./.github/actions/hydrate-mathlib
+        with:
+          package: crates/portcullis-core/lean
+
       - name: Build Lean project with cached artifacts
         if: needs.scope.outputs.relevant == 'true'
         uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
@@ -519,7 +468,7 @@ jobs:
           build: "true"
           test: "false"
           lint: "false"
-          use-mathlib-cache: "true"
+          use-mathlib-cache: "false"
           use-github-cache: "false"
           build-args: >-
             PortcullisCoreIFC
@@ -551,7 +500,9 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            crates/portcullis-core/lean/.lake
+            crates/portcullis-core/lean/.lake/*
+            !crates/portcullis-core/lean/.lake/packages
+            crates/portcullis-core/lean/.lake/packages/*
             !crates/portcullis-core/lean/.lake/packages/mathlib
           key: ${{ steps.lake-cache.outputs.cache-primary-key }}
 

@@ -27,12 +27,4 @@
 # `github-hosted` inside each job body returns 1 for all seven and reads as "still
 # image-dependent, the advisory is a false positive". It is the `if:`/`with:` distinction that
 # decides, and only the invariant's own predicate makes it.
-aeneas-certchain/aeneas-certchain
-aeneas-decide-pure/aeneas-decide-pure
-aeneas-ifc-scoped/aeneas-ifc-scoped
-aeneas-oidc-spiffe/aeneas-oidc-spiffe
-aeneas/aeneas-translate
-ci/musl-check
-ci/workspace-tests
-ck-policy-aeneas/ck-policy-aeneas
-deny/deny
+# Ordinary Linux jobs now run on standard GitHub-hosted Ubuntu.

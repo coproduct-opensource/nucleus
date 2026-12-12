@@ -91,7 +91,10 @@ fn denial_budget_from_env() -> u32 {
 /// Returns `(sink, monitor)`. Both handles refer to the same object; the second
 /// exists so the process can read violations back out at `/v1/health` and at
 /// exit.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "one constructor wires all monitored audit sinks"
+)]
 pub fn build_monitored_sink(
     file_lockdown: Arc<AtomicBool>,
     stream_lockdown: Arc<AtomicBool>,
@@ -152,7 +155,10 @@ impl ToolProxyVerdictSink {
     /// Private: see [`build_monitored_sink`]. The unit tests below construct
     /// bare sinks because their subject is the sink's own behaviour; the live
     /// path cannot.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the inner sink shares the caller's policy and lockdown state"
+    )]
     fn new(
         file_lockdown: Arc<AtomicBool>,
         stream_lockdown: Arc<AtomicBool>,

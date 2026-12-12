@@ -54,7 +54,7 @@ fn main() {
 fn embed_migrations(crate_dir: &Path) {
     let dir = crate_dir.join("migrations");
     println!("cargo:rerun-if-changed={}", dir.display());
-    let mut entries: Vec<(i64, String, PathBuf)> = std::fs::read_dir(&dir)
+    let mut entries: Vec<(i64, String, String)> = std::fs::read_dir(&dir)
         .unwrap_or_else(|e| panic!("reading {}: {e}", dir.display()))
         .map(|entry| {
             let path = entry
@@ -73,7 +73,11 @@ fn embed_migrations(crate_dir: &Path) {
             let version: i64 = version
                 .parse()
                 .unwrap_or_else(|e| panic!("{}: version {version:?}: {e}", path.display()));
-            (version, description.replace('_', " "), path)
+            (
+                version,
+                description.replace('_', " "),
+                format!("/migrations/{name}"),
+            )
         })
         .collect();
     entries.sort_by_key(|(version, _, _)| *version);
@@ -93,8 +97,7 @@ fn embed_migrations(crate_dir: &Path) {
     let mut out = String::from("&[\n");
     for (version, description, path) in &entries {
         out.push_str(&format!(
-            "    Migration {{ version: {version}, description: {description:?}, sql: include_str!({:?}) }},\n",
-            path.display().to_string()
+            "    Migration {{ version: {version}, description: {description:?}, sql: include_str!(concat!(env!(\"CARGO_MANIFEST_DIR\"), {path:?})) }},\n"
         ));
     }
     out.push_str("]\n");

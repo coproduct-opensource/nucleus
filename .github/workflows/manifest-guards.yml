@@ -36,7 +36,7 @@ permissions:
 jobs:
   manifest-guards:
     name: Manifest Guards
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     # 15 since this job began building xtask for `pin-parity`, matching every other
     # job that runs `cargo run -p xtask` (ci-assurance, ck-admit, line-ratchet).
     timeout-minutes: 15
@@ -47,7 +47,8 @@ jobs:
 
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
 
       - name: Cargo metadata smoke (whole workspace parses, empty stderr)
         run: |
@@ -117,6 +118,11 @@ jobs:
       # is excluded on purpose: those are upstream packages' own pins and differ legitimately.
       - name: One fact, one value (elan, aeneas/charon, lean-toolchain)
         run: cargo run -q -p xtask -- pin-parity
+      # Four Dependabot pull requests (#3504, #3509, #3530, #3539) each deleted the plugin's
+      # MCP SDK override from its lockfile and moved the SDK back to 1.30.0, under the
+      # GHSA-6qxp-vccf-f47h floor. Nothing in CI read that lockfile.
+      - name: The plugin lockfile keeps its overrides and the MCP SDK floor
+        run: cargo run -q -p xtask -- pnpm-lock-floors
       # The manager validates POOLS at startup and nothing validated the COMMITTED
       # default, so it had drifted into a config the manager refuses: requires_volume
       # with zero volumes for eight machines. That is the value a fresh deployment
@@ -139,15 +145,7 @@ jobs:
       # Pinning it makes the reason a line of prose in review instead of a digit in a command.
       - name: A coverage floor may not move without saying so
         run: cargo run -q -p xtask -- coverage-floor
-      # Two clocks run over the same work: the gatehouse action's `timeout`, which the runner
-      # is SUPPOSED to enforce and report, and the job's `timeout-minutes`, which GitHub
-      # enforces and does not report. (Measured 2026-09-11: the runner does not in fact
-      # enforce its own -- see gatehouse-shadow.yml. That is a defect one level below this
-      # gate, and it does not make the declaration arithmetic any less wrong.) When GitHub's is first the runner never reports -- the job ends `cancelled`, the
-      # same conclusion an infrastructure fault gives, and the overrun carries no verdict. The
-      # shadow lane was in exactly that state: a 2700s gate, run twice for the agreement line,
-      # inside a 2700s job. 304 runs over two days produced no verdict at all.
-      - name: A gate's timeout must fire before its job is killed
+      - name: Enforce native job timeout budgets
         run: cargo run -q -p xtask -- gate-budget
 
       # This repository's first rule about reading CI, applied to CI reading itself. GitHub runs

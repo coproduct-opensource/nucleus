@@ -145,11 +145,6 @@ nix = { version = "0.32.0", features = ["sched", "process", "signal", "poll"] }
 # Already in the tree (tempfile, cap-std), so no new crate.
 rustix = { version = "1.1.4", default-features = false, features = ["std", "process"] }
 
-[target.'cfg(unix)'.dev-dependencies]
-# The state-directory regression exercises umask in a separate Unix process.
-# Production libc remains Linux-only; macOS must also compile this test.
-libc = "0.2"
-
 [dev-dependencies]
 # `state_lock`'s isolated umask test runs on macOS as well as Linux.
 libc = "0.2"
@@ -185,3 +180,8 @@ nucleus-oidc-core = { path = "../nucleus-oidc-core" }
 
 [lints]
 workspace = true
+
+# `state_lock`'s umask test calls umask(2) on every unix; the linux-only `libc`
+# above left the test build broken on macOS.
+[target.'cfg(unix)'.dev-dependencies]
+libc = "0.2"

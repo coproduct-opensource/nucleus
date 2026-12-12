@@ -64,9 +64,10 @@ jobs:
         # was observed hanging runner jobs for 15+ minutes.
         if: ${{ runner.environment == 'github-hosted' }}
         with:
-          cache-on-failure: true
-      - name: Cache Kani toolchain
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Restore Kani toolchain
+        id: kani_cache
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.kani
           # Key on the PINNED Kani version, NOT the workflow file: hashing the
@@ -110,6 +111,12 @@ jobs:
           # inlined grep -rc on a DIRECTORY printed per-file lines, the arithmetic
           # errored, PROOF_COUNT was never set, and the gate passed on "".
           scripts/check-kani-proof-count.sh --strict
+      - name: Save the verified Kani toolchain on main
+        if: github.ref == 'refs/heads/main' && steps.kani_cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.kani
+          key: ${{ steps.kani_cache.outputs.cache-primary-key }}
       - name: Summary
         if: always()
         env:
@@ -145,10 +152,10 @@ jobs:
       - uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae # v2.9.1
         if: ${{ runner.environment == 'github-hosted' }}
         with:
-          cache-on-failure: true
-      - name: Cache Kani toolchain
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Restore Kani toolchain
         if: ${{ runner.environment == 'github-hosted' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.kani
           key: kani-toolchain-${{ runner.os }}-kani-0.67.0
@@ -190,9 +197,9 @@ jobs:
         # was observed hanging runner jobs for 15+ minutes.
         if: ${{ runner.environment == 'github-hosted' }}
         with:
-          cache-on-failure: true
-      - name: Cache Kani toolchain
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Restore Kani toolchain
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.kani
           # Key on the PINNED Kani version, NOT the workflow file: hashing the
@@ -282,9 +289,9 @@ jobs:
         # was observed hanging runner jobs for 15+ minutes.
         if: ${{ runner.environment == 'github-hosted' }}
         with:
-          cache-on-failure: true
-      - name: Cache Kani toolchain
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Restore Kani toolchain
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.kani
           # Key on the PINNED Kani version, NOT the workflow file: hashing the
@@ -347,9 +354,9 @@ jobs:
         # was observed hanging runner jobs for 15+ minutes.
         if: ${{ runner.environment == 'github-hosted' }}
         with:
-          cache-on-failure: true
-      - name: Cache Kani toolchain
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+      - name: Restore Kani toolchain
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.kani
           # Key on the PINNED Kani version, NOT the workflow file: hashing the
@@ -394,7 +401,7 @@ jobs:
     if: github.event_name != 'schedule'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.kani
           key: kani-toolchain-${{ runner.os }}-kani-0.67.0
@@ -449,7 +456,7 @@ jobs:
           - proof_trusted_from_remote_rejected
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.kani
           key: kani-toolchain-${{ runner.os }}-kani-0.67.0
@@ -470,7 +477,7 @@ jobs:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5
+      - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.kani
           key: kani-toolchain-${{ runner.os }}-kani-0.67.0
