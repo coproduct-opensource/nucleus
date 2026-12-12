@@ -229,7 +229,8 @@ impl std::fmt::Display for ProgressDimension {
 /// # Height
 ///
 /// `height() = Σ dimension.ordinal()`, ranging from 0 (bottom) to 24 (top).
-/// The height function is a lattice homomorphism to (ℕ, min, max).
+/// Height is monotone under the componentwise order. Different positions
+/// can have the same height while remaining incomparable.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Default)]
 #[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct ProgressLattice {
@@ -435,14 +436,19 @@ impl std::fmt::Display for ProgressLattice {
 // TESTS
 // ═══════════════════════════════════════════════════════════════════════════
 
+portcullis_core::lattice_laws!(
+    progress_laws,
+    ProgressLattice,
+    tests::sample_positions(),
+    [bounded, distributive]
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::frame::CompleteLattice;
 
-    // ── Lattice law verification ──────────────────────────────────────
-
-    fn sample_positions() -> Vec<ProgressLattice> {
+    pub(super) fn sample_positions() -> Vec<ProgressLattice> {
         vec![
             ProgressLattice::bottom(),
             ProgressLattice::top(),
@@ -463,146 +469,6 @@ mod tests {
                 ..Default::default()
             },
         ]
-    }
-
-    #[test]
-    fn test_meet_commutativity() {
-        for a in sample_positions() {
-            for b in sample_positions() {
-                assert_eq!(a.meet(&b), b.meet(&a), "meet must be commutative");
-            }
-        }
-    }
-
-    #[test]
-    fn test_join_commutativity() {
-        for a in sample_positions() {
-            for b in sample_positions() {
-                assert_eq!(a.join(&b), b.join(&a), "join must be commutative");
-            }
-        }
-    }
-
-    #[test]
-    fn test_meet_associativity() {
-        let samples = sample_positions();
-        for a in &samples {
-            for b in &samples {
-                for c in &samples {
-                    assert_eq!(
-                        a.meet(&b.meet(c)),
-                        a.meet(b).meet(c),
-                        "meet must be associative"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn test_join_associativity() {
-        let samples = sample_positions();
-        for a in &samples {
-            for b in &samples {
-                for c in &samples {
-                    assert_eq!(
-                        a.join(&b.join(c)),
-                        a.join(b).join(c),
-                        "join must be associative"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn test_idempotence() {
-        for a in sample_positions() {
-            assert_eq!(a.meet(&a), a, "meet must be idempotent");
-            assert_eq!(a.join(&a), a, "join must be idempotent");
-        }
-    }
-
-    #[test]
-    fn test_absorption() {
-        for a in sample_positions() {
-            for b in sample_positions() {
-                // a ∧ (a ∨ b) = a
-                assert_eq!(a.meet(&a.join(&b)), a, "absorption: a ∧ (a ∨ b) = a");
-                // a ∨ (a ∧ b) = a
-                assert_eq!(a.join(&a.meet(&b)), a, "absorption: a ∨ (a ∧ b) = a");
-            }
-        }
-    }
-
-    #[test]
-    fn test_distributivity() {
-        let samples = sample_positions();
-        for a in &samples {
-            for b in &samples {
-                for c in &samples {
-                    // a ∧ (b ∨ c) = (a ∧ b) ∨ (a ∧ c)
-                    let lhs = a.meet(&b.join(c));
-                    let rhs = a.meet(b).join(&a.meet(c));
-                    assert_eq!(lhs, rhs, "meet must distribute over join");
-
-                    // a ∨ (b ∧ c) = (a ∨ b) ∧ (a ∨ c)
-                    let lhs = a.join(&b.meet(c));
-                    let rhs = a.join(b).meet(&a.join(c));
-                    assert_eq!(lhs, rhs, "join must distribute over meet");
-                }
-            }
-        }
-    }
-
-    // ── Bounded lattice laws ──────────────────────────────────────────
-
-    #[test]
-    fn test_top_is_meet_identity() {
-        let top = ProgressLattice::top();
-        for a in sample_positions() {
-            assert_eq!(a.meet(&top), a, "a ∧ ⊤ = a");
-        }
-    }
-
-    #[test]
-    fn test_bottom_is_join_identity() {
-        let bottom = ProgressLattice::bottom();
-        for a in sample_positions() {
-            assert_eq!(a.join(&bottom), a, "a ∨ ⊥ = a");
-        }
-    }
-
-    #[test]
-    fn test_bottom_is_meet_annihilator() {
-        let bottom = ProgressLattice::bottom();
-        for a in sample_positions() {
-            assert_eq!(a.meet(&bottom), bottom, "a ∧ ⊥ = ⊥");
-        }
-    }
-
-    #[test]
-    fn test_top_is_join_annihilator() {
-        let top = ProgressLattice::top();
-        for a in sample_positions() {
-            assert_eq!(a.join(&top), top, "a ∨ ⊤ = ⊤");
-        }
-    }
-
-    // ── Partial order consistency ─────────────────────────────────────
-
-    #[test]
-    fn test_leq_consistent_with_meet() {
-        for a in sample_positions() {
-            for b in sample_positions() {
-                // a ≤ b iff a ∧ b = a
-                assert_eq!(
-                    a.leq(&b),
-                    a.meet(&b) == a,
-                    "leq must be consistent with meet"
-                );
-            }
-        }
     }
 
     #[test]

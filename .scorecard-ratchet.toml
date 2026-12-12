@@ -135,7 +135,8 @@ population_floor = 211
 # on this tree: 128 of 278 obligations.
 # Exhaustive truth-order checks cover all four Verdict values and both bounds.
 # Both queued algebra changes and the verdict suite measure 141 of 278.
-floor_bp = 5071
+# The shared ProgressLattice suites raise coverage to 156 of 278 obligations.
+floor_bp = 5611
 floor_set = "measurement"
 population_floor = 278
 
