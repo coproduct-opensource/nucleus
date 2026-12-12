@@ -285,7 +285,9 @@ population_floor = 278
 # all seven from its first commit, in its library and its binary. 47 of 104 = 45.19%.
 # Rubric grade migration reuses checked target positions and declares totality.
 # Together with bundle CAS, 50 of 105 production crates enforce all seven lints.
-floor_bp = 4761
+# Telemetry now handles optional exporters and incomplete mount records through checked paths.
+# 51 of 105 production crates enforce the totality lints.
+floor_bp = 4857
 floor_set = "measurement"
 population_floor = 105
 

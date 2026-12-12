@@ -333,12 +333,12 @@ pub(super) fn cgroup_paths(groups: &str, mounts: &str) -> io::Result<Vec<PathBuf
         if after.split_whitespace().next() != Some("cgroup2") {
             continue;
         }
-        let fields: Vec<_> = before.split_whitespace().collect();
-        if fields.len() < 5 {
+        let mut fields = before.split_whitespace().skip(3);
+        let (Some(root), Some(mount)) = (fields.next(), fields.next()) else {
             continue;
-        }
-        let root = PathBuf::from(unescape(fields[3]));
-        let mount = PathBuf::from(unescape(fields[4]));
+        };
+        let root = PathBuf::from(unescape(root));
+        let mount = PathBuf::from(unescape(mount));
         let Ok(relative) = Path::new(group).strip_prefix(&root) else {
             continue;
         };
