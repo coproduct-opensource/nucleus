@@ -131,7 +131,11 @@ population_floor = 211
 # CommandLattice, BudgetLattice and TimeLattice have never had associativity or
 # absorption checked -- so it is its own commit. This number rises when that
 # lands.
-floor_bp = 4280
+# The temporal bounds law suite and the literal delegation suite both count
+# on this tree: 128 of 278 obligations.
+# Exhaustive truth-order checks cover all four Verdict values and both bounds.
+# Both queued algebra changes and the verdict suite measure 141 of 278.
+floor_bp = 5071
 floor_set = "measurement"
 population_floor = 278
 
