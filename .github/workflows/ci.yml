@@ -766,7 +766,7 @@ jobs:
     name: Declassify sink scope is enforced
     # GitHub-hosted: a relay that only reads a step outcome should not hold a
     # pool slot. See `text-gates`.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: live-path-gates
     if: always()
@@ -783,7 +783,7 @@ jobs:
     name: The node records pod lineage on the live path (C2)
     # GitHub-hosted: a relay that only reads a step outcome should not hold a
     # pool slot. See `text-gates`.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: live-path-gates
     if: always()
@@ -800,7 +800,7 @@ jobs:
     name: C1 inbound fences are enforced
     # GitHub-hosted: a relay that only reads a step outcome should not hold a
     # pool slot. See `text-gates`.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: live-path-gates
     if: always()
@@ -817,7 +817,7 @@ jobs:
     name: Gates must fail on their own subject
     # GitHub-hosted: a relay that only reads a step outcome should not hold a
     # pool slot. See `text-gates`.
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: live-path-gates
     if: always()
