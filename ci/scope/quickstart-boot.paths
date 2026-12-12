@@ -13,6 +13,9 @@
 .github/workflows/quickstart-boot.yml
 ci/scope/quickstart-boot.paths
 crates/ci-scope/**
+.github/actions/musl-compiler-cache/action.yml
+Cargo.lock
+rust-toolchain.toml
 
 # The host and guest the boot job builds and boots.
 crates/nucleus-cli/**

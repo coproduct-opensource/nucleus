@@ -107,7 +107,7 @@ mod tests {
         let state = RequestProofs::open(&args, dir.path(), false)
             .unwrap()
             .unwrap();
-        let key = rcgen::KeyPair::generate().unwrap();
+        let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let cert = rcgen::CertificateParams::new(vec!["client.example.test".into()])
             .unwrap()
             .self_signed(&key)
@@ -121,7 +121,7 @@ mod tests {
         let router = Router::new()
             .route("/v1/health", get(|| async { "ok" }))
             .layer(middleware::from_fn_with_state(state, check));
-        let wrong = rcgen::KeyPair::generate().unwrap();
+        let wrong = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
         let proof = nucleus_identity::dpop::DpopProofBuilder::new(
             "GET",
             "https://api.example.test/v1/health",

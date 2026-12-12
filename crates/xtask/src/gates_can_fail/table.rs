@@ -20,15 +20,6 @@ pub enum Family {
         sub: &'static str,
         flags: &'static str,
     },
-    /// A gate CI invokes with a flag this harness cannot supply, probed bare on the conjuncts
-    /// that do not need it. Pays for the difference with two assertions: the clean bare run is
-    /// GREEN, and the perturbed bare run reds WITH `marker` in its output -- exit status alone
-    /// cannot tell "the conjunct under test fired" from "the gate fell over on the way there".
-    XtaskPartial {
-        sub: &'static str,
-        ci_flags: &'static str,
-        marker: &'static str,
-    },
     /// A gate CI invokes with flags naming files the JOB generates and the tree does not carry.
     /// CI's flags are asserted verbatim; the probe's may differ ONLY in the generated paths.
     XtaskGenerated {
@@ -243,28 +234,6 @@ pub fn probes() -> Vec<Probe> {
             desc: "a pipeline added to a block with no pipefail",
             perturb: pert!(perturb_pipefail_new_unguarded_pipe),
         },
-        // gatehouse-pin, probed on the two conjuncts that need no gatehouse checkout. It was
-        // UNCOVERED as "takes --gatehouse <path>", which is true of its THIRD conjunct only.
-        Probe {
-            family: Family::XtaskPartial {
-                sub: "gatehouse-pin",
-                ci_flags: "--gatehouse gatehouse",
-                marker: "the pins name different gatehouses",
-            },
-            target: ".github/workflows/gatehouse-shadow.yml",
-            desc: "two workflows building gatehouse at different commits",
-            perturb: pert!(perturb_gatehouse_ref_skew),
-        },
-        Probe {
-            family: Family::XtaskPartial {
-                sub: "gatehouse-pin",
-                ci_flags: "--gatehouse gatehouse",
-                marker: "a step runs a gatehouse no pin names",
-            },
-            target: ".github/workflows/gatehouse-shadow.yml",
-            desc: "a step falling back to the action's downloaded default",
-            perturb: pert!(perturb_gatehouse_bin_dir_dropped),
-        },
         // Retargeted when the harness left scripts/: the shell planted this in its own text,
         // which is now a one-line shim with no `mktemp` to rewrite. Any shell file the gate
         // scans is the same subject.
@@ -276,36 +245,9 @@ pub fn probes() -> Vec<Probe> {
         },
         Probe {
             family: xtask("action-inputs"),
-            target: ".github/workflows/gatehouse-shadow.yml",
+            target: ".github/workflows/aeneas.yml",
             desc: "a `with:` key the action does not declare",
             perturb: pert!(perturb_action_inputs_undeclared_key),
-        },
-        Probe {
-            family: Family::XtaskFlagged {
-                sub: "test-shards",
-                flags: "--check",
-            },
-            target: ".gatehouse/test-shards.toml",
-            desc: "a test-libs crate that builds a test-node crate, which is a stub in its pod",
-            perturb: pert!(perturb_test_shards_layout_drops_a_node_crate),
-        },
-        Probe {
-            family: Family::XtaskFlagged {
-                sub: "test-shards",
-                flags: "--check",
-            },
-            target: ".gatehouse/gates/test-libs.json",
-            desc: "a committed shard generation the layout no longer generates",
-            perturb: pert!(perturb_test_shards_generation_stale),
-        },
-        Probe {
-            family: Family::XtaskFlagged {
-                sub: "test-shards",
-                flags: "--check",
-            },
-            target: ".gatehouse/pipeline.writ",
-            desc: "a generated shard term in the plan the layout no longer generates",
-            perturb: pert!(perturb_test_shards_plan_term_stale),
         },
         Probe {
             family: xtask("workspace-members"),
@@ -352,9 +294,9 @@ pub fn probes() -> Vec<Probe> {
         },
         Probe {
             family: xtask("gate-budget"),
-            target: ".github/workflows/gatehouse-shadow.yml",
-            desc: "a gate timeout its job kills before the runner can report",
-            perturb: pert!(perturb_gate_budget_timeout),
+            target: ".github/workflows/audit.yml",
+            desc: "an audit job that inherits the six-hour default timeout",
+            perturb: pert!(perturb_remove_job_timeout),
         },
         // `GateMode::Preflight` builds the kernel `with_skip_for_testing()`, so an amendment is
         // just a second manifest; one entry added to `network_allow` is refused as
@@ -374,12 +316,6 @@ pub fn probes() -> Vec<Probe> {
             target: "crates/portcullis/src/kernel.rs",
             desc: "400 lines past the ceiling",
             perturb: pert!(perturb_line_ratchet),
-        },
-        Probe {
-            family: script("check-gate-defs-match-plan.sh", ""),
-            target: ".gatehouse/gates/fmt.json",
-            desc: "a gate definition that declares no tools",
-            perturb: pert!(perturb_gate_def_tools_dropped),
         },
         Probe {
             family: script("check-dep-ceiling.sh", ""),
@@ -614,7 +550,6 @@ pub const SELF_FALSIFIED: &[&str] = &[
 /// Subcommands whose ONLY route into CI is a script, with the script named. A row is a claim
 /// that is CHECKED: the named script must actually invoke the named subcommand.
 pub const SHIM_COVERED: &[&str] = &[
-    "gate-defs scripts/check-gate-defs-match-plan.sh",
     "inert-authority scripts/check-inert-authority.sh",
     "law-mechanisms  scripts/check-law-mechanisms.sh",
     "kani-coverage   scripts/check-kani-proof-count.sh",

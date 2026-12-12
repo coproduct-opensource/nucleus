@@ -201,20 +201,6 @@ enum Command {
         #[arg(long)]
         only: Option<String>,
     },
-    /// Compare executor gate definitions with the elaborated plan snapshot.
-    GateDefs {
-        /// An alternative elaborated gates JSON; defaults to the committed snapshot.
-        elaborated: Option<std::path::PathBuf>,
-    },
-    /// The two pins naming gatehouse must agree: `.gatehouse/pipeline.writ`'s import
-    /// digest must be the SHA-256 of `prelude/ci.writ` at `gatehouse-plan.yml`'s
-    /// `GATEHOUSE_REF`. Decided from declarations alone; reads no source tree.
-    GatehousePin {
-        /// A checkout of `coproduct-private/gatehouse`, which must be AT the pinned ref.
-        /// Without it only the two nucleus-side declarations can be read.
-        #[arg(long)]
-        gatehouse: Option<std::path::PathBuf>,
-    },
     /// Line-count ratchet, split by what decides the verdict.
     ///
     /// The declaration half is decided by `.line-ratchet.toml` alone and would give
@@ -304,9 +290,7 @@ enum Command {
     /// ci/coverage-floor.txt, so moving a coverage floor has to be written down. Decided
     /// from two committed files; measures no coverage.
     CoverageFloor,
-    /// A gate's own timeout must fire before the job running it is killed, or a gate
-    /// that overruns is reported as `cancelled` and carries no verdict. Decided from the
-    /// workflow and the action definition alone.
+    /// Require job timeouts across GitHub workflows and reject stale exceptions.
     GateBudget,
     /// A `run:` block that pipes without `pipefail` discards the exit status of every command
     /// but the last. Decided from workflow YAML alone; reads no source tree.
@@ -687,8 +671,6 @@ mod escape_lane;
 mod exemplar_scoreboard;
 mod fly_pools;
 mod gate_budget;
-mod gate_defs;
-mod gatehouse_pin;
 mod gates_can_fail;
 mod guest_kernel_mirror;
 mod guest_layer;
@@ -976,12 +958,6 @@ fn main() -> Result<()> {
             0 => Ok(()),
             code => std::process::exit(code),
         },
-        Command::GateDefs { elaborated } => {
-            gate_defs::check(&std::env::current_dir()?, elaborated.as_deref())
-        }
-        Command::GatehousePin { gatehouse } => {
-            gatehouse_pin::check(&std::env::current_dir()?, gatehouse)
-        }
         Command::LineRatchet { strict, entries } => {
             if entries {
                 line_ratchet::entries_json()
