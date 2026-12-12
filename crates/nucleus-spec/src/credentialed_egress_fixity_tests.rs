@@ -161,3 +161,38 @@ fn a_trailing_slash_on_the_base_does_not_double_the_separator() {
         Some("https://upstream.invalid/v1/messages")
     );
 }
+
+#[test]
+fn admission_matches_extracted_lean() {
+    #[derive(serde::Deserialize)]
+    struct Case {
+        requested: usize,
+        ceiling: Vec<usize>,
+        expected: bool,
+    }
+
+    #[derive(serde::Deserialize)]
+    struct Fixture {
+        entries: Vec<CredentialedEgressSpec>,
+        cases: Vec<Case>,
+    }
+
+    let fixture: Fixture = serde_json::from_str(include_str!(
+        "../../nucleus-cred-protocol/lean/admission-cases.json"
+    ))
+    .unwrap();
+    assert!(!fixture.cases.is_empty());
+    for case in fixture.cases {
+        let entry = &fixture.entries[case.requested];
+        let ceiling: Vec<_> = case
+            .ceiling
+            .iter()
+            .map(|i| fixture.entries[*i].clone())
+            .collect();
+        assert_eq!(
+            entry.admitted_by(&ceiling),
+            case.expected,
+            "{entry:?} in {ceiling:?}"
+        );
+    }
+}

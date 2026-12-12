@@ -23,7 +23,7 @@
     "effect_stubs": 10
   },
   "egress_proofs": {
-    "egress_proved": 0,
+    "egress_proved": 1,
     "egress_decisions_GUARD": 10
   }
 }
