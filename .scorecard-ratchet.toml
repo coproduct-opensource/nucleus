@@ -288,7 +288,8 @@ population_floor = 278
 # Telemetry now handles optional exporters and incomplete mount records through checked paths.
 # 51 of 105 production crates enforce the totality lints.
 # In-memory machine drivers reject poisoned state and exhausted IDs. 52 of 105.
-floor_bp = 4952
+# SPIFFE hail extracts the passport key through a checked fixed-size tail. 53 of 105.
+floor_bp = 5047
 floor_set = "measurement"
 population_floor = 105
 
