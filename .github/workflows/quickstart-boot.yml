@@ -125,7 +125,15 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         # Skips the rest of the job only when a non-empty diff touches nothing in the list; a
         # missing range or a failed diff RUNS it. A broken list fails the job (exit 2).
-        run: cargo run -q --locked -p ci-scope
+        shell: bash
+        run: |
+          # ci-scope uses only std. Build it without resolving the workspace's Git dependencies.
+          build="$(mktemp -d "$RUNNER_TEMP/ci-scope.XXXXXX")"
+          rustc --edition=2024 --crate-name ci_scope --crate-type rlib \
+            crates/ci-scope/src/lib.rs -o "$build/libci_scope.rlib"
+          rustc --edition=2024 --extern "ci_scope=$build/libci_scope.rlib" \
+            crates/ci-scope/src/main.rs -o "$build/ci-scope"
+          "$build/ci-scope"
       - name: Print the pin manifest
         if: steps.relevance.outputs.relevant == 'true'
         id: pins
