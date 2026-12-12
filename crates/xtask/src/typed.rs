@@ -127,13 +127,25 @@ pub fn lifts(src: &str) -> Vec<(String, String)> {
 ///
 /// The anti-over-claim check: a registry row naming a type that does not label
 /// its data would otherwise buy a point for nothing.
-pub fn labels_its_data(src: &str, ty: &str) -> bool {
-    let Some(i) = src.find(&format!("pub struct {ty} {{")) else {
-        return false;
-    };
-    let body = &src[i..];
-    let end = body.find("\n}").map_or(body.len(), |j| j);
-    body[..end].contains("Labeled<")
+fn labels_its_data(file: &syn::File, ty: &str) -> bool {
+    file.items.iter().any(|item| {
+        let syn::Item::Struct(item) = item else {
+            return false;
+        };
+        item.ident == ty
+            && matches!(item.vis, syn::Visibility::Public(_))
+            && item.fields.iter().any(|field| {
+                let syn::Type::Path(path) = &field.ty else {
+                    return false;
+                };
+                path.path.segments.last().is_some_and(|segment| {
+                    segment.ident == "Labeled"
+                        && matches!(&segment.arguments, syn::PathArguments::AngleBracketed(args)
+                            if args.args.len() == 3
+                                && args.args.iter().all(|arg| matches!(arg, syn::GenericArgument::Type(_))))
+                })
+            })
+    })
 }
 
 pub struct Typed;
@@ -163,6 +175,8 @@ impl Family for Typed {
             );
         }
 
+        let runtime_ast = syn::parse_file(runtime)
+            .map_err(|error| anyhow::anyhow!("cannot parse {RUNTIME}: {error}"))?;
         let mut discharged = BTreeSet::new();
         for (kind, ty) in lifts(runtime) {
             if !kinds.contains(&kind) {
@@ -171,7 +185,7 @@ impl Family for Typed {
                      discharges an obligation that does not exist."
                 );
             }
-            if !labels_its_data(runtime, &ty) {
+            if !labels_its_data(&runtime_ast, &ty) {
                 bail!(
                     "LIFTED_TO_TYPES says {ty} lifts NodeKind::{kind}, but {ty} carries no \
                      `Labeled<` field. A row cannot buy a point without the type behind it."
@@ -231,9 +245,24 @@ mod tests {
     #[test]
     fn a_type_without_a_labeled_field_does_not_discharge() {
         let src = "pub struct Bare {\n    data: Vec<u8>,\n}\n";
-        assert!(!labels_its_data(src, "Bare"));
+        assert!(!labels_its_data(&syn::parse_file(src).unwrap(), "Bare"));
         let ok = "pub struct Tagged {\n    data: Labeled<Vec<u8>, Trusted, Internal>,\n}\n";
-        assert!(labels_its_data(ok, "Tagged"));
+        assert!(labels_its_data(&syn::parse_file(ok).unwrap(), "Tagged"));
+    }
+
+    #[test]
+    fn only_a_direct_labeled_field_counts() {
+        let ast = syn::parse_file(
+            r#"
+            pub struct CommentOnly { data: Vec<u8> /* Labeled<Vec<u8>, Trusted, Internal> */ }
+            pub struct Phantom { data: PhantomData<Labeled<Vec<u8>, Trusted, Internal>> }
+            pub struct Qualified { data: labels::Labeled<Vec<u8>, Trusted, Internal> }
+        "#,
+        )
+        .unwrap();
+        assert!(!labels_its_data(&ast, "CommentOnly"));
+        assert!(!labels_its_data(&ast, "Phantom"));
+        assert!(labels_its_data(&ast, "Qualified"));
     }
 
     fn corpus(flow: &str, runtime: &str) -> BTreeMap<String, String> {
