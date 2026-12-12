@@ -12,7 +12,7 @@ keywords = ["spiffe", "identity", "mtls", "security", "workload"]
 categories = ["cryptography", "network-programming"]
 
 [features]
-experimental-composite-svid = ["dep:ml-dsa", "dep:p521"]
+experimental-composite-svid = ["dep:ml-dsa", "dep:p521", "dep:yasna"]
 default = []
 # Enable SPIRE integration for production deployments
 spire = ["dep:spiffe", "dep:futures-util"]
@@ -32,6 +32,7 @@ resolver = ["dep:reqwest"]
 
 [dependencies]
 ml-dsa = { version = "=0.1.2", optional = true, features = ["zeroize"] }
+yasna = { version = "0.6", optional = true }
 p521 = { version = "=0.14.1", optional = true, features = ["getrandom"] }
 nucleus-proto = { path = "../nucleus-proto" }
 tonic = { workspace = true }

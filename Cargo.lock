@@ -6295,6 +6295,7 @@ dependencies = [
  "tower",
  "tracing",
  "x509-parser",
+ "yasna",
 ]
 
 [[package]]

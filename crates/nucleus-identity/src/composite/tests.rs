@@ -17,10 +17,10 @@ fn ietf_vector_and_certificate() {
     let m = decode("/m");
     let ctx = decode("/ctx");
     let sig = decode("/vector/s");
-    key.verify(&m, b"", &sig).unwrap();
-    key.verify(&m, &ctx, &decode("/vector/sWithContext"))
+    key.verify_strict(&m, b"", &sig).unwrap();
+    key.verify_strict(&m, &ctx, &decode("/vector/sWithContext"))
         .unwrap();
-    assert!(key.verify(&m, &ctx, &sig).is_err());
+    assert!(key.verify_strict(&m, &ctx, &sig).is_err());
     let mut cert = decode("/vector/x5c");
     key.verify_certificate_signature(&cert).unwrap();
     // Mutate only the unsigned outer AlgorithmIdentifier. The original TBS
@@ -45,28 +45,29 @@ fn component_substitution_and_stripping() {
     let m = b"binding";
     let sig = a.sign(m, b"").unwrap();
     let other = b.sign(m, b"").unwrap();
-    key.verify(m, b"", &sig).unwrap();
+    key.verify_strict(m, b"", &sig).unwrap();
     let ctx = [1; 255];
-    key.verify(m, &ctx, &a.sign(m, &ctx).unwrap()).unwrap();
+    key.verify_strict(m, &ctx, &a.sign(m, &ctx).unwrap())
+        .unwrap();
     let mut substituted = key.encode();
     substituted[..PQ_KEY].copy_from_slice(&b.public_key().encode()[..PQ_KEY]);
     assert!(
         PublicKey::decode(&substituted)
             .unwrap()
-            .verify(m, b"", &sig)
+            .verify_strict(m, b"", &sig)
             .is_err()
     );
     let (pq, ec) = sig.split_at(PQ_SIG);
     let (pq2, ec2) = other.split_at(PQ_SIG);
-    assert!(key.verify(m, b"", pq).is_err());
-    assert!(key.verify(m, b"", ec).is_err());
-    assert!(key.verify(m, b"", &[pq, ec2].concat()).is_err());
-    assert!(key.verify(m, b"", &[pq2, ec].concat()).is_err());
+    assert!(key.verify_strict(m, b"", pq).is_err());
+    assert!(key.verify_strict(m, b"", ec).is_err());
+    assert!(key.verify_strict(m, b"", &[pq, ec2].concat()).is_err());
+    assert!(key.verify_strict(m, b"", &[pq2, ec].concat()).is_err());
     assert!(
-        key.verify(m, b"", &[sig.as_slice(), &[0]].concat())
+        key.verify_strict(m, b"", &[sig.as_slice(), &[0]].concat())
             .is_err()
     );
-    assert!(key.verify(b"changed", b"", &sig).is_err());
+    assert!(key.verify_strict(b"changed", b"", &sig).is_err());
     assert!(a.sign(m, &[0; 256]).is_err());
     assert!(PublicKey::decode(&key.encode()[..PQ_KEY]).is_err());
 }

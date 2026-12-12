@@ -1,6 +1,10 @@
 //! Experimental RFC 10073 signature primitive. No TLS registration or trust decisions.
 //! A key has a single purpose. Component private keys never cross this API.
-use ml_dsa::{Generate, Keypair, MlDsa87, Signer, Verifier};
+mod enrollment;
+use ml_dsa::{
+    Generate, Keypair, MlDsa87,
+    signature::{DigestSigner, DigestVerifier},
+};
 use p521::ecdsa;
 use sha2::{Digest, Sha512};
 
@@ -57,7 +61,13 @@ impl SigningKey {
             .expanded_key()
             .sign_deterministic(&input, LABEL)
             .map_err(|_| Error::Signature)?;
-        let ec: ecdsa::Signature = self.ec.try_sign(&input).map_err(|_| Error::Signature)?;
+        let ec: ecdsa::Signature = self
+            .ec
+            .try_sign_digest(|h: &mut Sha512| {
+                h.update(&input);
+                Ok(())
+            })
+            .map_err(|_| Error::Signature)?;
         Ok([pq.encode().as_slice(), ec.to_der().as_bytes()].concat())
     }
 }
@@ -88,7 +98,12 @@ impl PublicKey {
         })
     }
 
-    pub fn verify(&self, message: &[u8], context: &[u8], signature: &[u8]) -> Result<(), Error> {
+    pub fn verify_strict(
+        &self,
+        message: &[u8],
+        context: &[u8],
+        signature: &[u8],
+    ) -> Result<(), Error> {
         let input = representative(message, context)?;
         let (pq, der) = signature.split_at_checked(PQ_SIG).ok_or(Error::Signature)?;
         let ec = ecdsa::Signature::from_der(der).map_err(|_| Error::Signature)?;
@@ -100,7 +115,15 @@ impl PublicKey {
         if !self.pq.verify_with_context(&input, LABEL, &pq) {
             return Err(Error::Signature);
         }
-        self.ec.verify(&input, &ec).map_err(|_| Error::Signature)
+        self.ec
+            .verify_digest(
+                |h: &mut Sha512| {
+                    h.update(&input);
+                    Ok(())
+                },
+                &ec,
+            )
+            .map_err(|_| Error::Signature)
     }
 
     /// Verify the exact signed bytes with this issuer key. Path, identities,
@@ -115,7 +138,7 @@ impl PublicKey {
         {
             return Err(Error::Profile);
         }
-        self.verify(
+        self.verify_strict(
             cert.tbs_certificate.as_ref(),
             b"",
             &cert.signature_value.data,
