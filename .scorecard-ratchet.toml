@@ -131,7 +131,9 @@ population_floor = 211
 # CommandLattice, BudgetLattice and TimeLattice have never had associativity or
 # absorption checked -- so it is its own commit. This number rises when that
 # lands.
-floor_bp = 4280
+# ProgressLattice uses the shared bounded and distributive law suites.
+# Its 15 measured laws raise coverage from 119/278 to 134/278.
+floor_bp = 4820
 floor_set = "measurement"
 population_floor = 278
 
