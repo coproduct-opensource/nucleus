@@ -33,12 +33,12 @@ package «ckPolicyAeneas» where
 -- Charon+Aeneas generated `generated/{Funs,Types}.lean`. (Same commit the
 -- portcullis-core lean package pins.)
 require aeneas from git
-  "https://github.com/AeneasVerif/aeneas.git" @ "5138c03bd39e870abe1ad3a572865cf8c15f43d6" / "backends" / "lean"
+  "https://github.com/AeneasVerif/aeneas.git" @ "b89ab1eb38812ae8d668fae9974bbb92ca3eb37f" / "backends" / "lean"
 
--- Mathlib pin must match the Aeneas Lean toolchain (v4.30.0). Aeneas Std
+-- Mathlib pin must match the Aeneas Lean toolchain (v4.36.0). Aeneas Std
 -- transitively requires Mathlib; we pin it here so the lake-manifest is stable.
 require mathlib from git
-  "https://github.com/leanprover-community/mathlib4.git" @ "v4.30.0"
+  "https://github.com/leanprover-community/mathlib4.git" @ "v4.36.0"
 
 -- The Aeneas-generated core (committed verbatim — DO NOT hand-edit).
 -- Second-opinion axiom audit (#2567): `lake exe axiom-audit --root <Lib>` walks

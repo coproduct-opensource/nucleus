@@ -43,8 +43,8 @@ permissions:
   contents: read
 
 env:
-  AENEAS_RELEASE: nightly-2026.06.10
-  CHARON_NIGHTLY: nightly-2026-06-01
+  AENEAS_RELEASE: nightly-2026.12.12-b89ab1e
+  CHARON_NIGHTLY: nightly-2026-11-25
   EXTRACT_ROOT: portcullis_core::certchain::chain_attenuates
 
 jobs:

@@ -14,11 +14,11 @@ package «nucleusGithubOidc» where
 -- (`gh api …/git/refs/tags/nightly-2026.06.10` → 2a12be13…). Same commit the
 -- sibling portcullis-core/lean lakefile pins.
 require aeneas from git
-  "https://github.com/AeneasVerif/aeneas.git" @ "5138c03bd39e870abe1ad3a572865cf8c15f43d6" / "backends" / "lean"
+  "https://github.com/AeneasVerif/aeneas.git" @ "b89ab1eb38812ae8d668fae9974bbb92ca3eb37f" / "backends" / "lean"
 
--- Mathlib for omega/decide ergonomics; toolchain-matched (v4.30.0).
+-- Mathlib for omega/decide ergonomics; toolchain-matched (v4.36.0).
 require mathlib from git
-  "https://github.com/leanprover-community/mathlib4.git" @ "v4.30.0"
+  "https://github.com/leanprover-community/mathlib4.git" @ "v4.36.0"
 
 -- The Aeneas-generated OIDC→SPIFFE slice (from real Rust:
 -- crates/nucleus-github-oidc/src/extracted/oidc_spiffe.rs). UNMODIFIED Aeneas
