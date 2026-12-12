@@ -1,10 +1,24 @@
 # ADR 0003 — gatehouse owns the merge
 
-- Status: accepted (2026-09-06)
-- Supersedes the merge-queue half of [ADR 0002](0002-ci-is-a-verified-system.md); everything
+- Status: superseded on 2026-12-11. Originally accepted on 2026-09-06.
+- Superseded the merge-queue half of [ADR 0002](0002-ci-is-a-verified-system.md); everything
   else in 0002 stands
 - Applies to: `ci/merge-queue.toml`, `ci/required-checks.txt`, `crates/ci-spec/**`, branch
   protection on `main`, the merge-queue ruleset
+
+## Current merge admission
+
+The public repository uses GitHub's native merge queue for `main`. Standard GitHub-hosted
+runners produce its required checks. The [required-check ledger](../../ci/required-checks.txt)
+and [queue settings](../../ci/merge-queue.toml) record the configuration, and
+`cargo xtask ci-spec live-parity` compares them with the live branch protection and ruleset.
+[ADR 0002](0002-ci-is-a-verified-system.md) still describes how those invariants are checked.
+
+The hosted runner move, merge-admission cutover, and retirement of the private Gatehouse
+workflows landed in [#3616](https://github.com/coproduct-opensource/nucleus/pull/3616),
+[#3628](https://github.com/coproduct-opensource/nucleus/pull/3628), and
+[#3636](https://github.com/coproduct-opensource/nucleus/pull/3636). The decision below records
+the earlier architecture.
 
 ## Context
 
