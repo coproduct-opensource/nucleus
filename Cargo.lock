@@ -6346,6 +6346,7 @@ name = "nucleus-link-probe"
 version = "1.0.0"
 dependencies = [
  "hex",
+ "nucleus-tls-provider",
  "rustls",
  "serde",
  "serde_json",
