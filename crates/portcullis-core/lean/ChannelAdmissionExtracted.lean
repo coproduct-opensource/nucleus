@@ -70,6 +70,11 @@ abbrev Material := extracted.identity.MaterialKind
 abbrev Principal := extracted.identity.Principal
 abbrev Channel := extracted.channel.ChannelKind
 
+attribute [local simp] extracted.channel.is_public extracted.channel.channel_admits
+  extracted.channel.channel_reaches_workload extracted.identity.mat_label
+  extracted.identity.principal_ceiling extracted.identity.ident_may_deliver
+  extracted.ifc_confidentiality.crank extracted.ifc_confidentiality.cflows_to
+
 /-! ## Totality
 
 The generated defs live in Aeneas's `Result` monad. Every theorem below is
@@ -82,18 +87,15 @@ theorem chanrank_never_fails (c : Channel) :
 
 theorem is_public_never_fails (m : Material) :
     ∃ b : Bool, extracted.channel.is_public m = ok b := by
-  unfold extracted.channel.is_public
-  cases m <;> exact ⟨_, rfl⟩
+  cases m <;> exact ⟨_, by simp <;> rfl⟩
 
 theorem channel_admits_never_fails (c : Channel) (m : Material) (p : Principal) :
     ∃ b : Bool, extracted.channel.channel_admits c m p = ok b := by
-  unfold extracted.channel.channel_admits
-  cases c <;> cases m <;> cases p <;> exact ⟨_, rfl⟩
+  cases c <;> cases m <;> cases p <;> exact ⟨_, by simp <;> rfl⟩
 
 theorem channel_reaches_workload_never_fails (c : Channel) (m : Material) :
     ∃ b : Bool, extracted.channel.channel_reaches_workload c m = ok b := by
-  unfold extracted.channel.channel_reaches_workload
-  cases c <;> cases m <;> exact ⟨_, rfl⟩
+  cases c <;> cases m <;> exact ⟨_, by simp <;> rfl⟩
 
 /-! ## The property -/
 
@@ -105,9 +107,7 @@ theorem channel_reaches_workload_never_fails (c : Channel) (m : Material) :
 theorem no_channel_delivers_secret_to_the_workload (c : Channel) (m : Material)
     (h : extracted.identity.mat_label m = ok extracted.ifc_confidentiality.ConfLevel.Secret) :
     extracted.channel.channel_reaches_workload c m = ok false := by
-  cases c <;> cases m <;>
-    simp_all [extracted.channel.channel_reaches_workload, extracted.channel.channel_admits,
-              extracted.channel.is_public, extracted.identity.mat_label] <;> rfl
+  cases c <;> cases m <;> simp_all
 
 /-- **As ground facts.** The (channel, secret-material) grid, refused by name.
 
@@ -124,8 +124,8 @@ theorem the_env_channel_refuses_every_secret :
     ∧ extracted.channel.channel_reaches_workload extracted.channel.ChannelKind.Env extracted.identity.MaterialKind.BrokerSecret = ok false
     ∧ extracted.channel.channel_reaches_workload extracted.channel.ChannelKind.Env extracted.identity.MaterialKind.ApprovalSecret = ok false
     ∧ extracted.channel.channel_reaches_workload extracted.channel.ChannelKind.Env extracted.identity.MaterialKind.SandboxToken = ok false
-    ∧ extracted.channel.channel_reaches_workload extracted.channel.ChannelKind.Env extracted.identity.MaterialKind.DlcCredentials = ok false :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    ∧ extracted.channel.channel_reaches_workload extracted.channel.ChannelKind.Env extracted.identity.MaterialKind.DlcCredentials = ok false := by
+  norm_num
 
 /-- **The kernel command line delivers no `Secret` to the workload.** This is
     the C1 lift: `/proc/cmdline` is world-readable in the guest, so the model
@@ -138,8 +138,8 @@ theorem the_env_channel_refuses_every_secret :
 theorem the_cmdline_delivers_no_secret_to_the_workload :
     extracted.channel.channel_reaches_workload extracted.channel.ChannelKind.Cmdline extracted.identity.MaterialKind.TaskToken = ok false
     ∧ extracted.channel.channel_reaches_workload extracted.channel.ChannelKind.Cmdline extracted.identity.MaterialKind.SandboxToken = ok false
-    ∧ extracted.channel.channel_reaches_workload extracted.channel.ChannelKind.Cmdline extracted.identity.MaterialKind.ApprovalSecret = ok false :=
-  ⟨rfl, rfl, rfl⟩
+    ∧ extracted.channel.channel_reaches_workload extracted.channel.ChannelKind.Cmdline extracted.identity.MaterialKind.ApprovalSecret = ok false := by
+  norm_num
 
 /-- Non-vacuity for the command line: it still carries PUBLIC config to the
     workload (the trust bundle stands for a public cmdline value like a CA
@@ -147,7 +147,7 @@ theorem the_cmdline_delivers_no_secret_to_the_workload :
     nothing. -/
 theorem the_cmdline_still_carries_public_config :
     extracted.channel.channel_reaches_workload extracted.channel.ChannelKind.Cmdline extracted.identity.MaterialKind.TrustBundle = ok true := by
-  rfl
+  norm_num
 
 /-- **The `close_range` structural closure, as a theorem.** No material crosses
     an inherited fd, to any principal — the launch builder shuts every fd above
@@ -169,7 +169,7 @@ theorem stdio_and_uid_carry_no_material (m : Material) (p : Principal) :
 theorem the_carrying_channels_still_carry :
     extracted.channel.channel_reaches_workload extracted.channel.ChannelKind.Env extracted.identity.MaterialKind.ProxyAuthSecret = ok true
     ∧ extracted.channel.channel_reaches_workload extracted.channel.ChannelKind.Argv extracted.identity.MaterialKind.OrdinaryData = ok true := by
-  refine ⟨?_, ?_⟩ <;> rfl
+  norm_num
 
 /-- **Anti-drift.** The env channel is EXACTLY the FM-5 relation — the taxonomy
     is a corollary of `ident_may_deliver`, not a second model of it. If these
@@ -192,8 +192,8 @@ theorem admission_is_pinned_per_channel (m : Material) (p : Principal) :
 /-! ## Axiom audit
 
 Every theorem must rest on Lean's three standard axioms and nothing else. No
-`native_decide` — the FM-5 files record why. Everything here reduces by `rfl`
-or finite case split. -/
+`native_decide` — the FM-5 files record why. The proofs reduce the generated definitions, with
+finite case splits where needed. -/
 
 #print axioms no_channel_delivers_secret_to_the_workload
 #print axioms the_env_channel_refuses_every_secret

@@ -113,30 +113,26 @@ theorem in_cidr_never_fails (net : Std.U32) (p : Std.U8) (addr : Std.U32) :
     ∃ b : Bool, extracted.egress.in_cidr net p addr = ok b := by
   unfold extracted.egress.in_cidr
   obtain ⟨m, hm⟩ := netmask_never_fails p
-  rw [hm]
-  simp only [bind_tc_ok, lift]
-  exact ⟨_, rfl⟩
+  exact ⟨decide ((net &&& m) = (addr &&& m)), by simp [hm, lift]⟩
 
 theorem rule_matches_never_fails (r : Rule) (d : Dest) :
     ∃ b : Bool, extracted.egress.rule_matches r d = ok b := by
   unfold extracted.egress.rule_matches
   obtain ⟨c, hc⟩ := in_cidr_never_fails r.net r.«prefix» d.addr
-  rw [hc]
   cases c with
-  | false => exact ⟨false, rfl⟩
+  | false => exact ⟨false, by simp [hc]⟩
   | true =>
       cases hp : r.port_specific with
-      | false => exact ⟨true, rfl⟩
-      | true  => exact ⟨_, rfl⟩
+      | false => exact ⟨true, by simp [hc, hp]⟩
+      | true => exact ⟨decide (r.port = d.port), by simp [hc, hp]⟩
 
 theorem rule_admits_never_fails (r : Rule) (d : Dest) :
     ∃ b : Bool, extracted.egress.rule_admits r d = ok b := by
   unfold extracted.egress.rule_admits
   obtain ⟨m, hm⟩ := rule_matches_never_fails r d
-  rw [hm]
   cases m with
-  | false => exact ⟨false, rfl⟩
-  | true  => exact ⟨_, rfl⟩
+  | false => exact ⟨false, by simp [hm]⟩
+  | true => exact ⟨r.allow, by simp [hm]⟩
 
 /-! ## The matcher discriminates correctly -/
 
@@ -196,8 +192,8 @@ inductive Verdict where
 def verdict : List Rule → Dest → Verdict
   | [], _ => Verdict.drop
   | r :: rest, d =>
-      match extracted.egress.rule_matches r d with
-      | ok true  => if r.allow then Verdict.accept else Verdict.drop
+      match (extracted.egress.rule_matches r d).match with
+      | .ok true  => if r.allow then Verdict.accept else Verdict.drop
       | _        => verdict rest d
 
 /-- The baseline: no rules means everything is dropped. -/
@@ -224,7 +220,6 @@ theorem unmatched_is_dropped (rules : List Rule) (d : Dest)
       cases m with
       | false => simpa using ih (fun x hx => h x (by simp [hx]))
       | true =>
-          simp only []
           have : r.allow = false := by
             by_contra hne
             have hallow : r.allow = true := by

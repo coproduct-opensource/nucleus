@@ -68,8 +68,9 @@ theorem crank_never_fails (l : Conf) :
 
 theorem cflows_to_never_fails (a c : Conf) :
     ∃ b : Bool, extracted.ifc_confidentiality.cflows_to a c = ok b := by
-  unfold extracted.ifc_confidentiality.cflows_to
-  cases a <;> cases c <;> exact ⟨_, rfl⟩
+  obtain ⟨ra, ha⟩ := crank_never_fails a
+  obtain ⟨rc, hc⟩ := crank_never_fails c
+  exact ⟨decide (ra ≤ rc), by simp [extracted.ifc_confidentiality.cflows_to, ha, hc]⟩
 
 theorem sink_ceiling_never_fails (s : Sink) :
     ∃ c : Conf, extracted.credential.sink_ceiling s = ok c := by
@@ -77,10 +78,15 @@ theorem sink_ceiling_never_fails (s : Sink) :
 
 theorem cred_may_deliver_never_fails (l : Conf) (s : Sink) :
     ∃ b : Bool, extracted.credential.cred_may_deliver l s = ok b := by
-  unfold extracted.credential.cred_may_deliver
-  cases s <;> cases l <;> exact ⟨_, rfl⟩
+  obtain ⟨c, hc⟩ := sink_ceiling_never_fails s
+  obtain ⟨b, hb⟩ := cflows_to_never_fails l c
+  exact ⟨b, by simp [extracted.credential.cred_may_deliver, hc, hb]⟩
 
 /-! ## The property -/
+
+attribute [local simp] extracted.credential.sink_ceiling
+  extracted.credential.cred_may_deliver extracted.credential.credential_may_reach
+  extracted.ifc_confidentiality.cflows_to extracted.ifc_confidentiality.crank
 
 /-- **FM-1.** A credential — `Secret` by definition — is never deliverable to
     the guest.
@@ -89,7 +95,7 @@ theorem cred_may_deliver_never_fails (l : Conf) (s : Sink) :
     extracted relation in which it is permitted. -/
 theorem a_credential_never_reaches_the_guest :
     extracted.credential.credential_may_reach extracted.credential.CredSink.Guest = ok false := by
-  rfl
+  norm_num
 
 /-- Non-vacuity. The broker is not merely refusing everything — a credential
     still reaches the service it was issued for. Without this, the theorem above
@@ -97,7 +103,7 @@ theorem a_credential_never_reaches_the_guest :
 theorem a_credential_still_reaches_its_service :
     extracted.credential.credential_may_reach
       extracted.credential.CredSink.ExternalService = ok true := by
-  rfl
+  norm_num
 
 /-- The guest receives PUBLIC data and nothing else — `Internal` is refused too.
     Its ceiling is the bottom of the lattice, not merely "below secret". -/
@@ -110,8 +116,8 @@ theorem the_guest_receives_only_public :
         extracted.credential.CredSink.Guest = ok false
     ∧ extracted.credential.cred_may_deliver
         extracted.ifc_confidentiality.ConfLevel.Secret
-        extracted.credential.CredSink.Guest = ok false :=
-  ⟨rfl, rfl, rfl⟩
+        extracted.credential.CredSink.Guest = ok false := by
+  norm_num
 
 /-- **Noninterference, in the low-observer form.**
 
@@ -126,8 +132,8 @@ theorem the_guest_cannot_distinguish_internal_from_secret :
         extracted.credential.CredSink.Guest
       = extracted.credential.cred_may_deliver
           extracted.ifc_confidentiality.ConfLevel.Secret
-          extracted.credential.CredSink.Guest :=
-  rfl
+          extracted.credential.CredSink.Guest := by
+  norm_num
 
 /-- Delivery is exactly `cflows_to` against the sink's ceiling — the credential
     relation is a corollary of the confidentiality axis, not a second model of
@@ -137,7 +143,7 @@ theorem delivery_is_flows_to_against_the_ceiling (l : Conf) (s : Sink) :
       = (do
           let c ← extracted.credential.sink_ceiling s
           extracted.ifc_confidentiality.cflows_to l c) := by
-  cases s <;> cases l <;> rfl
+  rfl
 
 /-! ## Axiom audit
 
@@ -146,8 +152,8 @@ Every theorem must rest on Lean's three standard axioms and nothing else.
 `native_decide` was written first for the two closed ground facts and then
 REMOVED: it adds `Lean.ofReduceBool`, a kernel-external evaluation, and putting
 that under the flagship credential theorem would undermine the exact claim the
-file exists to make. Both reduce by `rfl` — the convenience was not needed, only
-reached for. -/
+file exists to make. Both reduce using the generated definitions and
+Lean's simplification lemmas. -/
 
 #print axioms a_credential_never_reaches_the_guest
 #print axioms a_credential_still_reaches_its_service

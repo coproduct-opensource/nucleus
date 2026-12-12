@@ -105,6 +105,10 @@ abbrev Conf := extracted.ifc_confidentiality.ConfLevel
 abbrev Material := extracted.identity.MaterialKind
 abbrev Principal := extracted.identity.Principal
 
+attribute [local simp] extracted.identity.mat_label extracted.identity.principal_ceiling
+  extracted.identity.ident_may_deliver extracted.identity.identity_reaches_workload
+  extracted.ifc_confidentiality.crank extracted.ifc_confidentiality.cflows_to
+
 /-! ## Totality
 
 The generated defs live in Aeneas's `Result` monad. Every theorem below is
@@ -121,13 +125,16 @@ theorem principal_ceiling_never_fails (p : Principal) :
 
 theorem ident_may_deliver_never_fails (m : Material) (p : Principal) :
     ∃ b : Bool, extracted.identity.ident_may_deliver m p = ok b := by
-  unfold extracted.identity.ident_may_deliver
-  cases m <;> cases p <;> exact ⟨_, rfl⟩
+  obtain ⟨l, hl⟩ := mat_label_never_fails m
+  obtain ⟨c, hc⟩ := principal_ceiling_never_fails p
+  have flow : ∃ b, extracted.ifc_confidentiality.cflows_to l c = ok b := by
+    cases l <;> cases c <;> exact ⟨_, by simp <;> rfl⟩
+  obtain ⟨b, hb⟩ := flow
+  exact ⟨b, by simp only [extracted.identity.ident_may_deliver, hl, hc, bind_tc_eq, bind_ok, hb]⟩
 
 theorem identity_reaches_workload_never_fails (m : Material) :
     ∃ b : Bool, extracted.identity.identity_reaches_workload m = ok b := by
-  unfold extracted.identity.identity_reaches_workload
-  cases m <;> exact ⟨_, rfl⟩
+  exact ident_may_deliver_never_fails m .Workload
 
 /-! ## The property -/
 
@@ -139,7 +146,7 @@ theorem identity_reaches_workload_never_fails (m : Material) :
 theorem identity_material_never_reaches_the_workload (m : Material)
     (h : extracted.identity.mat_label m = ok extracted.ifc_confidentiality.ConfLevel.Secret) :
     extracted.identity.identity_reaches_workload m = ok false := by
-  cases m <;> simp_all [extracted.identity.mat_label] <;> rfl
+  cases m <;> simp_all
 
 /-- **FM-5, as ground facts.** Each of the seven identity materials, refused by
     name.
@@ -156,8 +163,8 @@ theorem no_secret_material_is_workload_deliverable :
     ∧ extracted.identity.identity_reaches_workload extracted.identity.MaterialKind.BrokerSecret = ok false
     ∧ extracted.identity.identity_reaches_workload extracted.identity.MaterialKind.ApprovalSecret = ok false
     ∧ extracted.identity.identity_reaches_workload extracted.identity.MaterialKind.SandboxToken = ok false
-    ∧ extracted.identity.identity_reaches_workload extracted.identity.MaterialKind.DlcCredentials = ok false :=
-  ⟨rfl, rfl, rfl, rfl, rfl, rfl, rfl⟩
+    ∧ extracted.identity.identity_reaches_workload extracted.identity.MaterialKind.DlcCredentials = ok false := by
+  norm_num
 
 /-- Non-vacuity. The boundary is not merely refusing everything — the workload
     still receives its own proxy HMAC, which is how it authenticates to the one
@@ -165,7 +172,7 @@ theorem no_secret_material_is_workload_deliverable :
     a spawn path that hands the workload nothing. -/
 theorem the_workload_still_authenticates :
     extracted.identity.identity_reaches_workload extracted.identity.MaterialKind.ProxyAuthSecret = ok true := by
-  rfl
+  norm_num
 
 /-- Non-vacuity for the principal split: the guest runtime is NOT the workload —
     it receives the SVID private key by design. This is what makes the model a
@@ -173,13 +180,13 @@ theorem the_workload_still_authenticates :
 theorem the_guest_runtime_still_gets_its_svid :
     extracted.identity.ident_may_deliver extracted.identity.MaterialKind.SvidPrivateKey
       extracted.identity.Principal.GuestRuntime = ok true := by
-  rfl
+  norm_num
 
 /-- CA verification material flows to every principal — the one material that
     is universally deliverable, pinning that `Public` really is the bottom. -/
 theorem the_trust_bundle_reaches_everyone (p : Principal) :
     extracted.identity.ident_may_deliver extracted.identity.MaterialKind.TrustBundle p = ok true := by
-  cases p <;> rfl
+  cases p <;> norm_num
 
 /-- The workload's ceiling is `Internal`, pinned per level: `Public` and
     `Internal` are deliverable, `Secret` is not. The ceiling sits strictly
@@ -192,8 +199,8 @@ theorem the_workload_receives_at_most_internal :
     ∧ extracted.identity.ident_may_deliver extracted.identity.MaterialKind.ProxyAuthSecret
         extracted.identity.Principal.Workload = ok true
     ∧ extracted.identity.ident_may_deliver extracted.identity.MaterialKind.SvidPrivateKey
-        extracted.identity.Principal.Workload = ok false :=
-  ⟨rfl, rfl, rfl, rfl⟩
+        extracted.identity.Principal.Workload = ok false := by
+  norm_num
 
 /-- **Indistinguishability under the delivery relation** — deliberately NOT
     named "noninterference": that word claims observational equivalence of

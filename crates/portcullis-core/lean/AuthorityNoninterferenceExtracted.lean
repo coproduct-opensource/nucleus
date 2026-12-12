@@ -52,8 +52,6 @@ import PortcullisCoreIFC.Funs
 
 open Aeneas Aeneas.Std Result ControlFlow Error
 
--- The 16-case `rfl` reductions below unfold the generated `do`/`Result` binds
--- and reduce concrete `U8` comparisons in the kernel; give them headroom.
 set_option maxHeartbeats 1000000
 
 namespace AuthorityNoninterferenceExtracted
@@ -90,11 +88,9 @@ def rankN : AL → Nat
 theorem ameet_ok (a b : AL) :
     nucleus_ifc_kernel.extracted.ifc_authority.ameet a b
       = ok (if rankN a ≤ rankN b then a else b) := by
-  -- Each of the 16 concrete pairs: unfold the generated `do`-binds (`arank` →
-  -- `ok n#u8`, `Result.bind (ok _)` → iota) and reduce the concrete `U8`
-  -- comparison; both sides normalize to the same `ok _`. `rfl` (not `decide`:
-  -- `Result` derives only `Repr, BEq`, not `DecidableEq`).
-  cases a <;> cases b <;> rfl
+  cases a <;> cases b <;>
+    norm_num [nucleus_ifc_kernel.extracted.ifc_authority.ameet,
+      nucleus_ifc_kernel.extracted.ifc_authority.arank, rankN]
 
 /-- **Local step antitonicity**, over the GENERATED `ameet`. A single fold step
     can only lower (never raise) the running authority rank. The result of the
@@ -119,8 +115,8 @@ def arun : List AL → AL → AL
   | [], eff => eff
   | src :: rest, eff =>
       arun rest
-        (match nucleus_ifc_kernel.extracted.ifc_authority.arun_step eff src with
-         | ok r => r
+        (match (nucleus_ifc_kernel.extracted.ifc_authority.arun_step eff src).match with
+         | .ok r => r
          | _ => eff)
 
 /-- The generated `arun_step` reduces to the generated `ameet` result. -/
@@ -132,10 +128,9 @@ theorem arun_step_ok (eff src : AL) :
 
 /-- One `arun` cons step lowers the rank, via the GENERATED step. -/
 theorem arun_cons_step_antitone (eff src : AL) :
-    rankN (match nucleus_ifc_kernel.extracted.ifc_authority.arun_step eff src with
-           | ok r => r | _ => eff) ≤ rankN eff := by
-  rw [arun_step_ok]
-  -- `match ok X with | ok r => r | _ => eff` reduces (iota) to `X`; `show` forces it.
+    rankN (match (nucleus_ifc_kernel.extracted.ifc_authority.arun_step eff src).match with
+           | .ok r => r | _ => eff) ≤ rankN eff := by
+  simp only [arun_step_ok, Result.match.ok]
   show rankN (if rankN eff ≤ rankN src then eff else src) ≤ rankN eff
   split <;> omega
 
@@ -151,8 +146,8 @@ theorem arun_antitone :
   | cons src rest ih =>
       intro eff
       simp only [arun]
-      have h_tail := ih (match nucleus_ifc_kernel.extracted.ifc_authority.arun_step eff src with
-                         | ok r => r | _ => eff)
+      have h_tail := ih (match (nucleus_ifc_kernel.extracted.ifc_authority.arun_step eff src).match with
+                         | .ok r => r | _ => eff)
       have h_step := arun_cons_step_antitone eff src
       omega
 
@@ -164,10 +159,9 @@ theorem arun_antitone :
 theorem aflows_to_ok (a ceiling : AL) :
     nucleus_ifc_kernel.extracted.ifc_authority.aflows_to a ceiling
       = ok (decide (rankN ceiling ≤ rankN a)) := by
-  -- As with `ameet_ok`: 16 concrete pairs, both sides reduce to the same
-  -- `ok true` / `ok false` (the generated `a >= a1` Bool matches the decided
-  -- `rankN ceiling ≤ rankN a`). `rfl`, since `Result` lacks `DecidableEq`.
-  cases a <;> cases ceiling <;> rfl
+  cases a <;> cases ceiling <;>
+    norm_num [nucleus_ifc_kernel.extracted.ifc_authority.aflows_to,
+      nucleus_ifc_kernel.extracted.ifc_authority.arank, rankN]
 
 /-- Admission holds iff the generated `aflows_to` returns `ok true`. -/
 def aadmitted (eff req : AL) : Prop :=

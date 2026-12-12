@@ -53,8 +53,6 @@ import PortcullisCoreIFC.Funs
 
 open Aeneas Aeneas.Std Result ControlFlow Error
 
--- The 9-case `rfl` reductions below unfold the generated `do`/`Result` binds and
--- reduce concrete `U8` comparisons in the kernel; give them headroom.
 set_option maxHeartbeats 1000000
 
 namespace IntegrityNoninterferenceExtracted
@@ -88,11 +86,9 @@ def rankN : IL → Nat
 theorem imeet_ok (a b : IL) :
     nucleus_ifc_kernel.extracted.ifc_integrity.imeet a b
       = ok (if rankN a ≤ rankN b then a else b) := by
-  -- Each of the 9 concrete pairs: unfold the generated `do`-binds (`irank` →
-  -- `ok n#u8`, `Result.bind (ok _)` → iota) and reduce the concrete `U8`
-  -- comparison; both sides normalize to the same `ok _`. `rfl` (not `decide`:
-  -- `Result` derives only `Repr, BEq`, not `DecidableEq`).
-  cases a <;> cases b <;> rfl
+  cases a <;> cases b <;>
+    norm_num [nucleus_ifc_kernel.extracted.ifc_integrity.imeet,
+      nucleus_ifc_kernel.extracted.ifc_integrity.irank, rankN]
 
 /-- **Local step antitonicity**, over the GENERATED `imeet`. A single fold step
     can only lower (never raise) the running integrity rank. Order-dual of
@@ -117,8 +113,8 @@ def irun : List IL → IL → IL
   | [], eff => eff
   | src :: rest, eff =>
       irun rest
-        (match nucleus_ifc_kernel.extracted.ifc_integrity.irun_step eff src with
-         | ok r => r
+        (match (nucleus_ifc_kernel.extracted.ifc_integrity.irun_step eff src).match with
+         | .ok r => r
          | _ => eff)
 
 /-- The generated `irun_step` reduces to the generated `imeet` result. -/
@@ -130,10 +126,9 @@ theorem irun_step_ok (eff src : IL) :
 
 /-- One `irun` cons step lowers the rank, via the GENERATED step. -/
 theorem irun_cons_step_antitone (eff src : IL) :
-    rankN (match nucleus_ifc_kernel.extracted.ifc_integrity.irun_step eff src with
-           | ok r => r | _ => eff) ≤ rankN eff := by
-  rw [irun_step_ok]
-  -- `match ok X with | ok r => r | _ => eff` reduces (iota) to `X`; `show` forces it.
+    rankN (match (nucleus_ifc_kernel.extracted.ifc_integrity.irun_step eff src).match with
+           | .ok r => r | _ => eff) ≤ rankN eff := by
+  simp only [irun_step_ok, Result.match.ok]
   show rankN (if rankN eff ≤ rankN src then eff else src) ≤ rankN eff
   split <;> omega
 
@@ -149,8 +144,8 @@ theorem irun_antitone :
   | cons src rest ih =>
       intro eff
       simp only [irun]
-      have h_tail := ih (match nucleus_ifc_kernel.extracted.ifc_integrity.irun_step eff src with
-                         | ok r => r | _ => eff)
+      have h_tail := ih (match (nucleus_ifc_kernel.extracted.ifc_integrity.irun_step eff src).match with
+                         | .ok r => r | _ => eff)
       have h_step := irun_cons_step_antitone eff src
       omega
 
@@ -162,10 +157,9 @@ theorem irun_antitone :
 theorem iflows_to_ok (a ceiling : IL) :
     nucleus_ifc_kernel.extracted.ifc_integrity.iflows_to a ceiling
       = ok (decide (rankN ceiling ≤ rankN a)) := by
-  -- As with `imeet_ok`: 9 concrete pairs, both sides reduce to the same
-  -- `ok true` / `ok false` (the generated `i >= i1` Bool matches the decided
-  -- `rankN ceiling ≤ rankN a`). `rfl`, since `Result` lacks `DecidableEq`.
-  cases a <;> cases ceiling <;> rfl
+  cases a <;> cases ceiling <;>
+    norm_num [nucleus_ifc_kernel.extracted.ifc_integrity.iflows_to,
+      nucleus_ifc_kernel.extracted.ifc_integrity.irank, rankN]
 
 /-- Admission holds iff the generated `iflows_to` returns `ok true`. -/
 def iadmitted (eff req : IL) : Prop :=

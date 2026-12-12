@@ -71,10 +71,10 @@ namespace CkPolicyAeneas
     some `v`, and the continuation on `v` yields `ok b`. -/
 theorem bind_eq_ok {α β} (x : Result α) (f : α → Result β) (b : β)
     (h : (Bind.bind x f) = ok b) : ∃ v, x = ok v ∧ f v = ok b := by
-  cases x with
-  | ok v => exact ⟨v, rfl, h⟩
-  | fail e => simp only [bind_tc_fail] at h; cases h
-  | div => simp only [bind_tc_div] at h; cases h
+  cases x using Result.cases with
+  | ret v => exact ⟨v, rfl, by simpa only [bind_tc_ok] using h⟩
+  | vis effect continuation => simp only [bind_tc_vis, vis_not_ok] at h
+  | div => simp only [bind_tc_div, div_not_ok] at h
 
 /- ───────────────────────────────────────────────────────────────────────────
    STEP 1 — Structural decomposition of the GENERATED `passed_core` verdict.
@@ -121,7 +121,7 @@ theorem passed_core_decomp
   split_ifs at h with c2 c4 c5 c7
   -- The all-passed branch (`case neg`): every guard discharged its violation.
   case neg =>
-    have hv8 : v8 = true := by injection h
+    have hv8 : v8 = true := Result.ok_injective h
     have hv2 : v2 = false := by cases v2 with | false => rfl | true => exact absurd rfl c2
     have hv4 : v4 = false := by cases v4 with | false => rfl | true => exact absurd rfl c4
     have hv5 : v5 = false := by cases v5 with | false => rfl | true => exact absurd rfl c5
@@ -133,7 +133,7 @@ theorem passed_core_decomp
     · rw [e5, hv5]
     · rw [e7, hv7]
   -- Every other (violation) branch contradicts `ok false = ok true`.
-  all_goals (exfalso; cases h)
+  all_goals exact Bool.noConfusion (Result.ok_injective h)
 
 /- ───────────────────────────────────────────────────────────────────────────
    STEP 2 — Decode the loop-free generated functions to Prop-level guarantees.
@@ -233,21 +233,14 @@ theorem rules_non_weakening_val (parent child : Array Bool 3#usize)
            (!parent.val[1]! || child.val[1]!) &&
            (!parent.val[2]! || child.val[2]!) &&
            (parent_sigs <= child_sigs))) := by
-  have hp := parent.property
-  have hc := child.property
-  -- Length-3 arrays: name the three elements of each carrier list.
-  obtain ⟨p0, p1, p2, hpe⟩ :
-      ∃ p0 p1 p2, parent.val = [p0, p1, p2] := by
-    rcases parent with ⟨l, hl⟩
-    match l, hl with
+  have threeElements (values : List Bool) (length : values.length = 3) :
+      ∃ a b c, values = [a, b, c] := by
+    match values, length with
     | [a, b, c], _ => exact ⟨a, b, c, rfl⟩
-  obtain ⟨c0, c1, c2, hce⟩ :
-      ∃ c0 c1 c2, child.val = [c0, c1, c2] := by
-    rcases child with ⟨l, hl⟩
-    match l, hl with
-    | [a, b, c], _ => exact ⟨a, b, c, rfl⟩
+  obtain ⟨p0, p1, p2, hpe⟩ := threeElements parent.val parent.property
+  obtain ⟨c0, c1, c2, hce⟩ := threeElements child.val child.property
   unfold ck_policy.extracted.rules_non_weakening
-  simp only [Array.index_usize, hpe, hce]
+  simp only [Array.index_usize, Array.getElem?_Usize_eq, hpe, hce]
   -- Reduce the option-indexing and the if-chain; both sides are concrete.
   cases p0 <;> cases p1 <;> cases p2 <;> cases c0 <;> cases c1 <;> cases c2 <;>
     simp_all
@@ -266,7 +259,7 @@ theorem rules_non_weakening_sound (parent child : Array Bool 3#usize)
   have hb : ((!parent.val[0]! || child.val[0]!) &&
              (!parent.val[1]! || child.val[1]!) &&
              (!parent.val[2]! || child.val[2]!) &&
-             (parent_sigs <= child_sigs)) = true := by injection h
+             (parent_sigs <= child_sigs)) = true := Result.ok_injective h
   simp only [Bool.and_eq_true, decide_eq_true_eq] at hb
   obtain ⟨⟨⟨h0, h1⟩, h2⟩, hsig⟩ := hb
   intro hw
@@ -321,19 +314,19 @@ theorem T1_extracted_gate_sound
   refine ⟨?_, ?_, ?_, ?_, ?_⟩
   · -- capability axis
     intro hflag
-    have : f0 = true := by rw [e0] at hflag; injection hflag
+    have : f0 = true := by rw [e0] at hflag; exact Result.ok_injective hflag
     subst this
     exact cap_not_violated_flag_on ccap pcap hcap
   · -- io axis
     intro hflag
-    have : f1 = true := by rw [e1] at hflag; injection hflag
+    have : f1 = true := by rw [e1] at hflag; exact Result.ok_injective hflag
     subst this
     exact io_not_violated_flag_on cio pio hio
   · -- budget axis — unconditional
     exact budget_not_violated cb pb hbud
   · -- proof-requirement axis
     intro hflag
-    have : f2 = true := by rw [e2] at hflag; injection hflag
+    have : f2 = true := by rw [e2] at hflag; exact Result.ok_injective hflag
     subst this
     exact proofreq_not_violated_flag_on cpr ppr hpr
   · -- amendment-rules non-weakening — UNCONDITIONAL

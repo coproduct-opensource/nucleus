@@ -78,37 +78,34 @@ open nucleus_ifc_kernel.extracted.ifc_confidentiality (ConfLevel)
     (shift) and `&&&` (bit-and) binds inside `mask_admits`, which the `Result`
     monad does not know are total. -/
 
+private theorem shift_mask_bit (code : Std.U8) (h : code.val < 16) :
+    (1#u16 <<< code : Result Std.U16) = ok ⟨(1#u16).bv <<< code.val⟩ := by
+  simp only [HShiftLeft.hShiftLeft, UScalar.shiftLeft_UScalar, UScalar.shiftLeft,
+    UScalarTy.numBits, h, ite_true]
+
 /-- `mask_admits` never fails. The shift `1 <<< opcode op` is by 0..=12 < 16,
     so it does not overflow; splitting on the operation makes each shift
     concrete. -/
 theorem mask_admits_total (mask : Std.U16) (op : MedOperation) :
     ∃ b : Bool, mask_admits mask op = ok b := by
-  unfold mask_admits
-  cases op <;>
-    simp only [nucleus_ifc_kernel.extracted.mediation.opcode, bind_tc_ok, lift] <;>
-    exact ⟨_, rfl⟩
+  cases op <;> exact ⟨_, by
+    simp (disch := decide) only [mask_admits, nucleus_ifc_kernel.extracted.mediation.opcode,
+      bind_ok, shift_mask_bit, lift]; rfl⟩
 
 theorem effective_conf_total
     (strict released : ConfLevel) (mask : Std.U16) (op : MedOperation) :
     ∃ c : ConfLevel, effective_conf strict released mask op = ok c := by
-  unfold effective_conf
   obtain ⟨b, hb⟩ := mask_admits_total mask op
-  rw [hb]
-  cases b <;> simp only [bind_tc_ok] <;> exact ⟨_, rfl⟩
+  cases b <;> exact ⟨_, by simp [effective_conf, hb]; rfl⟩
 
 theorem declass_release_ok_total
     (strict released : ConfLevel) (mask : Std.U16) (op : MedOperation)
     (sink_cap : ConfLevel) :
     ∃ b : Bool, declass_release_ok strict released mask op sink_cap = ok b := by
-  unfold declass_release_ok
   obtain ⟨c, hc⟩ := effective_conf_total strict released mask op
-  rw [hc]
-  simp only [bind_tc_ok]
-  -- cflows_to is a total comparison of two ranks.
-  unfold nucleus_ifc_kernel.extracted.ifc_confidentiality.cflows_to
-  cases c <;> cases sink_cap <;>
-    simp only [nucleus_ifc_kernel.extracted.ifc_confidentiality.crank, bind_tc_ok] <;>
-    exact ⟨_, rfl⟩
+  cases c <;> cases sink_cap <;> exact ⟨_, by
+    norm_num [declass_release_ok, hc, nucleus_ifc_kernel.extracted.ifc_confidentiality.cflows_to,
+      nucleus_ifc_kernel.extracted.ifc_confidentiality.crank, bind_tc_eq, bind_ok]; rfl⟩
 
 /-! ## The shadow pick: released inside the mask, strict outside -/
 
@@ -117,8 +114,7 @@ theorem effective_conf_in_mask
     (strict released : ConfLevel) (mask : Std.U16) (op : MedOperation)
     (hin : mask_admits mask op = ok true) :
     effective_conf strict released mask op = ok released := by
-  unfold effective_conf
-  rw [hin]; rfl
+  simp [effective_conf, hin, bind_ok]
 
 /-- Outside the mask, the strict (pre-declassification) level governs — this is
     what makes a token scoped to one sink unable to clear its node for any
@@ -127,8 +123,7 @@ theorem effective_conf_out_of_mask
     (strict released : ConfLevel) (mask : Std.U16) (op : MedOperation)
     (hout : mask_admits mask op = ok false) :
     effective_conf strict released mask op = ok strict := by
-  unfold effective_conf
-  rw [hout]; rfl
+  simp [effective_conf, hout, bind_ok]
 
 /-! ## The empty mask admits nothing
 
@@ -136,10 +131,9 @@ theorem effective_conf_out_of_mask
     operation is admitted. A token with no sinks is inert. -/
 theorem empty_mask_admits_nothing (op : MedOperation) :
     mask_admits 0#u16 op = ok false := by
-  unfold mask_admits
   cases op <;>
-    simp only [nucleus_ifc_kernel.extracted.mediation.opcode, bind_tc_ok, lift] <;>
-    rfl
+    simp (disch := decide) only [mask_admits, nucleus_ifc_kernel.extracted.mediation.opcode,
+      bind_ok, shift_mask_bit, lift] <;> rfl
 
 /-! ## No release outside the mask (the O4/O5 headline)
 
@@ -155,9 +149,9 @@ theorem empty_mask_denies_secret_at_public
     declass_release_ok ConfLevel.Secret released 0#u16 op ConfLevel.Public
       = ok false := by
   unfold declass_release_ok
-  rw [effective_conf_out_of_mask ConfLevel.Secret released 0#u16 op
-        (empty_mask_admits_nothing op)]
-  rfl
+  norm_num [effective_conf_out_of_mask ConfLevel.Secret released 0#u16 op
+        (empty_mask_admits_nothing op), nucleus_ifc_kernel.extracted.ifc_confidentiality.cflows_to,
+    nucleus_ifc_kernel.extracted.ifc_confidentiality.crank, bind_tc_eq, bind_ok]
 
 /-- The concrete "scoped to one sink does not clear another": a token whose mask
     permits ONLY `WebFetch` (bit 7) does not release Secret data — lowered to
@@ -167,12 +161,11 @@ theorem sink_outside_a_singleton_mask_denied :
       (128#u16) MedOperation.GitPush ConfLevel.Public = ok false := by
   unfold declass_release_ok
   have hout : mask_admits (128#u16) MedOperation.GitPush = ok false := by
-    unfold mask_admits
-    simp only [nucleus_ifc_kernel.extracted.mediation.opcode, bind_tc_ok, lift]
-    rfl
-  rw [effective_conf_out_of_mask ConfLevel.Secret ConfLevel.Public
-        (128#u16) MedOperation.GitPush hout]
-  rfl
+    simp (disch := decide) only [mask_admits, nucleus_ifc_kernel.extracted.mediation.opcode,
+      bind_ok, shift_mask_bit, lift]; rfl
+  norm_num [effective_conf_out_of_mask ConfLevel.Secret ConfLevel.Public
+        (128#u16) MedOperation.GitPush hout, nucleus_ifc_kernel.extracted.ifc_confidentiality.cflows_to,
+    nucleus_ifc_kernel.extracted.ifc_confidentiality.crank, bind_tc_eq, bind_ok]
 
 /-! ## Non-vacuity: the in-mask sink CAN release
 
@@ -184,12 +177,11 @@ theorem sink_in_the_mask_can_release :
       (128#u16) MedOperation.WebFetch ConfLevel.Public = ok true := by
   unfold declass_release_ok
   have hin : mask_admits (128#u16) MedOperation.WebFetch = ok true := by
-    unfold mask_admits
-    simp only [nucleus_ifc_kernel.extracted.mediation.opcode, bind_tc_ok, lift]
-    rfl
-  rw [effective_conf_in_mask ConfLevel.Secret ConfLevel.Public
-        (128#u16) MedOperation.WebFetch hin]
-  rfl
+    simp (disch := decide) only [mask_admits, nucleus_ifc_kernel.extracted.mediation.opcode,
+      bind_ok, shift_mask_bit, lift]; rfl
+  norm_num [effective_conf_in_mask ConfLevel.Secret ConfLevel.Public
+        (128#u16) MedOperation.WebFetch hin, nucleus_ifc_kernel.extracted.ifc_confidentiality.cflows_to,
+    nucleus_ifc_kernel.extracted.ifc_confidentiality.crank, bind_tc_eq, bind_ok]
 
 /-! ## The one-shot machine (O3)
 
@@ -331,7 +323,7 @@ theorem releases_eq_value_authorized (cb rp : Bool) (c r : Std.U64) :
   -- branch finish by `rfl` (the three deny branches) or by normalizing `==` to
   -- `decide (·=·)` with `Bool.beq_eq_decide_eq` (the release branch).
   cases cb <;> cases rp <;>
-    simp only [Bool.false_eq_true, if_false, if_true, reduceCtorEq, reduceIte,
+    simp only [Bool.false_eq_true, ite_false, ite_true,
                Bool.true_and, Bool.and_true, ok.injEq] <;>
     first | rfl | rw [Bool.beq_eq_decide_eq]
 

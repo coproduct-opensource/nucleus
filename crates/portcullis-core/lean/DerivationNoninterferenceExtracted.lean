@@ -99,10 +99,10 @@ theorem leqP_join_left (a b : DC) : leqP a (joinP a b) := by cases a <;> cases b
 theorem dleq_true_iff (a b : DC) :
     nucleus_ifc_kernel.extracted.ifc_derivation.dleq a b = ok true ↔ leqP a b := by
   cases a <;> cases b <;>
-    simp only [nucleus_ifc_kernel.extracted.ifc_derivation.dleq,
+    simp [nucleus_ifc_kernel.extracted.ifc_derivation.dleq,
                nucleus_ifc_kernel.extracted.ifc_derivation.djoin,
                nucleus_ifc_kernel.extracted.ifc_derivation.DerivationClass.Insts.CoreCmpPartialEqDerivationClass.eq,
-               leqP, joinP, bind_tc_ok, Result.ok.injEq, decide_eq_true_eq] <;>
+               leqP, joinP] <;>
     decide
 
 /-- Fold the GENERATED `drun_step` over an operation list, threading the running
@@ -112,8 +112,8 @@ def drun : List DC → DC → DC
   | [], eff => eff
   | src :: rest, eff =>
       drun rest
-        (match nucleus_ifc_kernel.extracted.ifc_derivation.drun_step eff src with
-         | ok r => r
+        (match (nucleus_ifc_kernel.extracted.ifc_derivation.drun_step eff src).match with
+         | .ok r => r
          | _ => eff)
 
 /-- The generated `drun_step` reduces to the generated `djoin` result. -/
@@ -132,11 +132,7 @@ theorem drun_raises : ∀ (ops : List DC) (eff : DC), leqP eff (drun ops eff) :=
   | nil => intro eff; simpa [drun] using leqP_refl eff
   | cons src rest ih =>
       intro eff
-      simp only [drun]
-      have hstep : (match nucleus_ifc_kernel.extracted.ifc_derivation.drun_step eff src with
-                    | ok r => r | _ => eff) = joinP eff src := by
-        rw [drun_step_ok]
-      rw [hstep]
+      simp only [drun, drun_step_ok, Result.match.ok]
       exact leqP_trans (leqP_join_left eff src) (ih (joinP eff src))
 
 /-- Admission holds iff the generated `dleq` returns `ok true`. -/

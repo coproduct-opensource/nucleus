@@ -95,8 +95,8 @@ def prun : List Std.U8 → Std.U8 → Std.U8
   | [], eff => eff
   | src :: rest, eff =>
       prun rest
-        (match nucleus_ifc_kernel.extracted.ifc_provenance.prun_step eff src with
-         | ok r => r
+        (match (nucleus_ifc_kernel.extracted.ifc_provenance.prun_step eff src).match with
+         | .ok r => r
          | _ => eff)
 
 /-- The generated `prun_step` reduces to the generated `punion` result. -/
@@ -117,11 +117,7 @@ theorem prun_grows : ∀ (ops : List Std.U8) (eff : Std.U8), sub eff (prun ops e
       ext i; simp only [BitVec.getElem_and]; cases eff.bv[i] <;> simp
   | cons src rest ih =>
       intro eff
-      simp only [prun]
-      have hstep : (match nucleus_ifc_kernel.extracted.ifc_provenance.prun_step eff src with
-                    | ok r => r | _ => eff) = eff ||| src := by
-        rw [prun_step_ok]
-      rw [hstep]
+      simp only [prun, prun_step_ok, Result.match.ok]
       exact sub_trans (sub_or_left eff src) (ih (eff ||| src))
 
 /-- Admission holds iff the generated `psubset` returns `ok true`. -/

@@ -152,14 +152,24 @@ theorem sinkcode_cmp_true_imp_eq (es as_ : MedSinkClass)
   cases es <;> cases as_ <;>
     simp_all [nucleus_ifc_kernel.extracted.mediation.sinkcode]
 
+theorem opcode_total (op : MedOperation) :
+    ∃ code, opcode op = ok code := by
+  cases op <;> exact ⟨_, rfl⟩
+
+theorem sinkcode_total (sink : MedSinkClass) :
+    ∃ code, sinkcode sink = ok code := by
+  cases sink <;> exact ⟨_, rfl⟩
+
+
 /-! ## No false denial -/
 
 /-- A bundle admits the action it was earned for. Without this the runtime
     would refuse correctly-discharged work. -/
 theorem scope_admits_refl (op : MedOperation) (sink : MedSinkClass) :
     admits op sink op sink := by
-  unfold admits
-  cases op <;> cases sink <;> rfl
+  obtain ⟨_, hop⟩ := opcode_total op
+  obtain ⟨_, hsink⟩ := sinkcode_total sink
+  simp [admits, scope_admits, hop, hsink]
 
 /-! ## No confused deputy -/
 
@@ -169,26 +179,17 @@ theorem scope_admits_refl (op : MedOperation) (sink : MedSinkClass) :
 theorem scope_admits_iff_eq
     (eo ao : MedOperation) (es as_ : MedSinkClass) :
     admits eo es ao as_ ↔ (eo = ao ∧ es = as_) := by
-  constructor
-  · intro h
-    by_cases hop : eo = ao
-    · subst hop
-      refine ⟨rfl, ?_⟩
-      unfold admits at h
-      -- With the operations equal the `if` takes the true branch, leaving the
-      -- sink comparison; `cases eo` only reduces the guard, one `rfl` per op.
-      cases eo <;> exact sinkcode_cmp_true_imp_eq es as_ h
-    · exfalso
-      unfold admits at h
-      have hne : nucleus_ifc_kernel.extracted.mediation.opcode eo
-               ≠ nucleus_ifc_kernel.extracted.mediation.opcode ao := by
-        intro hc; exact hop ((opcode_eq_iff eo ao).mp hc)
-      cases eo <;> cases ao <;>
-        simp_all [nucleus_ifc_kernel.extracted.mediation.scope_admits,
-                  nucleus_ifc_kernel.extracted.mediation.opcode]
-  · intro ⟨h1, h2⟩
-    subst h1; subst h2
-    exact scope_admits_refl eo es
+  obtain ⟨earnedOp, heo⟩ := opcode_total eo
+  obtain ⟨attemptedOp, hao⟩ := opcode_total ao
+  obtain ⟨earnedSink, hes⟩ := sinkcode_total es
+  obtain ⟨attemptedSink, has⟩ := sinkcode_total as_
+  have ops : earnedOp = attemptedOp ↔ eo = ao := by
+    simpa only [heo, hao, Result.ok.injEq] using opcode_eq_iff eo ao
+  have sinks : earnedSink = attemptedSink ↔ es = as_ := by
+    simpa only [hes, has, Result.ok.injEq] using sinkcode_eq_iff es as_
+  by_cases hop : earnedOp = attemptedOp
+  · simp [admits, scope_admits, heo, hao, hes, has, hop, ops.mp hop, sinks]
+  · simp [admits, scope_admits, heo, hao, hop, mt ops.mpr hop]
 
 /-- Differing on the OPERATION alone denies — a write authority is not a shell
     authority even at the same sink. -/
@@ -265,33 +266,24 @@ theorem scope_admits_no_escalation :
     arithmetic — but the `Result` monad does not know that, so the binds must be
     discharged before any theorem about `med_step` can reduce. -/
 
-theorem opcode_total (o : MedOperation) :
-    ∃ v, nucleus_ifc_kernel.extracted.mediation.opcode o = ok v := by
-  cases o <;> exact ⟨_, rfl⟩
-
-theorem sinkcode_total (k : MedSinkClass) :
-    ∃ v, nucleus_ifc_kernel.extracted.mediation.sinkcode k = ok v := by
-  cases k <;> exact ⟨_, rfl⟩
-
-/-- The sink comparison the true branch of `scope_admits` reduces to. Proved
-    separately (19² cases) so `scope_admits_total` needs only the 13² operation
-    split rather than the 61 009-case product. -/
+/-- The sink comparison is total because both operands return a generated code. -/
 theorem sinkcode_cmp_total (es as_ : MedSinkClass) :
     ∃ b, (do
             let i2 ← nucleus_ifc_kernel.extracted.mediation.sinkcode es
             let i3 ← nucleus_ifc_kernel.extracted.mediation.sinkcode as_
             ok (decide (i2 = i3))) = ok b := by
-  cases es <;> cases as_ <;> exact ⟨_, rfl⟩
+  obtain ⟨e, he⟩ := sinkcode_total es
+  obtain ⟨a, ha⟩ := sinkcode_total as_
+  exact ⟨decide (e = a), by simp [he, ha, bind_tc_eq, bind_ok]⟩
 
 theorem scope_admits_total (eo ao : MedOperation) (es as_ : MedSinkClass) :
     ∃ b, nucleus_ifc_kernel.extracted.mediation.scope_admits eo es ao as_ = ok b := by
+  obtain ⟨e, he⟩ := opcode_total eo
+  obtain ⟨a, ha⟩ := opcode_total ao
   obtain ⟨b, hb⟩ := sinkcode_cmp_total es as_
-  unfold nucleus_ifc_kernel.extracted.mediation.scope_admits
-  cases eo <;> cases ao <;>
-    simp only [nucleus_ifc_kernel.extracted.mediation.opcode, bind_tc_ok] <;>
-    first
-      | exact ⟨b, hb⟩
-      | exact ⟨_, rfl⟩
+  by_cases h : e = a
+  · exact ⟨b, by simpa [scope_admits, he, ha, h, bind_tc_eq, bind_ok] using hb⟩
+  · exact ⟨false, by simp [scope_admits, he, ha, h, bind_tc_eq, bind_ok]⟩
 
 /-! ## The mediation machine — the trace half
 
@@ -322,8 +314,8 @@ theorem effect_requires_held
     simp only [Bool.not_eq_true] at h
     unfold nucleus_ifc_kernel.extracted.mediation.med_step at hstep
     simp only [h, Bool.false_eq_true, if_false] at hstep
-    injection hstep with heq
-    subst heq
+    have heq := Result.ok_injective hstep
+    subst r
     exact Bool.noConfusion hok
 
 /-- A successful effect CONSUMES the authority: the machine returns to idle.
@@ -338,15 +330,15 @@ theorem effect_consumes_the_authority
   have hheld : s.held = true := effect_requires_held s o k r hstep hok
   obtain ⟨b, hb⟩ := scope_admits_total s.op o s.sink k
   unfold nucleus_ifc_kernel.extracted.mediation.med_step at hstep
-  simp only [hheld, if_true, hb, bind_tc_ok] at hstep
+  simp only [hheld, if_true, hb, bind_tc_eq, bind_ok, med_idle] at hstep
   cases b
   · simp only [Bool.false_eq_true, if_false] at hstep
-    injection hstep with heq
-    subst heq
+    have heq := Result.ok_injective hstep
+    subst r
     exact absurd hok (by simp)
   · simp only [if_true] at hstep
-    injection hstep with heq
-    subst heq
+    have heq := Result.ok_injective hstep
+    subst r
     rfl
 
 /-- A REFUSED effect leaves the state untouched, so a wrong-scope attempt cannot
@@ -361,20 +353,20 @@ theorem refusal_preserves_the_authority
   obtain ⟨b, hb⟩ := scope_admits_total s.op o s.sink k
   unfold nucleus_ifc_kernel.extracted.mediation.med_step at hstep
   by_cases h : s.held = true
-  · simp only [h, if_true, hb, bind_tc_ok] at hstep
+  · simp only [h, if_true, hb, bind_tc_eq, bind_ok, med_idle] at hstep
     cases b
     · simp only [Bool.false_eq_true, if_false] at hstep
-      injection hstep with heq
-      subst heq
+      have heq := Result.ok_injective hstep
+      subst r
       rfl
     · simp only [if_true] at hstep
-      injection hstep with heq
-      subst heq
+      have heq := Result.ok_injective hstep
+      subst r
       exact absurd hno (by simp)
   · simp only [Bool.not_eq_true] at h
     simp only [h, Bool.false_eq_true, if_false] at hstep
-    injection hstep with heq
-    subst heq
+    have heq := Result.ok_injective hstep
+    subst r
     rfl
 
 /-- Discharge always succeeds and holds exactly what it was earned for. -/
@@ -384,8 +376,8 @@ theorem discharge_holds_its_own_scope
               (MedAction.Discharge o k) = ok r) :
     r.ok = true ∧ r.next.held = true ∧ r.next.op = o ∧ r.next.sink = k := by
   unfold nucleus_ifc_kernel.extracted.mediation.med_step at hstep
-  injection hstep with heq
-  subst heq
+  have heq := Result.ok_injective hstep
+  subst r
   exact ⟨rfl, rfl, rfl, rfl⟩
 
 /-! ### No replay, as a two-step corollary
@@ -463,7 +455,9 @@ theorem no_sink_reachable_without_discharge
     r.ok = false := by
   have hheld : idle.held = false := by
     unfold nucleus_ifc_kernel.extracted.mediation.med_idle at hidle
-    injection hidle with h; subst h; rfl
+    have heq := Result.ok_injective hidle
+    subst idle
+    rfl
   cases hro : r.ok with
   | false => rfl
   | true =>
@@ -488,11 +482,9 @@ theorem a_discharged_sink_is_reachable
                 r1.next.op r1.next.sink o k = ok true := by
     rw [hop, hsink]; exact scope_admits_refl o k
   unfold nucleus_ifc_kernel.extracted.mediation.med_step at heff
-  simp only [hheld, if_true, hadm, bind_tc_ok] at heff
-  unfold nucleus_ifc_kernel.extracted.mediation.med_idle at heff
-  simp only [bind_tc_ok] at heff
-  injection heff with heq
-  subst heq
+  simp only [hheld, ite_true, hadm, bind_tc_eq, bind_ok, med_idle] at heff
+  have heq := Result.ok_injective heff
+  subst r2
   rfl
 
 /-- **Named consequential-sink witnesses.** The exfil vectors — HTTP egress, git
