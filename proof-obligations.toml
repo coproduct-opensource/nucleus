@@ -379,8 +379,9 @@ tracking = "#3310"
 
 [[obligation]]
 function = "nucleus_node::pod_authority::PodAuthority::admit_as"
-kind = "missing"
-status = "allowlisted"
+kind = "parity"
+status = "proved"
+artifact = "crates/nucleus-node/src/pod_authority/tests/admission_parity.rs::admission_matches_slot_and_cost_model"
 tracking = "#3311"
 
 [[obligation]]
