@@ -160,3 +160,22 @@ pub enum Error {
 
 /// Result type for nucleus-identity operations.
 pub type Result<T> = std::result::Result<T, Error>;
+
+/// Check the expected reason without formatting an accepted identity or
+/// copying a verifier diagnostic (which may contain evidence) into CI.
+#[cfg(test)]
+#[track_caller]
+fn assert_refused<T>(result: Result<T>, expected: &'static str) {
+    let Err(error) = result else {
+        panic!("unexpected acceptance, expected refusal for {expected}");
+    };
+    let message = error.to_string();
+    assert!(
+        message.contains(expected),
+        "missing refusal reason {expected}"
+    );
+    assert!(
+        !message.starts_with("spiffe://"),
+        "refusal returned an identity"
+    );
+}

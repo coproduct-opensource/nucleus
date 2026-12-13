@@ -589,16 +589,9 @@ mod tests {
         );
         parses_as_a_certificate(&der);
 
-        let err = Certificate::from_der(der)
-            .extract_spiffe_identity()
-            .expect_err("a two-SAN certificate must be refused");
-        let msg = err.to_string();
-        assert!(msg.contains("expected exactly one"), "{msg}");
-        // The old first-match behaviour returned `victim`. Naming either
-        // identity as the answer is the failure mode, so assert we did not.
-        assert!(
-            !msg.starts_with("spiffe://"),
-            "the error must not resolve to an identity: {msg}"
+        crate::assert_refused(
+            Certificate::from_der(der).extract_spiffe_identity(),
+            "expected exactly one",
         );
     }
 
@@ -632,11 +625,10 @@ mod tests {
             vec![KeyUsagePurpose::DigitalSignature],
         );
         parses_as_a_certificate(&der);
-        let msg = Certificate::from_der(der)
-            .extract_spiffe_identity()
-            .expect_err("a CA certificate must not validate as an SVID")
-            .to_string();
-        assert!(msg.contains("cA is true"), "{msg}");
+        crate::assert_refused(
+            Certificate::from_der(der).extract_spiffe_identity(),
+            "cA is true",
+        );
     }
 
     /// "MUST NOT set keyCertSign or cRLSign" — checked independently of `cA`,
@@ -651,11 +643,10 @@ mod tests {
                 vec![KeyUsagePurpose::DigitalSignature, usage],
             );
             parses_as_a_certificate(&der);
-            let msg = Certificate::from_der(der)
-                .extract_spiffe_identity()
-                .expect_err("keyCertSign/cRLSign must disqualify an SVID")
-                .to_string();
-            assert!(msg.contains("keyCertSign or cRLSign"), "{msg}");
+            crate::assert_refused(
+                Certificate::from_der(der).extract_spiffe_identity(),
+                "keyCertSign or cRLSign",
+            );
         }
     }
 
@@ -664,11 +655,10 @@ mod tests {
     fn a_certificate_without_a_uri_san_is_not_an_svid() {
         let der = svid_like(&[], false, vec![KeyUsagePurpose::DigitalSignature]);
         parses_as_a_certificate(&der);
-        let msg = Certificate::from_der(der)
-            .extract_spiffe_identity()
-            .expect_err("no URI SAN must be refused")
-            .to_string();
-        assert!(msg.contains("no URI SAN"), "{msg}");
+        crate::assert_refused(
+            Certificate::from_der(der).extract_spiffe_identity(),
+            "no URI SAN",
+        );
     }
 
     /// The scheme and non-root-path rules are delegated to
