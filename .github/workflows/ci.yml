@@ -722,7 +722,7 @@ jobs:
 
   # ── Status contexts (branch protection names these; keep the names) ──────
   #
-  # Each reports ONE step of the consolidated jobs above. A step that was
+  # Tests reports all three unconditional workspace test steps. A step that was
   # skipped by scoping passes (nothing it covers changed on this PR); a job
   # that was skipped as a whole passes (docs-only PR / draft — same as before);
   # a job that failed before reaching its steps fails EVERY context it carries.
@@ -731,32 +731,27 @@ jobs:
     name: Tests
     runs-on: ubuntu-slim
     timeout-minutes: 5
-    needs: workspace-tests
+    needs: [changed-crates, workspace-tests]
     if: always()
     steps:
       - name: Report
         env:
           JOB: ${{ needs.workspace-tests.result }}
-          STEP: ${{ needs.workspace-tests.outputs.tests }}
-          STEP2: ${{ needs.workspace-tests.outputs.sdk }}
+          SCOPE: ${{ needs.changed-crates.result }}
+          ALLOW_SKIP: ${{ github.event_name == 'pull_request' && (github.event.pull_request.draft == true || (needs.changed-crates.outputs.all == 'false' && needs.changed-crates.outputs.crates == '')) }}
+          TESTS: ${{ needs.workspace-tests.outputs.tests }}
+          SDK: ${{ needs.workspace-tests.outputs.sdk }}
+          DOCS: ${{ needs.workspace-tests.outputs.doctests }}
         run: |
-          case "$JOB" in skipped) exit 0;; success) ;; *) echo "::error::workspace-tests job: $JOB"; exit 1;; esac
-          case "$STEP:$STEP2" in success:success|success:skipped|skipped:success|skipped:skipped) exit 0;; *) echo "::error::cargo test: $STEP, SDK tests: $STEP2 (see 'Workspace build + tests')"; exit 1;; esac
-
-  doctests:
-    name: Doctests
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
-    needs: workspace-tests
-    if: always()
-    steps:
-      - name: Report
-        env:
-          JOB: ${{ needs.workspace-tests.result }}
-          STEP: ${{ needs.workspace-tests.outputs.doctests }}
-        run: |
-          case "$JOB" in skipped) exit 0;; success) ;; *) echo "::error::workspace-tests job: $JOB"; exit 1;; esac
-          case "$STEP" in success|skipped) exit 0;; *) echo "::error::cargo test --doc: $STEP (see 'Workspace build + tests')"; exit 1;; esac
+          if [[ "$SCOPE" == success && "$JOB" == skipped && "$ALLOW_SKIP" == true ]]; then
+            exit 0
+          fi
+          echo "scope=$SCOPE workspace=$JOB tests=$TESTS sdk=$SDK doctests=$DOCS"
+          if [[ "$SCOPE" != success || "$JOB" != success || "$TESTS" != success ||
+                "$SDK" != success || "$DOCS" != success ]]; then
+            echo "::error::Incomplete workspace test results (see 'Workspace build + tests')"
+            exit 1
+          fi
 
   owasp-gauntlet:
     name: OWASP LLM Security Gauntlet

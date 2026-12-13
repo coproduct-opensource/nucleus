@@ -11,7 +11,10 @@
 # Regenerate with `cargo xtask ci-spec inline-gates > ci/inline-gates.txt`
 # (annotations are carried forward).
 #
-# UNCOVERED_CEILING = 89
+# UNCOVERED_CEILING = 87
+#
+# 89 → 87. Tests now reports unit, SDK and doc results together. The hosted
+# verdict fixture falsifies each binding and rejects unplanned producer skips.
 #
 # 2026-10-14: 90 → 89. `The gate reads the machine report, not the console
 # (#2562)` (coverage-matrix.yml, `Mutation Testing`) is no longer an inline gate:
@@ -100,8 +103,7 @@ ci-assurance.yml::live-parity::Ledger == branch protection; queue pin == ruleset
 ci-assurance.yml::trace-check::Replay 24h of merge-queue events through CiSpec.Queue | falsified by crates/ci-spec/src/trace.rs fixtures (a violation, a vacuous window, a truncated window); exit 2 is red in the step
 ci-spec-lean.yml::ci-spec-lean::Ban sorry / admit / native_decide / sorryAx in the CI model | falsified by the "The sorry-ban REDs on a planted sorry" step in the same job, every run
 ci-spec-lean.yml::ci-spec-lean::The sorry-ban REDs on a planted sorry | self-falsifying: internal perturbation (plants a sorry, asserts the grep finds it)
-ci.yml::test::Report | UNCOVERED: relay of a consolidated step's outcome to this required context; the relayed step carries the falsifier
-ci.yml::doctests::Report | UNCOVERED: relay of a consolidated step's outcome to this required context; the relayed step carries the falsifier
+ci.yml::test::Report | ci/test-text-gate-verdict.rb falsifies unit, SDK, doc and producer results
 ci.yml::owasp-gauntlet::Report | UNCOVERED: relay of a consolidated step's outcome to this required context; the relayed step carries the falsifier
 ci.yml::policy-kernel-parity::Report | UNCOVERED: relay of a consolidated step's outcome to this required context; the relayed step carries the falsifier
 ci.yml::declassify-sink-scope-enforced::Report | UNCOVERED: relay of a consolidated step's outcome to this required context; the relayed step carries the falsifier

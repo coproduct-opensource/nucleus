@@ -50,3 +50,31 @@ jobs = YAML.safe_load(File.read(".github/workflows/ci.yml")).fetch("jobs")
   end
   puts "#{name} verdict cases passed"
 end
+
+# Execute the required Tests report with the producer results it consumes.
+report = jobs.fetch("test").fetch("steps").find { |s| s["name"] == "Report" }
+bindings = report.fetch("env")
+{"TESTS"=>"tests", "SDK"=>"sdk", "DOCS"=>"doctests"}.each do |key, id|
+  abort "wrong #{key} binding" unless bindings.fetch(key) == "${{ needs.workspace-tests.outputs.#{id} }}"
+  abort "wrong #{id} output" unless jobs.fetch("workspace-tests").fetch("outputs").fetch(id) == "${{ steps.#{id}.outcome }}"
+end
+abort "missing producer verdict" unless bindings.fetch("JOB") == "${{ needs.workspace-tests.result }}"
+abort "missing scope verdict" unless bindings.fetch("SCOPE") == "${{ needs.changed-crates.result }}"
+abort "unexpected skip rule" unless bindings.fetch("ALLOW_SKIP") ==
+  "${{ github.event_name == 'pull_request' && (github.event.pull_request.draft == true || (needs.changed-crates.outputs.all == 'false' && needs.changed-crates.outputs.crates == '')) }}"
+green = %w[TESTS SDK DOCS JOB SCOPE].to_h { |key| [key, "success"] }
+check = lambda do |changes, pass|
+  env = {"ALLOW_SKIP"=>"false"}.merge(green).merge(changes)
+  _, status = Open3.capture2e(env, "bash", "-eo", "pipefail", "-c", report.fetch("run"))
+  abort "unexpected Tests verdict for #{changes.inspect}" unless status.success? == pass
+end
+check.call({}, true)
+green.each_key do |key|
+  %w[failure cancelled skipped unknown].push("").each { |v| check.call({key=>v}, false) }
+end
+skip = {"JOB"=>"skipped", "ALLOW_SKIP"=>"true", "TESTS"=>"", "SDK"=>"", "DOCS"=>""}
+check.call(skip, true)
+check.call(skip.merge("SCOPE"=>"failure"), false)
+check.call(skip.merge("JOB"=>"failure"), false)
+check.call(skip.merge("JOB"=>"cancelled"), false)
+puts "30 combined Tests verdict cases passed"
