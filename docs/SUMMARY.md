@@ -45,7 +45,7 @@
   - [0006 — Four collapses](adr/0006-four-collapses.md)
   - [0005 — Delegatable agency is the objective](adr/0005-delegatable-agency.md)
   - [0004 — Nucleus is a delegation compiler](adr/0004-delegation-compiler.md)
-  - [0003 — Gatehouse owns the merge](adr/0003-gatehouse-owns-the-merge.md)
+  - [0003 — Gatehouse owns the merge (superseded)](adr/0003-gatehouse-owns-the-merge.md)
   - [0002 — CI is a verified system](adr/0002-ci-is-a-verified-system.md)
   - [0001 — Tenancy is the SPIFFE trust domain](adr/0001-trust-domain-tenancy.md)
 - [RFCs]()
