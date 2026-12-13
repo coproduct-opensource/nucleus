@@ -301,6 +301,10 @@ impl Index {
         let mut out: BTreeSet<String> = CARGO_COMMON.iter().map(|s| (*s).to_string()).collect();
         out.extend(self.pkg_dirs("xtask").into_iter().map(|d| format!("{d}/")));
         let src = "crates/xtask/src";
+        // Cargo resolves the excluded browser workspace against a separate lockfile.
+        if sub == "check-wasm-closure" {
+            out.insert("sdks/verifier-js/Cargo.lock".into());
+        }
         let mut name = sub.replace('-', "_");
         let mut module = None;
         while !name.is_empty() {

@@ -518,13 +518,23 @@ scripts/check-egress-probe.sh
 #[test]
 fn dependency_scope_matches_manifests_at_any_depth() {
     let manifest = Pattern::CargoManifest;
+    let scope = ScopeList::parse(include_str!("../../../ci/scope/dep-hygiene.paths")).unwrap();
+    for input in [
+        "sdks/verifier-js/Cargo.lock",
+        "ci/dependency-ceilings.toml",
+        "ci/wasm-closure.toml",
+        "Cargo.lock",
+    ] {
+        assert!(scope.covers(input));
+    }
+    assert!(!scope.covers("docs/notes.md"));
     assert!(ScopeList::parse(&manifest.to_string()).is_ok());
     for path in [
         "Cargo.toml",
         "tools/a/Cargo.toml",
         "sdks/verifier-js/Cargo.toml",
     ] {
-        assert!(manifest.covers(path));
+        assert!(manifest.covers(path) && scope.covers(path));
     }
     for path in ["FakeCargo.toml", "a/Cargo.toml.bak", "docs/x.md"] {
         assert!(!manifest.covers(path));
