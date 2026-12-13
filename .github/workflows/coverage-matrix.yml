@@ -40,7 +40,7 @@ env:
   # The pinned cargo-mutants: the hosted-runner fallback installs it, and the
   # decision refuses a plan or report made by any other version. The
   # self-hosted image bakes the same version (docker/Dockerfile.runner).
-  CARGO_MUTANTS_VERSION: "27.1.0"
+  MUTANTS_VERSION: "27.1.0"
 
 jobs:
   # Detects which crates changed so the heavy coverage/mutation/proof jobs
@@ -291,13 +291,15 @@ jobs:
           filter: blob:none
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          # CI-1 builds the same xtask dependencies. Only its main job writes.
+          cache-shared-key: ci-spec
+          cache-save-if: 'false'
           cache-on-failure: false
       # Planning, shard execution and the final verdict use the same pinned version.
       - name: Install pinned cargo-mutants
         uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2.87.27
         with:
-          tool: cargo-mutants@${{ env.CARGO_MUTANTS_VERSION }}
+          tool: cargo-mutants@${{ env.MUTANTS_VERSION }}
       # A full run of the six modules is ~30 min of a gate runner and ran on
       # every rebase of every PR. On pull_request and merge_group only the
       # mutants overlapping the change are tried (`--in-diff`, cargo-mutants'
@@ -401,7 +403,7 @@ jobs:
       - name: Install pinned cargo-mutants
         uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe # v2.87.27
         with:
-          tool: cargo-mutants@${{ env.CARGO_MUTANTS_VERSION }}
+          tool: cargo-mutants@${{ env.MUTANTS_VERSION }}
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: mutants-plan
@@ -467,7 +469,8 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         if: ${{ always() && !(needs.changed-crates.result == 'success' && needs.changed-crates.outputs.mutate != 'true') }}
         with:
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-shared-key: ci-spec
+          cache-save-if: 'false'
           cache-on-failure: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         if: ${{ always() && needs.mutants-plan.outputs.run == 'true' }}
@@ -490,7 +493,7 @@ jobs:
         env:
           NEEDS: ${{ toJSON(needs) }}
           COMMIT: ${{ github.sha }}
-        run: cargo run -q -p xtask -- mutants-gate decide --needs "$NEEDS" --plan mutants-plan --shards mutants-shards --commit "$COMMIT" --expect-version "$CARGO_MUTANTS_VERSION" --max-timeout 5 --max-unviable 50 --summary "$GITHUB_STEP_SUMMARY"
+        run: cargo run -q -p xtask -- mutants-gate decide --needs "$NEEDS" --plan mutants-plan --shards mutants-shards --commit "$COMMIT" --expect-version "$MUTANTS_VERSION" --max-timeout 5 --max-unviable 50 --summary "$GITHUB_STEP_SUMMARY"
       - name: The mutants gate goes red on a truncated report, a missing shard and a survivor
         if: ${{ always() && !(needs.changed-crates.result == 'success' && needs.changed-crates.outputs.mutate != 'true') }}
         run: cargo run -q -p xtask -- mutants-gate --self-test
