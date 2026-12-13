@@ -1,29 +1,8 @@
 name: CI metrics (OpenTelemetry)
 
-# Every 15 minutes: push the GitHub side of CI throughput — per-job queue
-# wait and duration, completions by conclusion, merge-queue depth — to an
-# OpenTelemetry collector over OTLP/HTTP. `cargo xtask ci-otel`
-# (crates/xtask/src/ci_otel.rs) does the pull and the export.
-#
-# The collector this pointed at — `otel-collector.ci-metrics.svc.cluster.local`
-# on the pci-k3s cluster (deploy/k8s/ci-metrics) — stopped at the Fly cutover on
-# 2026-09-09T06:42Z and was then deleted. Every run since failed on
-# `curl: (6) Could not resolve host`, six of them, while the PULL half worked
-# perfectly each time (the last one collected 147 job series and read a
-# merge-queue depth of 9 before the export failed). So the endpoint is no
-# longer written here: it is the repository variable CI_OTEL_ENDPOINT, and
-# with it unset the job says so and passes rather than reddening every two
-# hours for an address that no longer resolves.
-#
-# The old in-cluster address is why this used to demand the self-hosted pool.
-# A variable can name a reachable endpoint from anywhere, so reachability is
-# the operator's business now and the runner-environment check is gone.
-#
-# To send these to gatehouse, note that gatehouse-controld has no OTLP ingest
-# today: `GET /v1/{tenant}/metrics` SERVES Prometheus text it computes from its
-# own store (log size, queue length, paused, refutations, the 7-day roll-up hit
-# ratio) and accepts no pushes. Pointing this at gatehouse means adding an
-# ingest route there first, then setting CI_OTEL_ENDPOINT to its base URL.
+# Export GitHub Actions queue waits, job durations, conclusions, and merge-queue
+# depth over OTLP/HTTP. Set CI_OTEL_ENDPOINT to enable scheduled and manual
+# exports. GitHub skips the job before allocating a runner when it is unset.
 
 on:
   schedule:
@@ -45,28 +24,16 @@ concurrency:
 jobs:
   export:
     name: Push job timings to the collector
+    if: ${{ vars.CI_OTEL_ENDPOINT != '' }}
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Is a collector named?
-        id: where
-        env:
-          ENDPOINT: ${{ vars.CI_OTEL_ENDPOINT }}
-        run: |
-          if [ -n "$ENDPOINT" ]; then
-            echo "run=true" >> "$GITHUB_OUTPUT"
-          else
-            echo "run=false" >> "$GITHUB_OUTPUT"
-            echo "::notice::CI_OTEL_ENDPOINT is not set: there is no collector to export to (see the header of this workflow)"
-          fi
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
-        if: ${{ steps.where.outputs.run == 'true' }}
         with:
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
       - name: cargo xtask ci-otel
-        if: ${{ steps.where.outputs.run == 'true' }}
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           SINCE: ${{ inputs.since || '15' }}
