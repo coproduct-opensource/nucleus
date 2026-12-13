@@ -54,6 +54,7 @@ pub(crate) fn caller_identity_headers() -> Option<(String, String)> {
 }
 use portcullis::{Act, PodId, PodSink};
 use portcullis_effects::authority::{Authority, SpendError};
+use portcullis_effects::runtime::NodeHttpResponse;
 use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
@@ -158,13 +159,28 @@ pub struct CreatePodResponse {
 
 /// Error from node client operations.
 #[derive(Debug)]
-pub struct NodeClientError {
-    pub message: String,
+pub enum NodeClientError {
+    Local(String),
+    Reply(NodeHttpResponse<String>),
+}
+
+impl NodeClientError {
+    pub fn into_workload_error(self) -> String {
+        match self {
+            Self::Local(message) => format!("node client error: {message}"),
+            Self::Reply(message) => {
+                format!("node client error: {}", message.into_workload_payload())
+            }
+        }
+    }
 }
 
 impl std::fmt::Display for NodeClientError {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "node client error: {}", self.message)
+        match self {
+            Self::Local(message) => write!(f, "node client error: {message}"),
+            Self::Reply(_) => f.write_str("node client error: node response rejected"),
+        }
     }
 }
 
@@ -174,9 +190,9 @@ impl From<SpendError> for NodeClientError {
     /// A refused spend, named as one. The request was never built, so this is
     /// never a transport failure and must not read like one.
     fn from(e: SpendError) -> Self {
-        Self {
-            message: format!("authority refused before any request was sent: {e}"),
-        }
+        Self::Local(format!(
+            "authority refused before any request was sent: {e}"
+        ))
     }
 }
 
@@ -215,17 +231,15 @@ impl NodeClient {
         // server-usage check refuses one before it could receive this
         // client's caller token.
         let tls = nucleus_identity::node_tls::node_client_config(identity_pem, trust_bundle_pem)
-            .map_err(|e| NodeClientError {
-                message: format!("failed to build the node TLS configuration: {e}"),
+            .map_err(|e| {
+                NodeClientError::Local(format!("failed to build the node TLS configuration: {e}"))
             })?;
 
         let http = reqwest::Client::builder()
             .timeout(std::time::Duration::from_secs(30))
             .tls_backend_preconfigured(tls)
             .build()
-            .map_err(|e| NodeClientError {
-                message: format!("failed to build mTLS client: {e}"),
-            })?;
+            .map_err(|e| NodeClientError::Local(format!("failed to build mTLS client: {e}")))?;
 
         Ok(Self {
             base_url: base_url.trim_end_matches('/').to_string(),
@@ -240,7 +254,7 @@ impl NodeClient {
         &self,
         yaml: &str,
         a: Authority,
-    ) -> Result<CreatePodResponse, NodeClientError> {
+    ) -> Result<NodeHttpResponse<CreatePodResponse>, NodeClientError> {
         // Spent BEFORE the body is built — see `acts`.
         let _bundle = a.spend_on(&acts::create(yaml))?;
         let body = serde_json::json!({ "yaml": yaml });
@@ -249,12 +263,14 @@ impl NodeClient {
 
     /// List the pods this caller may manage, spending an [`acts::list`]
     /// authority.
-    pub async fn list_pods(&self, a: Authority) -> Result<Vec<PodInfo>, NodeClientError> {
+    pub async fn list_pods(
+        &self,
+        a: Authority,
+    ) -> Result<NodeHttpResponse<Vec<PodInfo>>, NodeClientError> {
         let _bundle = a.spend_on(&acts::list())?;
         self.get_json("/v1/pods").await
     }
 
-    /// Get logs for a specific pod.
     /// Observe bytes that arrived from the node.
     ///
     /// `HTTPResponse` — Internal confidentiality, Untrusted integrity — is the
@@ -279,8 +295,17 @@ impl NodeClient {
         .await;
     }
 
+    async fn response_error(&self, message: String) -> NodeClientError {
+        self.observe_node_response(message.as_bytes()).await;
+        NodeClientError::Reply(NodeHttpResponse::from_node_payload(message))
+    }
+
     /// Read one pod's logs, spending an [`acts::logs`] authority for `id`.
-    pub async fn pod_logs(&self, id: Uuid, a: Authority) -> Result<String, NodeClientError> {
+    pub async fn pod_logs(
+        &self,
+        id: Uuid,
+        a: Authority,
+    ) -> Result<NodeHttpResponse<String>, NodeClientError> {
         let _bundle = a.spend_on(&acts::logs(id))?;
         let url = format!("{}/v1/pods/{}/logs", self.base_url, id);
         let mut request = self.http.get(&url);
@@ -289,25 +314,27 @@ impl NodeClient {
             request = request.header(HEADER_POD_TOKEN, token);
         }
 
-        let response = request.send().await.map_err(|e| NodeClientError {
-            message: e.to_string(),
-        })?;
+        let response = request
+            .send()
+            .await
+            .map_err(|e| NodeClientError::Local(e.to_string()))?;
 
         if !response.status().is_success() {
-            return Err(NodeClientError {
-                message: format!("pod_logs failed: HTTP {}", response.status()),
-            });
+            return Err(self
+                .response_error(format!("pod_logs failed: HTTP {}", response.status()))
+                .await);
         }
 
         // A child pod's log content — the most external thing this client
         // returns. Observed before it is handed back to the agent.
-        let bytes = response.bytes().await.map_err(|e| NodeClientError {
-            message: e.to_string(),
-        })?;
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|e| NodeClientError::Local(e.to_string()))?;
         self.observe_node_response(&bytes).await;
-        String::from_utf8(bytes.to_vec()).map_err(|e| NodeClientError {
-            message: e.to_string(),
-        })
+        String::from_utf8(bytes.to_vec())
+            .map(NodeHttpResponse::from_node_payload)
+            .map_err(|e| NodeClientError::Reply(NodeHttpResponse::from_node_payload(e.to_string())))
     }
 
     /// Cancel a running pod, spending an [`acts::cancel`] authority for `id`.
@@ -315,7 +342,11 @@ impl NodeClient {
     /// The one pod act a tainted session may still take: the kernel classes
     /// `(ManagePods, CloudMutation)` as authority-reducing, and the node admits
     /// a cancel only for the calling pod and its direct children.
-    pub async fn cancel_pod(&self, id: Uuid, a: Authority) -> Result<(), NodeClientError> {
+    pub async fn cancel_pod(
+        &self,
+        id: Uuid,
+        a: Authority,
+    ) -> Result<NodeHttpResponse<()>, NodeClientError> {
         let _bundle = a.spend_on(&acts::cancel(id))?;
         let url = format!("{}/v1/pods/{}/cancel", self.base_url, id);
         let body_bytes = b"{}";
@@ -330,24 +361,24 @@ impl NodeClient {
             request = request.header(HEADER_POD_TOKEN, token);
         }
 
-        let response = request.send().await.map_err(|e| NodeClientError {
-            message: e.to_string(),
-        })?;
+        let response = request
+            .send()
+            .await
+            .map_err(|e| NodeClientError::Local(e.to_string()))?;
 
         // No body is read here — the status is the whole of what crosses. It is
         // still information from the node that reaches the agent, as a success
         // or a refusal, so it is observed on BOTH paths rather than only the
         // happy one.
-        self.observe_node_response(response.status().as_str().as_bytes())
-            .await;
-
         if !response.status().is_success() {
-            return Err(NodeClientError {
-                message: format!("cancel_pod failed: HTTP {}", response.status()),
-            });
+            return Err(self
+                .response_error(format!("cancel_pod failed: HTTP {}", response.status()))
+                .await);
         }
 
-        Ok(())
+        self.observe_node_response(response.status().as_str().as_bytes())
+            .await;
+        Ok(NodeHttpResponse::from_node_payload(()))
     }
 
     /// POST with a JSON body, authenticated by the client cert presented at
@@ -356,11 +387,10 @@ impl NodeClient {
         &self,
         path: &str,
         body: &T,
-    ) -> Result<R, NodeClientError> {
+    ) -> Result<NodeHttpResponse<R>, NodeClientError> {
         let url = format!("{}{}", self.base_url, path);
-        let body_bytes = serde_json::to_vec(body).map_err(|e| NodeClientError {
-            message: e.to_string(),
-        })?;
+        let body_bytes =
+            serde_json::to_vec(body).map_err(|e| NodeClientError::Local(e.to_string()))?;
 
         let mut request = self
             .http
@@ -372,35 +402,37 @@ impl NodeClient {
             request = request.header(HEADER_POD_TOKEN, token);
         }
 
-        let response = request.send().await.map_err(|e| NodeClientError {
-            message: e.to_string(),
-        })?;
+        let response = request
+            .send()
+            .await
+            .map_err(|e| NodeClientError::Local(e.to_string()))?;
 
         if !response.status().is_success() {
             let status = response.status();
             let text = response.text().await.unwrap_or_default();
-            return Err(NodeClientError {
-                message: format!("HTTP {}: {}", status, text),
-            });
+            return Err(self
+                .response_error(format!("HTTP {}: {}", status, text))
+                .await);
         }
 
         // Read the body as BYTES so it can be observed before it is parsed. The
         // previous `response.json::<R>()` consumed the response without ever
         // exposing what arrived, which is why nothing could observe it.
-        let bytes = response.bytes().await.map_err(|e| NodeClientError {
-            message: e.to_string(),
-        })?;
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|e| NodeClientError::Local(e.to_string()))?;
         self.observe_node_response(&bytes).await;
-        serde_json::from_slice::<R>(&bytes).map_err(|e| NodeClientError {
-            message: e.to_string(),
-        })
+        serde_json::from_slice::<R>(&bytes)
+            .map(NodeHttpResponse::from_node_payload)
+            .map_err(|e| NodeClientError::Reply(NodeHttpResponse::from_node_payload(e.to_string())))
     }
 
     /// GET, authenticated by the client cert presented at the TLS handshake.
     async fn get_json<R: for<'de> Deserialize<'de>>(
         &self,
         path: &str,
-    ) -> Result<R, NodeClientError> {
+    ) -> Result<NodeHttpResponse<R>, NodeClientError> {
         let url = format!("{}{}", self.base_url, path);
         let mut request = self.http.get(&url);
         if let Some((pod_id, token)) = caller_identity_headers() {
@@ -408,34 +440,50 @@ impl NodeClient {
             request = request.header(HEADER_POD_TOKEN, token);
         }
 
-        let response = request.send().await.map_err(|e| NodeClientError {
-            message: e.to_string(),
-        })?;
+        let response = request
+            .send()
+            .await
+            .map_err(|e| NodeClientError::Local(e.to_string()))?;
 
         if !response.status().is_success() {
             let status = response.status();
             let text = response.text().await.unwrap_or_default();
-            return Err(NodeClientError {
-                message: format!("HTTP {}: {}", status, text),
-            });
+            return Err(self
+                .response_error(format!("HTTP {}: {}", status, text))
+                .await);
         }
 
         // Read the body as BYTES so it can be observed before it is parsed. The
         // previous `response.json::<R>()` consumed the response without ever
         // exposing what arrived, which is why nothing could observe it.
-        let bytes = response.bytes().await.map_err(|e| NodeClientError {
-            message: e.to_string(),
-        })?;
+        let bytes = response
+            .bytes()
+            .await
+            .map_err(|e| NodeClientError::Local(e.to_string()))?;
         self.observe_node_response(&bytes).await;
-        serde_json::from_slice::<R>(&bytes).map_err(|e| NodeClientError {
-            message: e.to_string(),
-        })
+        serde_json::from_slice::<R>(&bytes)
+            .map(NodeHttpResponse::from_node_payload)
+            .map_err(|e| NodeClientError::Reply(NodeHttpResponse::from_node_payload(e.to_string())))
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn node_reply_details_are_released_only_in_the_workload_message() {
+        let error = NodeClientError::Reply(NodeHttpResponse::from_node_payload(
+            "HTTP 409 Conflict: duplicate name".to_owned(),
+        ));
+
+        assert!(!format!("{error:?}").contains("duplicate name"));
+        assert!(!error.to_string().contains("duplicate name"));
+        assert_eq!(
+            error.into_workload_error(),
+            "node client error: HTTP 409 Conflict: duplicate name"
+        );
+    }
 
     #[test]
     fn test_pod_state_deserialize_externally_tagged() {
@@ -598,20 +646,20 @@ mod mtls_tests {
             .cancel_pod(b, authority_for(&acts::cancel(a)))
             .await
             .expect_err("an authority for pod A must not cancel pod B");
-        assert!(wrong_pod.message.contains(REFUSED), "{wrong_pod}");
+        assert!(wrong_pod.to_string().contains(REFUSED), "{wrong_pod}");
 
         let wrong_sink = client
             .cancel_pod(b, authority_for(&acts::logs(b)))
             .await
             .expect_err("an observe authority must not pay for a teardown");
-        assert!(wrong_sink.message.contains(REFUSED), "{wrong_sink}");
+        assert!(wrong_sink.to_string().contains(REFUSED), "{wrong_sink}");
 
         let sent = client
             .cancel_pod(b, authority_for(&acts::cancel(b)))
             .await
             .expect_err("nothing listens on the closed port");
         assert!(
-            !sent.message.contains(REFUSED),
+            !sent.to_string().contains(REFUSED),
             "the right authority must reach the transport: {sent}"
         );
     }
@@ -635,13 +683,13 @@ mod mtls_tests {
             .create_pod(other, authority_for(&acts::create(yaml)))
             .await
             .expect_err("an authority for one spec must not create another");
-        assert!(swapped.message.contains(REFUSED), "{swapped}");
+        assert!(swapped.to_string().contains(REFUSED), "{swapped}");
 
         let sent = client
             .create_pod(yaml, authority_for(&acts::create(yaml)))
             .await
             .expect_err("nothing listens on the closed port");
-        assert!(!sent.message.contains(REFUSED), "{sent}");
+        assert!(!sent.to_string().contains(REFUSED), "{sent}");
     }
 
     async fn issue(
@@ -722,7 +770,7 @@ mod mtls_tests {
             .list_pods(list_authority())
             .await
             .expect("a real mTLS handshake against the SAME CA must succeed");
-        assert!(pods.is_empty());
+        assert!(pods.into_workload_payload().is_empty());
 
         server_handle.await.unwrap();
     }

@@ -52,7 +52,6 @@ pub fn run(root: &Path, idx: &Index) -> bool {
             Family::Script { .. } => None,
             Family::Xtask { sub }
             | Family::XtaskFlagged { sub, .. }
-            | Family::XtaskPartial { sub, .. }
             | Family::XtaskGenerated { sub, .. } => Some(sub),
         })
         .collect();

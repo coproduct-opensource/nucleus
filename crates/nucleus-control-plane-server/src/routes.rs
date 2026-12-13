@@ -486,7 +486,12 @@ pub async fn stream_job_events(
     let id = JobId::from_raw(job_id);
     let current = state.jobs.get(&id).map_err(|_| ApiError::NotFound)?;
     require_owner(&principal, &current)?;
-    let stream = build_event_stream(state, id, current);
+    // Attach before taking the catch-up snapshot. Completion can publish and
+    // retire the channel at any time, including before the first body poll.
+    let receiver = state.events.subscribe(&id);
+    let current = state.jobs.get(&id).map_err(|_| ApiError::NotFound)?;
+    require_owner(&principal, &current)?;
+    let stream = build_event_stream(state, id, current, receiver);
     Ok(Sse::new(stream).keep_alive(
         KeepAlive::new()
             .interval(Duration::from_secs(15))
@@ -498,6 +503,7 @@ fn build_event_stream(
     state: AppState,
     job_id: JobId,
     current: JobState,
+    receiver: Option<tokio::sync::broadcast::Receiver<JobEvent>>,
 ) -> impl Stream<Item = Result<Event, Infallible>> {
     async_stream::stream! {
         // 1) Emit the current state as the first event (catch-up).
@@ -510,10 +516,8 @@ fn build_event_stream(
             return;
         }
 
-        // 2) Subscribe to live events. If the broker has no channel
-        //    (job completed between the registry read and subscribe),
-        //    bail with a closing event.
-        let mut rx = match state.events.subscribe(&job_id) {
+        // An active job without a broker channel can still be polled.
+        let mut rx = match receiver {
             Some(rx) => rx,
             None => {
                 yield Ok(event_for(&JobEvent::Closing { reason: "no_active_stream" }));
