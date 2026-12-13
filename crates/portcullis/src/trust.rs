@@ -584,16 +584,64 @@ mod tests {
     }
 
     #[test]
+    fn reputation_approval_boundary_is_independent_of_permission() {
+        let threshold = 0.95_f64;
+        for (score, requires_approval) in [
+            (threshold.next_down(), true),
+            (threshold, false),
+            (threshold.next_up(), false),
+        ] {
+            let profile = TrustProfile::from_reputation_score(score);
+            for op in [Operation::GitPush, Operation::CreatePr] {
+                assert_ne!(
+                    profile.capability_ceiling.level_for(op),
+                    CapabilityLevel::Never
+                );
+                assert_eq!(
+                    profile.mandatory_obligations.requires(op),
+                    requires_approval,
+                    "{op:?} at {score}"
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn each_independent_restriction_is_reported_once() {
+        let profile = TrustProfile::from_reputation_score(0.72);
+        let caps = &profile.capability_ceiling;
+        let floor = &profile.isolation_floor;
+        let mandatory = &profile.mandatory_obligations;
+        for input in [
+            profile.enforce(&CapabilityLattice::permissive(), floor, mandatory),
+            profile.enforce(caps, &IsolationLattice::localhost(), mandatory),
+            profile.enforce(caps, floor, &Obligations::default()),
+        ] {
+            assert!(input.was_restricted);
+            assert_eq!(&input.capabilities, caps);
+            assert_eq!(&input.isolation, floor);
+            assert_eq!(&input.obligations, mandatory);
+        }
+        assert!(!profile.enforce(caps, floor, mandatory).was_restricted);
+    }
+
+    #[test]
     fn reputation_score_no_cliffs() {
-        // Verify there are no sudden jumps across a small delta
-        let scores: Vec<f64> = (0..100).map(|i| f64::from(i) / 100.0).collect();
-        for window in scores.windows(2) {
-            let a = TrustProfile::from_reputation_score(window[0]);
-            let b = TrustProfile::from_reputation_score(window[1]);
-            // Each step can change at most one capability level per operation
-            // (Never → LowRisk or LowRisk → Always, never Never → Always in one step)
-            // This is guaranteed by the 0.1 transition zone in the cap() function
-            let _ = (a, b); // Compiles = no panics for any score
+        let mut previous = TrustProfile::from_reputation_score(0.0).capability_ceiling;
+        for step in 1..=100 {
+            let score = f64::from(step) / 100.0;
+            let current = TrustProfile::from_reputation_score(score).capability_ceiling;
+            for op in Operation::ALL {
+                let before = previous.level_for(op);
+                let after = current.level_for(op);
+                assert!(before <= after, "{op:?} regressed at {score}");
+                assert_ne!(
+                    (before, after),
+                    (CapabilityLevel::Never, CapabilityLevel::Always),
+                    "{op:?} skipped the transition at {score}"
+                );
+            }
+            previous = current;
         }
     }
 
