@@ -10,7 +10,8 @@ use std::{
     path::Path,
 };
 
-const META: TableDefinition<&str, &[u8]> = TableDefinition::new("svid-v1");
+const META: TableDefinition<&str, &[u8]> = TableDefinition::new("svid-v2");
+const GENERATION: TableDefinition<&str, u64> = TableDefinition::new("publisher-generation-v2");
 const USED: TableDefinition<&[u8], ()> = TableDefinition::new("signing-components-v1");
 
 fn storage<T, E>(result: Result<T, E>) -> Result<T, Error> {
@@ -64,6 +65,7 @@ impl SigningRegistry {
             storage(meta.insert("domain", domain.as_bytes()))?;
             storage(meta.insert("id", id.as_slice()))?;
             storage(tx.open_table(USED))?;
+            storage(storage(tx.open_table(GENERATION))?.insert("last", 0))?;
         }
         storage(tx.commit())?;
         storage(dir.sync_all())?;
@@ -99,12 +101,34 @@ impl SigningRegistry {
                 }
             }
             storage(read.open_table(USED))?;
+            let generations = storage(read.open_table(GENERATION))?;
+            storage(generations.get("last"))?.ok_or(Error::Registry)?;
         }
         Ok(Self {
             db,
             domain: domain.to_owned(),
             id,
         })
+    }
+
+    // Reserve before announcing a new anchor. A lost commit reply may leave
+    // a gap, but the same registry must never issue that number again.
+    pub(super) fn next_generation(&self, previous: Option<u64>) -> Result<u64, Error> {
+        let tx = transaction(&self.db)?;
+        let next = {
+            let mut generations = storage(tx.open_table(GENERATION))?;
+            let last = storage(generations.get("last"))?
+                .ok_or(Error::Registry)?
+                .value();
+            if previous.is_some_and(|expected| expected != last) {
+                return Err(Error::Registry);
+            }
+            let next = last.checked_add(1).ok_or(Error::Registry)?;
+            storage(generations.insert("last", next))?;
+            next
+        };
+        storage(tx.commit())?;
+        Ok(next)
     }
 
     pub(super) fn reserve(&self, pq: [u8; 64], ec: [u8; 64]) -> Result<(), Error> {
@@ -272,6 +296,73 @@ mod tests {
     }
 
     #[test]
+    fn generations_survive_rotation_and_restart() -> Result<(), Error> {
+        let tmp = storage(tempfile::tempdir())?;
+        let path = tmp.path().join("history");
+        let r = SigningRegistry::initialize(&path, DOMAIN)?;
+        let pin = r.id();
+        let mut p = Publisher::with_registry(r, Validity::new(10, 900)?)?;
+        let first = p.subscribe();
+        assert_eq!(first.bundle(10)?.generation, 1);
+        p.rotate(100, 110, 1000)?;
+        assert_eq!(first.bundle(100)?.generation, 2);
+        drop(p);
+        let r = SigningRegistry::open(&path, DOMAIN, pin)?;
+        let mut p = Publisher::with_registry(r, Validity::new(101, 900)?)?;
+        let second = p.subscribe();
+        assert!(first.bundle(101).is_err());
+        assert_eq!(second.bundle(101)?.generation, 3);
+        p.rotate(120, 130, 1000)?;
+        assert_eq!(second.bundle(120)?.generation, 4);
+        Ok(())
+    }
+
+    #[test]
+    fn exhausted_rotation_keeps_the_last_published_bundle() -> Result<(), Error> {
+        let tmp = storage(tempfile::tempdir())?;
+        let r = SigningRegistry::initialize(&tmp.path().join("history"), DOMAIN)?;
+        let tx = transaction(&r.db)?;
+        storage(storage(tx.open_table(GENERATION))?.insert("last", u64::MAX - 1))?;
+        storage(tx.commit())?;
+        let mut publisher = Publisher::with_registry(r, Validity::new(10, 900)?)?;
+        let subscriber = publisher.subscribe();
+        let before = subscriber.bundle(50)?;
+        assert_eq!(before.generation, u64::MAX);
+        assert!(matches!(
+            publisher.rotate(100, 110, 1000),
+            Err(Error::Registry)
+        ));
+        let after = subscriber.bundle(100)?;
+        assert_eq!(before.generation, after.generation);
+        assert_eq!(before.der, after.der);
+        Ok(())
+    }
+
+    #[test]
+    fn stale_missing_and_exhausted_counters_fail_closed() -> Result<(), Error> {
+        let tmp = storage(tempfile::tempdir())?;
+        let path = tmp.path().join("history");
+        let r = SigningRegistry::initialize(&path, DOMAIN)?;
+        let pin = r.id();
+        assert_eq!(r.next_generation(None)?, 1);
+        assert!(matches!(r.next_generation(Some(0)), Err(Error::Registry)));
+        assert_eq!(r.next_generation(Some(1))?, 2);
+        let tx = transaction(&r.db)?;
+        storage(storage(tx.open_table(GENERATION))?.insert("last", u64::MAX))?;
+        storage(tx.commit())?;
+        assert!(matches!(r.next_generation(None), Err(Error::Registry)));
+        let tx = transaction(&r.db)?;
+        storage(storage(tx.open_table(GENERATION))?.remove("last"))?;
+        storage(tx.commit())?;
+        drop(r);
+        assert!(matches!(
+            SigningRegistry::open(&path, DOMAIN, pin),
+            Err(Error::Registry)
+        ));
+        Ok(())
+    }
+
+    #[test]
     fn committed_before_exit() -> Result<(), Error> {
         const CHILD: &str = "SVID_REGISTRY_EXIT_FIXTURE";
         if let Ok(encoded) = std::env::var(CHILD) {
@@ -279,6 +370,7 @@ mod tests {
             let pin = storage(storage(hex::decode(encoded))?.try_into())?;
             let r = SigningRegistry::open(Path::new("history"), DOMAIN, pin)?;
             r.reserve([1; 64], [2; 64])?;
+            assert_eq!(r.next_generation(None)?, 1);
             std::process::exit(73);
         }
         let tmp = storage(tempfile::tempdir())?;
@@ -295,6 +387,7 @@ mod tests {
         )?;
         assert_eq!(child.status.code(), Some(73), "{child:?}");
         let r = SigningRegistry::open(&tmp.path().join("history"), DOMAIN, pin)?;
+        assert_eq!(r.next_generation(None)?, 2);
         assert!(matches!(
             r.reserve([1; 64], [3; 64]),
             Err(Error::ReusedComponent)

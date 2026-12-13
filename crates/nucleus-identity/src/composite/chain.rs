@@ -196,6 +196,14 @@ enum History {
 }
 
 impl History {
+    fn next_generation(&self, previous: Option<u64>) -> Result<u64, Error> {
+        match self {
+            Self::Memory(_) => previous.unwrap_or(0).checked_add(1).ok_or(Error::Profile),
+            #[cfg(all(unix, feature = "experimental-durable-svid"))]
+            Self::Durable(registry) => registry.next_generation(previous),
+        }
+    }
+
     fn reserve(&self, key: &PublicKey) -> Result<(), Error> {
         let pq: [u8; 64] = Sha512::digest(key.pq.encode()).into();
         let ec: [u8; 64] = Sha512::digest(key.ec.to_sec1_point(false).as_bytes()).into();

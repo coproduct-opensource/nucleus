@@ -56,8 +56,18 @@ drop, including retired intermediates. Subscribers hold only public material.
 An attempted competing open fails. Do not initialize another file to retry.
 This excludes concurrent writers to that file. It cannot coordinate distinct
 registries for one domain or detect a copied or restored file.
-The new publisher creates a fresh root and restarts its generation counter.
-Provision its anchor independently. The registry stores no private keys.
+Reopening creates a fresh root. Provision its anchor independently. The
+registry stores no private keys. In format v2, startup and rotation each
+commit a strictly increasing generation number before announcing the root.
+An interrupted publication can leave a gap. Rotation checks that the stored
+counter still matches the published generation. A missing counter, stale
+rotation or overflow stops publication. Root key reservation is a separate
+earlier commit, so failed publication may consume components.
+
+Format v1 lacks a trustworthy generation history. The two formats use
+different metadata tables and reject each other. There is no automatic
+migration. Preserve any existing v1 registry and stop for an independently
+reviewed migration. Never reset the counter by replacing the database.
 
 One immediate, two-phase redb transaction checks and records both signing
 fingerprints before each signature. A lost response can consume keys without
@@ -71,7 +81,9 @@ It does not simulate a power failure.
 
 All callers must supply trusted Unix seconds. A shared high-water mark rejects
 backdated observations. A clock jump forward can therefore cause an outage.
-The mark and generation live only for the lifetime of this publisher.
+The clock mark lives only for the lifetime of this publisher. Generation
+numbers persist only within one intact v2 registry. In-memory publishers
+start at generation 1.
 The subscriber reports which generation and which anchor accepted a chain.
 The public bundle contains concatenated DER roots. An exported copy cannot
 enforce its own expiry. The verifier must use current state on each decision.
@@ -178,7 +190,7 @@ gives the median of three per-process nearest-rank p50 or p95 values.
 | Chain verification | 1.130 / 1.189 | 4.038 / 5.245 |
 | Complete rollover | 4.663 / 6.171 | 36.797 / 43.029 |
 
-Median throughput was 208.798/s in memory and 26.774/s with immediate
+Before the v2 generation counter, median throughput was 208.798/s in memory and 26.774/s with immediate
 two-phase registry writes. Median peak process RSS was 8,650,752 and
 9,797,632 bytes respectively. Leaf DER p50 and p95 were 7,835 bytes
 in all six runs. The three closed databases occupied 196,608 to

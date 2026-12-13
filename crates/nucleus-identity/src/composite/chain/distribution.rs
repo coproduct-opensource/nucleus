@@ -113,7 +113,7 @@ impl Publisher {
 
     fn from_root(root: Root, validity: Validity) -> Result<Self, Error> {
         let (tx, _) = watch::channel(Arc::new(Generation {
-            number: 1,
+            number: root.issuer.history.next_generation(None)?,
             clock: Arc::new(AtomicI64::new(validity.start)),
             start: validity.start,
             end: validity.end,
@@ -151,7 +151,6 @@ impl Publisher {
         {
             return Err(Error::Profile);
         }
-        let number = old.number.checked_add(1).ok_or(Error::Profile)?;
         let root = Root::with_history(
             &self.root.domain,
             Validity::new(now, new_end)?,
@@ -160,6 +159,7 @@ impl Publisher {
         let current = Arc::new(root.anchor());
         super::distinct(&current.key, &old.current.key)?;
         old.observe(now)?;
+        let number = root.issuer.history.next_generation(Some(old.number))?;
         let next = Generation {
             clock: Arc::clone(&old.clock),
             number,
