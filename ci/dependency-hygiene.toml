@@ -1,0 +1,7 @@
+# Exact distinct-version counts. Lower in the same commit as a unification.
+# delegation_calc's dlc-crypto still needs dalek 2 alongside workspace v3.
+ed25519-dalek = 2
+# drand-verify needs 0.9, age and rust-embed need 0.10, the workspace uses 0.11.
+sha2 = 3
+# Native-only dependencies excluded from the wasm32 verifier.
+forbidden = ["ring", "openssl-sys"]

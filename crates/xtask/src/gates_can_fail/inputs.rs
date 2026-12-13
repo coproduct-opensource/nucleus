@@ -299,6 +299,15 @@ impl Index {
             return hit.clone();
         }
         let mut out: BTreeSet<String> = CARGO_COMMON.iter().map(|s| (*s).to_string()).collect();
+        if sub == "dependency-hygiene" {
+            // Both cargo trees resolve transitive manifests, including excluded SDK workspaces.
+            out.extend(
+                self.files
+                    .iter()
+                    .filter(|p| matches!(p.rsplit('/').next(), Some("Cargo.toml" | "Cargo.lock")))
+                    .cloned(),
+            );
+        }
         out.extend(self.pkg_dirs("xtask").into_iter().map(|d| format!("{d}/")));
         let src = "crates/xtask/src";
         let mut name = sub.replace('-', "_");

@@ -49,8 +49,8 @@ Declassification is value-bound, single-use, and live <- prepush: check-declassi
 Declassify sink scope is enforced <- prepush: check-declassify-sink-scope-enforced
 test-helpers is not reachable from a shipping build <- prepush: check-test-helpers-not-in-production
 The node records pod lineage on the live path (C2) <- prepush: check-law-mechanisms
-Manifest Guards <- prepush: check-dep-ceiling
-version ceiling + wasm closure <- prepush: check-wasm-closure
+Manifest Guards <- prepush: xtask lockfiles
+version ceiling + wasm closure <- prepush: xtask dependency-hygiene
 Proof Count Ratchet <- prepush: check-kani-proof-count
 Kani <- prepush: check-kani-divergence
 Kani (constitutional kernel) <- prepush: check-kani-divergence

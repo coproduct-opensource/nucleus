@@ -318,14 +318,14 @@ pub fn probes() -> Vec<Probe> {
             perturb: pert!(perturb_line_ratchet),
         },
         Probe {
-            family: script("check-dep-ceiling.sh", ""),
-            target: "scripts/check-dep-ceiling.sh",
+            family: xtask("dependency-hygiene"),
+            target: "ci/dependency-hygiene.toml",
             desc: "a ceiling above the count it caps",
             perturb: pert!(perturb_dep_ceiling_raise),
         },
         Probe {
-            family: script("check-wasm-closure.sh", ""),
-            target: "scripts/check-wasm-closure.sh",
+            family: xtask("dependency-hygiene"),
+            target: "ci/dependency-hygiene.toml",
             desc: "a crate forbidden that is in the closure",
             perturb: pert!(perturb_wasm_closure_forbid_present),
         },

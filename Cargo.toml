@@ -199,7 +199,7 @@ anyhow = "1.0"
 # tree via rustls/reqwest) is used instead of `rust_crypto` so jsonwebtoken does
 # NOT drag in a second ed25519-dalek (v2) / sha2 (0.10) line — letting the whole
 # workspace converge on ed25519-dalek 3 + sha2 0.11. Supports the full alg set
-# (RS/PS/ES/EdDSA) we verify. See docs/PROOFS.md and scripts/check-dep-ceiling.sh.
+# (RS/PS/ES/EdDSA) we verify. See docs/PROOFS.md and ci/dependency-hygiene.toml.
 jsonwebtoken = { version = "12", default-features = false, features = ["use_pem", "aws_lc_rs"] }
 async-trait = "0.1"
 

@@ -557,15 +557,11 @@ pub fn perturb_pipefail_new_unguarded_pipe(_: &Path, t: &str) -> Perturbed {
 }
 
 pub fn perturb_wasm_closure_forbid_present(_: &Path, t: &str) -> Perturbed {
-    ok(sed_s(t, r"^FORBIDDEN=\((.*)\)$", "FORBIDDEN=(${1} serde)"))
+    ok(sed_s(t, r"^forbidden = \[", r#"forbidden = ["serde", "#))
 }
 
 pub fn perturb_dep_ceiling_raise(_: &Path, t: &str) -> Perturbed {
-    ok(sed_s(
-        t,
-        r#"^([[:space:]]*"[a-z0-9_-]+) [0-9]+""#,
-        r#"${1} 9""#,
-    ))
+    ok(sed_s(t, r"^sha2 = [0-9]+$", "sha2 = 99"))
 }
 
 /// The forbidden spelling is assembled, never written: the gate scans shell, and a payload

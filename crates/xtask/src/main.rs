@@ -367,6 +367,8 @@ enum Command {
     /// not wired to the enforcement path — the general case of the class C8
     /// gates for the Aeneas predicates.
     LawMechanisms,
+    /// Check dependency version ceilings and the standalone wasm verifier closure.
+    DependencyHygiene,
     /// How far the tree is from ADR 0006's four objects, on the two arrows
     /// whose population can be enumerated from a source: `linearity` (a
     /// one-shot right taken by value) and `act_coverage` (a protected boundary
@@ -665,6 +667,7 @@ mod clippy_ratchet_down;
 mod command_grammar;
 mod convergence;
 mod coverage_floor;
+mod dependency_hygiene;
 mod econ_boundary;
 mod egress_census;
 mod escape_lane;
@@ -932,6 +935,7 @@ fn main() -> Result<()> {
             0 => Ok(()),
             code => std::process::exit(code),
         },
+        Command::DependencyHygiene => dependency_hygiene::run(&repo_root()?),
         Command::LawMechanisms => match law_mechanisms::run()? {
             0 => Ok(()),
             code => std::process::exit(code),
