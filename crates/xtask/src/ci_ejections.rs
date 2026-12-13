@@ -159,11 +159,7 @@ pub fn ci_ejections(limit: usize, json: bool) -> Result<()> {
     let mut seen: BTreeMap<(u64, String), String> = BTreeMap::new();
     for r in &all {
         let Some(b) = &r.head_branch else { continue };
-        // gh-readonly-queue/<base>/pr-<n>-<basesha>
-        let Some(rest) = b.rsplit_once("/pr-").map(|(_, t)| t) else {
-            continue;
-        };
-        let Some(n) = rest.split('-').next().and_then(|d| d.parse::<u64>().ok()) else {
+        let Some(n) = crate::ci_timings::queue_pr(b) else {
             continue;
         };
         seen.entry((n, r.head_sha.clone()))

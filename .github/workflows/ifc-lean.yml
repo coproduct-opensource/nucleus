@@ -5,8 +5,8 @@ name: IFC Kernel Lean Proofs
 # counted `@[default_target]` as "built" although nothing ever ran a bare
 # `lake build` there, so its 19 theorems were never elaborated in CI.
 #
-# Twin: ifc-lean-noop.yml reports the same job name for PRs that do not touch
-# these paths, so the job can be a required status check.
+# The proof reports on relevant changes. Main branch protection does not
+# require a placeholder status on unrelated pull requests.
 
 on:
   push:
@@ -16,7 +16,6 @@ on:
       - "scripts/lean-axiom-audit.sh"
       - "crates/nucleus-ifc-kernel/lean/**"
       - ".github/workflows/ifc-lean.yml"
-      - "scripts/lean-axiom-audit.sh"
       - "crates/xtask/src/lean_replay/**"
       - "crates/xtask/src/lean_action_builds.rs"
   pull_request:
@@ -25,7 +24,6 @@ on:
       - "scripts/lean-axiom-audit.sh"
       - "crates/nucleus-ifc-kernel/lean/**"
       - ".github/workflows/ifc-lean.yml"
-      - "scripts/lean-axiom-audit.sh"
       - "crates/xtask/src/lean_replay/**"
       - "crates/xtask/src/lean_action_builds.rs"
   merge_group:

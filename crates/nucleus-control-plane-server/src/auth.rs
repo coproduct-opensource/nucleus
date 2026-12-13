@@ -580,7 +580,28 @@ impl FromRequestParts<AppState> for RequireSpiffeAuth {
 }
 
 #[cfg(test)]
+pub(crate) use tests::job_principals;
+
+#[cfg(test)]
 mod tests {
+    /// Only verified subjects or the existing dev sentinel reach the route fixture.
+    pub(crate) fn job_principals(subjects: &[&str]) -> Vec<AuthenticatedPrincipal> {
+        let f = Fixture::new();
+        let cfg = config(f.jwks());
+        let mut callers: Vec<_> = subjects
+            .iter()
+            .map(|subject| {
+                let jwt = f.mint(subject, "https://control.nucleus.local/api", 600);
+                let caller = verify_jwt_svid(&jwt, &cfg).unwrap();
+                assert!(caller.authenticated());
+                assert_eq!(caller.sub(), *subject);
+                caller
+            })
+            .collect();
+        callers.push(AuthenticatedPrincipal::unauthenticated());
+        callers
+    }
+
     use super::*;
     use ed25519_dalek::{SECRET_KEY_LENGTH, Signer as _, SigningKey};
     use nucleus_oidc_core::Jwk;

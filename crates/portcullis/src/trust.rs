@@ -558,6 +558,32 @@ mod tests {
     }
 
     #[test]
+    fn reputation_score_isolation_boundaries() {
+        let floor = |score| TrustProfile::from_reputation_score(score).isolation_floor;
+        for (threshold, below, at) in [
+            (
+                0.5_f64,
+                IsolationLattice::microvm(),
+                IsolationLattice::microvm_with_network(),
+            ),
+            (
+                0.7,
+                IsolationLattice::microvm_with_network(),
+                IsolationLattice::sandboxed(),
+            ),
+            (
+                0.9,
+                IsolationLattice::sandboxed(),
+                IsolationLattice::localhost(),
+            ),
+        ] {
+            assert_ne!(below, at, "distinct floors at {threshold}");
+            assert_eq!(floor(threshold.next_down()), below, "below {threshold}");
+            assert_eq!(floor(threshold), at, "at {threshold}");
+        }
+    }
+
+    #[test]
     fn reputation_score_no_cliffs() {
         // Verify there are no sudden jumps across a small delta
         let scores: Vec<f64> = (0..100).map(|i| f64::from(i) / 100.0).collect();

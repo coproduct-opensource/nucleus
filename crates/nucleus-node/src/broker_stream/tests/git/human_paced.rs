@@ -104,12 +104,7 @@ async fn door(pod: Arc<Pod>) -> String {
             let body = axum::body::to_bytes(body, 16 << 20).await.unwrap();
             let method = EgressMethod::from_http(parts.method.as_str()).unwrap();
             let path = parts.uri.path().trim_start_matches('/');
-            let mut req = git_open(
-                method,
-                path,
-                parts.uri.query(),
-                &uuid::Uuid::new_v4().to_string(),
-            );
+            let mut req = git_open(method, path, parts.uri.query());
             req.approval_wait_seconds = 1;
             let header = |name: &str| {
                 parts
