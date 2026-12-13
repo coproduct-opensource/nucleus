@@ -398,10 +398,10 @@ pub fn trace_check(github: &str, since_hours: u64, json: bool) -> Result<()> {
     let since = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)?
         .as_secs()
-        .saturating_sub(since_hours * 3600);
+        .saturating_sub(since_hours.saturating_mul(3600));
     // PRs updated in the window carry every merge-queue event of the window.
     let query = format!(
-        "{{repository(owner:\"{owner}\",name:\"{name}\"){{pullRequests(last:60, orderBy:{{field:UPDATED_AT, direction:ASC}}, states:[OPEN, MERGED, CLOSED]){{nodes{{number updatedAt \
+        "{{repository(owner:\"{owner}\",name:\"{name}\"){{pullRequests(last:60, orderBy:{{field:UPDATED_AT, direction:ASC}}, states:[OPEN, MERGED, CLOSED], baseRefName:\"main\"){{nodes{{number \
          timelineItems(last:30, itemTypes:[ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT, MERGED_EVENT]){{nodes{{__typename \
          ... on AddedToMergeQueueEvent{{createdAt}} ... on RemovedFromMergeQueueEvent{{createdAt reason}} ... on MergedEvent{{createdAt}}}}}}}}}}}}}}"
     );
@@ -430,9 +430,6 @@ pub fn trace_check(github: &str, since_hours: u64, json: bool) -> Result<()> {
             .unwrap_or_default()
         {
             let at = it["createdAt"].as_str().unwrap_or("").to_string();
-            if at.as_str() < since_rfc.as_str() {
-                continue;
-            }
             let kind = match it["__typename"].as_str().unwrap_or("") {
                 "AddedToMergeQueueEvent" => ci_spec::trace::Kind::Added,
                 "MergedEvent" => ci_spec::trace::Kind::Merged,
@@ -448,13 +445,13 @@ pub fn trace_check(github: &str, since_hours: u64, json: bool) -> Result<()> {
             });
         }
     }
-    let r = ci_spec::trace::replay(&events);
+    let r = ci_spec::trace::replay_since(&events, &since_rfc);
     if json {
         println!("{}", serde_json::to_string_pretty(&r)?);
     } else {
         println!(
-            "trace-check: {} timeline events in the last {since_hours}h — {} enqueues, {} merges, {} ejections",
-            r.events, r.enqueues, r.merges, r.ejections
+            "trace-check: {} timeline events in the last {since_hours}h — {} enqueues, {} carried in, {} of {} merges replayed, {} ejections",
+            r.events, r.enqueues, r.carry_in, r.replayed_merges, r.merges, r.ejections
         );
         for v in &r.violations {
             println!("  VIOLATION: {v}");
