@@ -233,10 +233,14 @@ fn an_agent_lists_tools_and_reads_through_the_door() {
     // The bridge's own kernel is not what this test is about, so the spec
     // names the unrestricted profile -- by name, the only way to get it.
     let spec = spec_doc("permissive");
+    let session = "private-session-fixture";
+    let actor = "private-actor-fixture";
     let (lines, status, stderr) = run_bridge(
         &[
             ("NUCLEUS_TOOL_PROXY_URL", &url),
             ("NUCLEUS_MCP_SPEC_YAML", &spec),
+            ("NUCLEUS_MCP_SESSION_ID", session),
+            ("NUCLEUS_MCP_ACTOR", actor),
         ],
         &[
             rpc(1, "initialize", json!({ "protocolVersion": "2025-11-25" })),
@@ -254,6 +258,11 @@ fn an_agent_lists_tools_and_reads_through_the_door() {
         ],
     );
     assert!(status.success(), "bridge failed: {status}\n{stderr}");
+    assert!(
+        !stderr.contains(session),
+        "session identifier reached stderr"
+    );
+    assert!(!stderr.contains(actor), "actor identifier reached stderr");
 
     let tools: Vec<&str> = reply(&lines, 2)["result"]["tools"]
         .as_array()
@@ -283,6 +292,14 @@ fn an_agent_lists_tools_and_reads_through_the_door() {
             seen.head
         );
         assert!(!head.contains("x-nucleus-signature"), "{}", seen.head);
+        assert!(
+            head.lines()
+                .any(|line| line == format!("x-nucleus-session-id: {session}"))
+        );
+        assert!(
+            head.lines()
+                .any(|line| line == format!("x-nucleus-actor: {actor}"))
+        );
     }
 }
 

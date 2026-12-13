@@ -110,23 +110,31 @@ const OBLIGATIONS: [(&str, usize); 3] = [
     ("DistributiveLattice", DISTRIBUTIVE_LAWS),
 ];
 
-/// What one `lattice_laws!` family keyword discharges.
-///
-/// `bounded` discharges thirteen, not four: `verify_bounded_lattice_laws` calls
-/// `verify_lattice_laws` first, so declaring it covers the base lattice laws too.
-fn discharged_by(family: &str) -> usize {
+/// Trait obligations exercised by a shared law verifier.
+fn checked_traits(family: &str) -> &'static [&'static str] {
     match family {
-        "lattice" => LATTICE_LAWS,
-        "bounded" => LATTICE_LAWS + BOUNDED_LAWS,
-        "distributive" => DISTRIBUTIVE_LAWS,
-        _ => 0,
+        "lattice" => &["Lattice"],
+        "bounded" => &["Lattice", "BoundedLattice"],
+        "distributive" => &["DistributiveLattice"],
+        _ => &[],
     }
+}
+
+fn law_count(traits: impl Iterator<Item = &'static str>) -> usize {
+    traits
+        .filter_map(|trait_name| {
+            OBLIGATIONS
+                .iter()
+                .find(|(name, _)| *name == trait_name)
+                .map(|(_, laws)| laws)
+        })
+        .sum()
 }
 
 /// A trait impl found in the tree: which trait, for which type.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
 pub struct Impl {
-    pub trait_name: String,
+    pub trait_name: &'static str,
     pub type_name: String,
 }
 
@@ -174,7 +182,7 @@ pub fn impls_in(region: &str) -> Vec<Impl> {
             continue;
         }
         out.push(Impl {
-            trait_name: (*matched).to_string(),
+            trait_name: matched,
             type_name,
         });
     }
@@ -300,8 +308,7 @@ pub fn lattice_shaped(region: &str) -> BTreeSet<String> {
 pub struct Report {
     /// Obligations per type, summed over its law-bearing trait impls.
     pub obliged: BTreeMap<String, usize>,
-    /// Obligations per type that a `lattice_laws!` invocation discharges,
-    /// clamped so a declaration can never claim more than the type owes.
+    /// Distinct obligations per type covered by the declared law verifiers.
     pub declared: BTreeMap<String, usize>,
     /// Types with a lattice-shaped method and no law-bearing trait impl.
     pub undeclared: BTreeSet<String>,
@@ -331,39 +338,43 @@ fn key(path: &str, type_name: &str) -> String {
 }
 
 pub fn report(corpus: &BTreeMap<String, String>) -> Report {
-    let mut obliged: BTreeMap<String, usize> = BTreeMap::new();
-    let mut declared: BTreeMap<String, usize> = BTreeMap::new();
-    let mut shaped: BTreeSet<String> = BTreeSet::new();
+    let mut implemented = BTreeMap::<String, BTreeSet<&str>>::new();
+    let mut checked = BTreeMap::<String, BTreeSet<&str>>::new();
+    let mut shaped = BTreeSet::new();
 
     for (path, src) in corpus {
         let region = production_region(src);
         for i in impls_in(&region) {
-            let laws = OBLIGATIONS
-                .iter()
-                .find(|(n, _)| *n == i.trait_name)
-                .map_or(0, |(_, l)| *l);
-            *obliged.entry(key(path, &i.type_name)).or_insert(0) += laws;
+            implemented
+                .entry(key(path, &i.type_name))
+                .or_default()
+                .insert(i.trait_name);
         }
         for d in declarations_in(&region) {
-            let sum: usize = d.families.iter().map(|f| discharged_by(f)).sum();
-            *declared.entry(key(path, &d.type_name)).or_insert(0) += sum;
+            let traits = checked.entry(key(path, &d.type_name)).or_default();
+            for family in &d.families {
+                traits.extend(checked_traits(family).iter().copied());
+            }
         }
         shaped.extend(lattice_shaped(&region).into_iter().map(|t| key(path, &t)));
     }
 
-    // A declaration cannot discharge more than the type owes. Listing `bounded`
-    // on a type that only implements `Lattice` does not compile, so this clamp
-    // never fires in practice — but a census that could report more discharged
-    // than declared is measuring two different things, and the ratio would be
-    // meaningless rather than merely wrong.
-    for (ty, d) in &mut declared {
-        let cap = obliged.get(ty).copied().unwrap_or(0);
-        *d = (*d).min(cap);
-    }
-
+    let obliged = implemented
+        .iter()
+        .map(|(ty, traits)| (ty.clone(), law_count(traits.iter().copied())))
+        .collect();
+    let declared = checked
+        .into_iter()
+        .map(|(ty, verifiers)| {
+            let covered = implemented.get(&ty).map_or(0, |traits| {
+                law_count(traits.intersection(&verifiers).copied())
+            });
+            (ty, covered)
+        })
+        .collect();
     let undeclared = shaped
         .into_iter()
-        .filter(|t| !obliged.contains_key(t))
+        .filter(|t| !implemented.contains_key(t))
         .collect();
 
     Report {
@@ -484,10 +495,11 @@ lattice_laws!(
     #[test]
     fn bounded_discharges_the_base_laws_too() {
         // verify_bounded_lattice_laws calls verify_lattice_laws first.
-        assert_eq!(discharged_by("bounded"), LATTICE_LAWS + BOUNDED_LAWS);
-        assert_eq!(discharged_by("lattice"), LATTICE_LAWS);
-        assert_eq!(discharged_by("distributive"), DISTRIBUTIVE_LAWS);
-        assert_eq!(discharged_by("nonsense"), 0);
+        let count = |family| law_count(checked_traits(family).iter().copied());
+        assert_eq!(count("bounded"), LATTICE_LAWS + BOUNDED_LAWS);
+        assert_eq!(count("lattice"), LATTICE_LAWS);
+        assert_eq!(count("distributive"), DISTRIBUTIVE_LAWS);
+        assert_eq!(count("nonsense"), 0);
     }
 
     #[test]
@@ -552,8 +564,40 @@ lattice_laws!(
         assert_eq!(r.obliged["demo::T"], LATTICE_LAWS);
         assert_eq!(
             r.declared["demo::T"], LATTICE_LAWS,
-            "clamped to what is owed"
+            "only the base obligations have a matching verifier"
         );
+    }
+
+    #[test]
+    fn overlapping_suites_do_not_discharge_distributivity() {
+        let corpus = BTreeMap::from([(
+            "crates/demo/src/lib.rs".to_owned(),
+            "impl Lattice for T {}\n\
+             impl BoundedLattice for T {}\n\
+             impl DistributiveLattice for T {}\n\
+             lattice_laws!(first, T, samples(), [lattice, bounded]);\n\
+             lattice_laws!(second, T, samples(), [bounded]);\n"
+                .to_owned(),
+        )]);
+        let report = report(&corpus);
+        assert_eq!(
+            report.obliged["demo::T"],
+            LATTICE_LAWS + BOUNDED_LAWS + DISTRIBUTIVE_LAWS
+        );
+        assert_eq!(report.declared["demo::T"], LATTICE_LAWS + BOUNDED_LAWS);
+    }
+
+    #[test]
+    fn a_distributivity_suite_cannot_discharge_base_laws() {
+        let corpus = BTreeMap::from([(
+            "crates/demo/src/lib.rs".to_owned(),
+            "impl Lattice for T {}\n\
+             lattice_laws!(dist, T, samples(), [distributive]);\n"
+                .to_owned(),
+        )]);
+        let report = report(&corpus);
+        assert_eq!(report.obliged["demo::T"], LATTICE_LAWS);
+        assert_eq!(report.declared["demo::T"], 0);
     }
 
     #[test]

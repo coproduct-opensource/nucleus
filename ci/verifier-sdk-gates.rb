@@ -31,7 +31,8 @@ end
 
 %w[workspace-tests clippy].each do |name|
   job = jobs.fetch(name)
-  abort "#{name} must evaluate after producer failure" unless Array(job.fetch("needs")).include?("verifier-sdk") && job.fetch("if").include?("!cancelled()")
+  status_condition = name == "clippy" ? "always()" : "!cancelled()"
+  abort "#{name} must evaluate after producer failure" unless Array(job.fetch("needs")).include?("verifier-sdk") && job.fetch("if").include?(status_condition)
   steps = job.fetch("steps")
   guard = steps.index { |s| s["name"] == "Require the verified SDK producer" }
   download = steps.index { |s| s["uses"].to_s.start_with?("actions/download-artifact@") }

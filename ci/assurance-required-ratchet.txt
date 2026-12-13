@@ -34,4 +34,6 @@
 # runner, and requiring it makes one machine's availability a merge dependency (F-40). Making the
 # gap visible and un-growable is a smaller claim than closing it, and it is the one that can be
 # made honestly today. Lower this in the change that requires a context; a seventh is a red.
-UNREQUIRED_FALSIFIERS=6
+# The hosted CI-1 context now gates CI-1, CI-2 and CI-3. The remaining
+# claims counted here are CI-4, CI-5 and CI-8.
+UNREQUIRED_FALSIFIERS=3

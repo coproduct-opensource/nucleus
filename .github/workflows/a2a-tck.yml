@@ -67,7 +67,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          # The required a2a-example job owns this cache on main.
+          cache-shared-key: a2a-example
+          cache-save-if: 'false'
           cache-on-failure: false
           cache-workspaces: examples/a2a-server
       - name: Build the transport-conformance target
@@ -94,6 +96,9 @@ jobs:
           path: a2a-tck
           persist-credentials: false
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          cache-dependency-glob: .github/workflows/a2a-tck.yml
       - name: Run the TCK (MUST level)
         id: tck
         continue-on-error: true

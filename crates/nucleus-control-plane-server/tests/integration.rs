@@ -472,6 +472,62 @@ async fn sse_streams_lifecycle_to_completion() {
     );
 }
 
+#[tokio::test]
+async fn sse_delivers_terminal_event_when_body_poll_is_delayed() {
+    use nucleus_control_plane_server::events::JobEvent;
+
+    let state = fresh_state();
+    let owner = nucleus_control_plane_server::auth::UNAUTHENTICATED_SUB.to_string();
+    let queued = JobState::Queued {
+        submitted_at: chrono::Utc::now(),
+        owner: owner.clone(),
+    };
+    let id = state.jobs.insert(queued.clone()).unwrap();
+    state
+        .events
+        .publish(&id, JobEvent::StateChanged { state: queued });
+    let resp = build_app(state.clone())
+        .oneshot(
+            Request::builder()
+                .uri(format!("/v1/jobs/{id}/events/stream"))
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(resp.status(), StatusCode::OK);
+
+    let failed = JobState::Failed {
+        started_at: None,
+        failed_at: chrono::Utc::now(),
+        reason: "job interrupted".into(),
+        owner,
+    };
+    state.jobs.update(&id, failed.clone()).unwrap();
+    state
+        .events
+        .publish(&id, JobEvent::StateChanged { state: failed });
+    state.events.publish(
+        &id,
+        JobEvent::Closing {
+            reason: "terminal_state",
+        },
+    );
+    state.events.close(&id);
+
+    let body = tokio::time::timeout(
+        std::time::Duration::from_secs(2),
+        resp.into_body().collect(),
+    )
+    .await
+    .unwrap()
+    .unwrap()
+    .to_bytes();
+    let stream = std::str::from_utf8(&body).unwrap();
+    let (_, after_failure) = stream.split_once("\"state\":\"failed\"").expect(stream);
+    assert!(after_failure.contains("event: closing"), "{stream}");
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn sse_for_unknown_job_returns_404() {
     let app = build_app(fresh_state());

@@ -8,7 +8,7 @@
 use iroh_blobs::store::mem::MemStore;
 use nucleus_envelope::Bundle;
 
-use crate::{BundleHash, blake3_bundle_hash};
+use crate::BundleHash;
 
 /// Errors from [`publish_bytes`] (generic artifact publishing).
 #[derive(Debug, thiserror::Error)]
@@ -46,7 +46,7 @@ pub enum PublishError {
     HashMismatch {
         /// Hash reported by iroh-blobs.
         store: BundleHash,
-        /// Hash we computed via [`blake3_bundle_hash`].
+        /// Hash we computed via [`crate::hash::blake3_bundle_hash`].
         local: BundleHash,
     },
 }
@@ -86,7 +86,7 @@ pub async fn publish_bytes(
 /// Serialize `bundle` to JSON, add it to `store`, and return its
 /// [`BundleHash`] (BLAKE3-256 root).
 ///
-/// The returned hash equals [`blake3_bundle_hash`] of the same bundle; we
+/// The returned hash equals [`crate::hash::blake3_bundle_hash`] of the same bundle; we
 /// assert this against the store's own computed hash to fail closed on any
 /// divergence.
 ///
@@ -94,10 +94,6 @@ pub async fn publish_bytes(
 /// [`PublishError`] for backward compatibility.
 pub async fn publish_bundle(store: &MemStore, bundle: &Bundle) -> Result<BundleHash, PublishError> {
     let bytes = serde_json::to_vec(bundle).map_err(PublishError::Serialize)?;
-
-    // Defensive consistency check: the bundle hasher and the generic byte
-    // hasher must agree over the same bytes (they share `blake3_hash`).
-    debug_assert_eq!(crate::hash::blake3_hash(&bytes), blake3_bundle_hash(bundle));
 
     publish_bytes(store, &bytes).await.map_err(|e| match e {
         PublishBytesError::Store(err) => PublishError::Store(err),
