@@ -155,7 +155,7 @@ impl DeclassificationRule {
 /// `POST /v1/declassify` (nucleus-tool-proxy `declassify.rs`) applies tokens
 /// via `Kernel::apply_declassification_token`, which verifies the Ed25519
 /// signature against the trusted governor keys and is fail-closed with none
-/// configured. `scripts/check-declassify-sink-scope-enforced.sh` asserts the
+/// configured. `cargo run -q --locked -p xtask -- declassify-sink-scope` asserts the
 /// scope is enforced (replacing the former dormancy gate).
 #[derive(Debug, Clone, PartialEq, Eq)]
 #[cfg_attr(feature = "serde", derive(serde::Serialize, serde::Deserialize))]

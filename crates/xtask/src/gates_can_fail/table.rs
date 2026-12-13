@@ -426,7 +426,7 @@ pub fn probes() -> Vec<Probe> {
             perturb: pert!(perturb_compiler_online),
         },
         Probe {
-            family: script("check-declassify-sink-scope-enforced.sh", ""),
+            family: xtask("declassify-sink-scope"),
             target: "crates/portcullis/src/flow_graph.rs",
             desc: "the applied sink mask widened to admit every sink",
             perturb: pert!(perturb_declassify_unscope),

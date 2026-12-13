@@ -607,6 +607,18 @@ mod tests {
     }
 
     #[test]
+    fn declassification_tracks_all_test_packages() -> Result<()> {
+        let index = Index::new(&crate::repo_root()?)?;
+        let inputs = index.xtask_inputs("declassify-sink-scope");
+        for pkg in ["portcullis", "portcullis-core", "nucleus-ifc-kernel"] {
+            assert!(inputs.contains(&format!("crates/{pkg}/")));
+            for dir in index.pkg_dirs(pkg) {
+                assert!(inputs.contains(&format!("{dir}/")), "{dir}");
+            }
+        }
+        Ok(())
+    }
+    #[test]
     fn norm_collapses_dot_and_dotdot() {
         assert_eq!(norm("crates/a/../b/./c"), "crates/b/c");
         assert_eq!(norm("./x"), "x");
