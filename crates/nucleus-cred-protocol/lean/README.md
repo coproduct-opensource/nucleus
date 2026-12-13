@@ -83,5 +83,6 @@ Then `lake build` here (the library is a `@[default_target]`).
 * No CI job re-extracts and diffs this, so nothing yet fails when the Rust
   changes and this copy does not. Until one does, this is a snapshot of the
   code at the commit that last regenerated it.
-* The classifier still needs L1. The decision ledger counts a decision only
-  after all its laws have an extracted theorem and Rust–Lean parity evidence.
+* The classifier's L1 theorem proves precedence given the helper results.
+  The push detector, effect lookup and table validation still need their own proofs.
+  Rust and Lean check the same ten classification outcomes in `operation-precedence.txt`.
