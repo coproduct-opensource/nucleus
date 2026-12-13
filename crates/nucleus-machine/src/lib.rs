@@ -18,7 +18,21 @@
 //! memory to disk so an idle agent costs ~nothing and resumes in ~ms on the next
 //! message — the efficiency win that is structurally impossible on Kubernetes.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo
+    )
+)]
+
 use std::collections::BTreeMap;
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use async_trait::async_trait;
 use serde::{Deserialize, Serialize};
@@ -104,6 +118,19 @@ pub trait MachineDriver: Send + Sync {
     async fn status(&self, id: &str) -> Result<MachineState, MachineError>;
 }
 
+fn lock_state<T>(state: &Mutex<T>) -> Result<MutexGuard<'_, T>, MachineError> {
+    state
+        .lock()
+        .map_err(|_| MachineError::Backend("in-memory machine state lock is poisoned".into()))
+}
+
+fn allocate_id(prefix: &str, counter: &mut u64) -> Result<MachineId, MachineError> {
+    *counter = counter
+        .checked_add(1)
+        .ok_or_else(|| MachineError::Backend("in-memory machine IDs exhausted".into()))?;
+    Ok(format!("{prefix}-{counter}"))
+}
+
 // ── MockMachineDriver ────────────────────────────────────────────────────────
 
 /// In-memory [`MachineDriver`] for tests and orchestration development.
@@ -114,7 +141,7 @@ pub trait MachineDriver: Send + Sync {
 pub struct MockMachineDriver {
     // (next_id_counter, id → state). std Mutex is fine: no `.await` is held
     // across the lock in any method.
-    inner: std::sync::Mutex<(u64, BTreeMap<MachineId, MachineState>)>,
+    inner: Mutex<(u64, BTreeMap<MachineId, MachineState>)>,
 }
 
 impl MockMachineDriver {
@@ -130,7 +157,7 @@ impl MockMachineDriver {
         allowed_from: &[MachineState],
         to: MachineState,
     ) -> Result<(), MachineError> {
-        let mut guard = self.inner.lock().expect("mock driver mutex poisoned");
+        let mut guard = lock_state(&self.inner)?;
         let state = guard
             .1
             .get_mut(id)
@@ -150,9 +177,8 @@ impl MockMachineDriver {
 #[async_trait]
 impl MachineDriver for MockMachineDriver {
     async fn create(&self, _spec: &MachineSpec) -> Result<MachineId, MachineError> {
-        let mut guard = self.inner.lock().expect("mock driver mutex poisoned");
-        guard.0 += 1;
-        let id = format!("mock-{}", guard.0);
+        let mut guard = lock_state(&self.inner)?;
+        let id = allocate_id("mock", &mut guard.0)?;
         guard.1.insert(id.clone(), MachineState::Created);
         Ok(id)
     }
@@ -199,7 +225,7 @@ impl MachineDriver for MockMachineDriver {
     }
 
     async fn status(&self, id: &str) -> Result<MachineState, MachineError> {
-        let guard = self.inner.lock().expect("mock driver mutex poisoned");
+        let guard = lock_state(&self.inner)?;
         guard
             .1
             .get(id)
@@ -222,7 +248,7 @@ impl MachineDriver for MockMachineDriver {
 pub struct InMemoryMachineProvider {
     // (next_id_counter, id → record). std Mutex is fine: no `.await` is held
     // across the lock in any method.
-    inner: std::sync::Mutex<(u64, BTreeMap<MachineId, MachineRecord>)>,
+    inner: Mutex<(u64, BTreeMap<MachineId, MachineRecord>)>,
 }
 
 /// The in-memory bookkeeping for one machine held by an
@@ -240,9 +266,10 @@ impl InMemoryMachineProvider {
     }
 
     /// Number of machine records currently tracked (including destroyed ones).
-    /// Purely an observability hook for tests.
+    /// Purely an observability hook for tests. It can read the last record
+    /// count even if a poisoned state lock would stop lifecycle operations.
     pub fn machine_count(&self) -> usize {
-        let guard = self.inner.lock().expect("provider mutex poisoned");
+        let guard = self.inner.lock().unwrap_or_else(PoisonError::into_inner);
         guard.1.len()
     }
 
@@ -250,7 +277,7 @@ impl InMemoryMachineProvider {
     /// [`MachineError::NotFound`] if the id is unknown. Lets a test verify that
     /// the provider round-tripped the requested configuration.
     pub fn spec_of(&self, id: &str) -> Result<MachineSpec, MachineError> {
-        let guard = self.inner.lock().expect("provider mutex poisoned");
+        let guard = lock_state(&self.inner)?;
         guard
             .1
             .get(id)
@@ -265,7 +292,7 @@ impl InMemoryMachineProvider {
         allowed_from: &[MachineState],
         to: MachineState,
     ) -> Result<(), MachineError> {
-        let mut guard = self.inner.lock().expect("provider mutex poisoned");
+        let mut guard = lock_state(&self.inner)?;
         let record = guard
             .1
             .get_mut(id)
@@ -285,9 +312,8 @@ impl InMemoryMachineProvider {
 #[async_trait]
 impl MachineDriver for InMemoryMachineProvider {
     async fn create(&self, spec: &MachineSpec) -> Result<MachineId, MachineError> {
-        let mut guard = self.inner.lock().expect("provider mutex poisoned");
-        guard.0 += 1;
-        let id = format!("inmem-{}", guard.0);
+        let mut guard = lock_state(&self.inner)?;
+        let id = allocate_id("inmem", &mut guard.0)?;
         guard.1.insert(
             id.clone(),
             MachineRecord {
@@ -340,7 +366,7 @@ impl MachineDriver for InMemoryMachineProvider {
     }
 
     async fn status(&self, id: &str) -> Result<MachineState, MachineError> {
-        let guard = self.inner.lock().expect("provider mutex poisoned");
+        let guard = lock_state(&self.inner)?;
         guard
             .1
             .get(id)
@@ -551,6 +577,48 @@ mod tests {
             p.suspend(&fresh).await.unwrap_err(),
             MachineError::InvalidTransition { op: "suspend", .. }
         ));
+    }
+
+    #[tokio::test]
+    async fn exhausted_machine_ids_cannot_wrap_or_add_records() {
+        let mock = MockMachineDriver::new();
+        mock.inner.lock().unwrap().0 = u64::MAX;
+        assert!(matches!(
+            mock.create(&spec()).await,
+            Err(MachineError::Backend(_))
+        ));
+        assert!(mock.inner.lock().unwrap().1.is_empty());
+
+        let provider = InMemoryMachineProvider::new();
+        provider.inner.lock().unwrap().0 = u64::MAX;
+        assert!(matches!(
+            provider.create(&spec()).await,
+            Err(MachineError::Backend(_))
+        ));
+        assert_eq!(provider.machine_count(), 0);
+    }
+
+    #[tokio::test]
+    async fn poisoned_machine_state_refuses_lifecycle_operations() {
+        let provider = InMemoryMachineProvider::new();
+        let id = provider.create(&spec()).await.unwrap();
+        assert!(
+            std::panic::catch_unwind(|| {
+                let _guard = provider.inner.lock().unwrap();
+                panic!("inject an interrupted state mutation");
+            })
+            .is_err()
+        );
+
+        assert!(matches!(
+            provider.start(&id).await,
+            Err(MachineError::Backend(_))
+        ));
+        assert!(matches!(
+            provider.status(&id).await,
+            Err(MachineError::Backend(_))
+        ));
+        assert_eq!(provider.machine_count(), 1);
     }
 
     #[test]
