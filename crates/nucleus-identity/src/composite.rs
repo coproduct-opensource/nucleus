@@ -1,7 +1,7 @@
 //! Experimental RFC 10073 signature primitive. No TLS registration or trust decisions.
 //! A key has a single purpose. Component private keys never cross this API.
-mod enrollment;
 pub mod chain;
+mod enrollment;
 use ml_dsa::{
     Generate, Keypair, MlDsa87,
     signature::{DigestSigner, DigestVerifier},
