@@ -6265,6 +6265,7 @@ dependencies = [
  "hex",
  "hyper-util",
  "ml-dsa",
+ "ml-kem",
  "nucleus-node-evidence",
  "nucleus-proto",
  "nucleus-recompute",
@@ -6296,6 +6297,7 @@ dependencies = [
  "tracing",
  "x509-parser",
  "yasna",
+ "zeroize",
 ]
 
 [[package]]

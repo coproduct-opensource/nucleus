@@ -31,7 +31,7 @@ The public bundle contains concatenated DER roots. An exported copy cannot
 enforce its own expiry. The verifier must use current state on each decision.
 
 Remote distribution, durable rollback protection, revocation, production
-authorization and TLS negotiation are outside this experiment. No on-wire
+authorization and production TLS negotiation are outside this experiment. No on-wire
 compatibility fallback is enabled.
 
 ## Verification
@@ -96,4 +96,34 @@ after five warmups produced these nearest-rank measurements.
 The single-threaded run completed 10.25 iterations per measured second.
 Maximum process RSS including warmup was 9,273,344 bytes. This is an
 in-process diagnostic with concurrent local tests. Release builds, remote
-distribution and TLS handshakes need their own measurements.
+distribution and network handshakes need their own measurements.
+
+## In-memory TLS 1.3 experiment
+
+The feature's test build alone exchanges rustls handshake records between
+two fresh peers. Each peer requires the expected SPIFFE ID, a pinned
+intermediate, the live trust publisher and both signature components on
+CertificateVerify. The provider permits only TLS_AES_256_GCM_SHA384 and
+[RFC 10024](https://www.rfc-editor.org/rfc/rfc10024.html) group 0x11ED.
+Ephemeral P-384 and ML-KEM-1024 material is generated for each exchange.
+Resumption is disabled.
+
+The signature scheme 0xFE54 is a local private-use value. It has no
+interoperability claim. The test uses the empty composite context from
+[draft-ietf-tls-composite-mldsa-00](https://datatracker.ietf.org/doc/html/draft-ietf-tls-composite-mldsa-00#section-3).
+No listener or production provider changes are included. Independent TLS
+interoperability and cryptographic review remain mandatory before activation.
+
+Run the optional timing diagnostic from the workspace root.
+
+```text
+cargo test --locked -p nucleus-identity --features experimental-composite-svid --lib composite::handshake::measure_handshake -- --ignored --nocapture
+```
+
+On a local macOS debug build, five warmups followed by 50 fresh mutual
+handshakes yielded p50 133.77 ms and p95 150.12 ms (nearest rank).
+Measurement starts after both connections are constructed and ends after
+both peers complete and confirm the negotiated profile. It includes chain
+validation twice per peer and excludes issuance, initial client key-share
+generation, network latency. Other
+local tests were running concurrently.
