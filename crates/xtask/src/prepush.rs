@@ -14,15 +14,16 @@
 //! `CouldNotRun` is never a pass (ADR 0007 A): a missing `cargo-audit` is a red with the install
 //! command in it, not a skip. The run exits non-zero on any verdict that is not `Pass`.
 //!
-//! Each gate is a child process whose exit status is read directly — never through a pipe, so the
-//! status is the gate's own and not `tail`'s. The gates are independent and read-only on the
-//! tree, so they run in parallel; the wall clock is the slowest gate, not the sum.
+//! Child-process gates use the command's exit status directly. The gates are independent and
+//! read-only on the tree, so they run in parallel.
 
 use std::path::Path;
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+
+mod verifier_sdk;
 
 /// The pinned cargo-audit, matching `.github/workflows/audit.yml` and the Fly runner image.
 const AUDIT_INSTALL: &str =
@@ -216,11 +217,21 @@ const GATES: &[Gate] = &[
     ("CI specification", |root| {
         xtask_gate(root, &["ci-spec", "check"])
     }),
+    (
+        "action-key census",
+        |root| match nucleus_action_key::census::check(root) {
+            Ok(_) => Verdict::Pass,
+            Err(error) => Verdict::Fail(format!("{error:#}")),
+        },
+    ),
     ("exemplar ratchet", exemplar_ratchet),
     ("cargo-audit (RUSTSEC)", cargo_audit),
     ("scorecard", |root| xtask_gate(root, &["scorecard"])),
     ("line ratchet --strict", |root| {
         xtask_gate(root, &["line-ratchet", "--strict"])
+    }),
+    ("workflow pipeline exit status", |root| {
+        xtask_gate(root, &["pipefail"])
     }),
     ("fmt (workspace Rustfmt)", fmt_gate),
     ("tests of affected crates", affected_tests),
@@ -263,6 +274,13 @@ fn affected_tests(root: &Path) -> Verdict {
             ));
         }
     };
+    if scope.contains(&"--workspace") || scope.contains(&"nucleus-verifier-service") {
+        match verifier_sdk::reuse(root) {
+            Ok(true) => println!("prepush: reused pinned verifier SDK artifacts"),
+            Ok(false) => (),
+            Err(err) => eprintln!("prepush: could not reuse verifier SDK artifacts: {err}"),
+        }
+    }
     let mut probe = Command::new("cargo");
     probe.args(["nextest", "--version"]);
     let nextest_available = run_child(probe, root).is_ok_and(|output| output.status.success());

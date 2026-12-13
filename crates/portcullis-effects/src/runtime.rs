@@ -362,16 +362,17 @@ impl ReadOutput {
 /// A row cannot over-claim: the gate checks the named type exists and carries a
 /// `Labeled<` field. A row naming a type that does not, or does not label, is a
 /// failure rather than a free point.
-pub const LIFTED_TO_TYPES: [(&str, &str); 3] = [
+pub const LIFTED_TO_TYPES: [(&str, &str); 4] = [
     // A file read is trusted input at internal confidentiality.
     ("FileRead", "ReadOutput"),
     // Web content is adversarial at public confidentiality: passing it where
     // `Trusted` is required does not compile.
     ("WebContent", "FetchOutput"),
     ("ToolResponse", "ToolResponseOutput"),
+    ("HTTPResponse", "NodeHttpResponse"),
 ];
 
-/// Successful payload from the authenticated node management API.
+/// Payload from the authenticated node management API.
 /// The tags match the runtime HTTP response observation.
 pub struct NodeHttpResponse<T> {
     payload: Labeled<T, labeled::Untrusted, labeled::Internal>,
@@ -1617,6 +1618,14 @@ impl NucleusRuntimeBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn node_http_response_tags_match_runtime_flow_labels() {
+        let response = NodeHttpResponse::from_node_payload(());
+        let label = portcullis_core::flow::intrinsic_label(NodeKind::HTTPResponse, 0);
+        assert_eq!(response.payload.integrity_level(), label.integrity);
+        assert_eq!(response.payload.conf_level(), label.confidentiality);
+    }
 
     // ── PR-B token helpers ──────────────────────────────────────────────
     //
