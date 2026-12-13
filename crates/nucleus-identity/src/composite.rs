@@ -23,6 +23,8 @@ pub enum Error {
     Context,
     #[error("composite key encoding rejected")]
     Key,
+    #[error("composite signing component already allocated")]
+    ReusedComponent,
     #[error("composite signature rejected")]
     Signature,
     #[error("unexpected certificate signature profile")]

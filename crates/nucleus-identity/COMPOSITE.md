@@ -23,6 +23,17 @@ another overlapping transition. A zero-length overlap cuts over immediately.
 A previously issued intermediate can still sign until its key is destroyed.
 Its signatures cease to validate under the retired anchor at the deadline.
 
+Every root, intermediate and workload certificate in a publisher's lineage
+requires two fresh signing components. Issuers share a registry of SHA-512
+fingerprints of the separate public keys. After profile validation and before
+signing, issuance reserves both fingerprints atomically. A collision consumes
+neither new fingerprint. A signing failure retains the reservation. Renewals
+therefore need a fresh key pair and CSR. The registry grows with issuance
+and survives rotations while any issuer retains it. Independent roots and
+restarted publishers start separate histories. This covers the signing-key
+portion of the rotation model in Nucleus #3766. Durable, cross-publisher
+allocation and key-exchange history remain outside this pilot.
+
 All callers must supply trusted Unix seconds. A shared high-water mark rejects
 backdated observations. A clock jump forward can therefore cause an outage.
 The mark and generation live only for the lifetime of this publisher.
@@ -97,6 +108,14 @@ The single-threaded run completed 10.25 iterations per measured second.
 Maximum process RSS including warmup was 9,273,344 bytes. This is an
 in-process diagnostic with concurrent local tests. Release builds, remote
 distribution and network handshakes need their own measurements.
+
+With the signing-component registry enabled, a second 50-iteration debug
+run on the same platform reached 9.93 rollovers per second and 9,404,416
+bytes maximum RSS. Leaf issuance p50/p95 was 16.01/42.56 ms, chain
+verification 24.45/24.60 ms and complete rollover 99.56/137.79 ms.
+The run allocated 166 pairs (one initial root and three pairs for each
+of 55 iterations including warmups). These short
+runs under concurrent load cannot establish long-term memory costs.
 
 ## In-memory TLS 1.3 experiment
 

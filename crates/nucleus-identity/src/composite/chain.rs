@@ -7,7 +7,11 @@ use super::{
     enrollment::{algorithm, signed},
 };
 use crate::Identity;
-use sha2::{Digest, Sha256};
+use sha2::{Digest, Sha256, Sha512};
+use std::{
+    collections::HashSet,
+    sync::{Arc, Mutex},
+};
 use time::OffsetDateTime;
 use yasna::{
     DERWriter, Tag,
@@ -180,7 +184,28 @@ fn distinct(a: &PublicKey, b: &PublicKey) -> Result<(), Error> {
     }
 }
 
+/// Shared by one issuance lineage, including retired roots' intermediates.
+/// Hash public components separately so replacing only one cannot hide reuse.
+#[derive(Clone, Default)]
+struct History(Arc<Mutex<HashSet<[u8; 64]>>>);
+
+impl History {
+    fn reserve(&self, key: &PublicKey) -> Result<(), Error> {
+        let pq: [u8; 64] = Sha512::digest(key.pq.encode()).into();
+        let ec: [u8; 64] = Sha512::digest(key.ec.to_sec1_point(false).as_bytes()).into();
+        let mut used = self.0.lock().map_err(|_| Error::Profile)?;
+        if pq == ec || used.contains(&pq) || used.contains(&ec) {
+            return Err(Error::ReusedComponent);
+        }
+        used.try_reserve(2).map_err(|_| Error::Profile)?;
+        used.insert(pq);
+        used.insert(ec);
+        Ok(())
+    }
+}
+
 struct Issuer {
+    history: History,
     key: SigningKey,
     serial: u64,
     validity: Validity,
@@ -198,15 +223,18 @@ impl Issuer {
         if !matches!(role, Role::Root(_)) {
             distinct(&issuer, subject)?;
         }
-        self.serial = self.serial.checked_add(1).ok_or(Error::Profile)?;
+        let serial = self.serial.checked_add(1).ok_or(Error::Profile)?;
         let info = Profile {
             role,
-            serial: self.serial,
+            serial,
             validity,
             subject,
             issuer: &issuer,
         }
         .tbs()?;
+        // A failed signing attempt also burns the pair and serial.
+        self.history.reserve(subject)?;
+        self.serial = serial;
         Ok(signed(&info, &self.key.sign(&info, b"")?))
     }
 }
@@ -232,8 +260,12 @@ pub struct Anchor {
 
 impl Root {
     pub fn generate(domain: &str, validity: Validity) -> Result<Self, Error> {
+        Self::with_history(domain, validity, History::default())
+    }
+    fn with_history(domain: &str, validity: Validity, history: History) -> Result<Self, Error> {
         Identity::node(domain).map_err(|_| Error::Profile)?;
         let mut issuer = Issuer {
+            history,
             key: SigningKey::generate()?,
             serial: 0,
             validity,
@@ -263,6 +295,7 @@ impl Root {
             domain: self.domain.clone(),
             root: self.issuer.key.public_key(),
             issuer: Issuer {
+                history: self.issuer.history.clone(),
                 key,
                 serial: 0,
                 validity,
@@ -493,6 +526,70 @@ mod tests {
 #[cfg(test)]
 mod profile_tests {
     use super::*;
+
+    #[test]
+    fn concurrent_issuers_cannot_both_certify_one_pair() -> Result<(), Error> {
+        let window = Validity::new(100, 900)?;
+        let mut root = Root::generate("example.org", window)?;
+        let mut left = root.intermediate(window)?;
+        let mut right = root.intermediate(window)?;
+        let id = Identity::new("example.org", "ns", "worker");
+        let csr = SigningKey::generate()?.workload_csr(&id)?;
+        let ready = std::sync::Barrier::new(2);
+        let issue = |ca: &mut Intermediate| {
+            ready.wait();
+            ca.issue(&csr, &id, window)
+        };
+        let pair = std::thread::scope(|s| {
+            let a = s.spawn(|| issue(&mut left));
+            let b = issue(&mut right);
+            (a.join().unwrap(), b)
+        });
+        assert!(matches!(
+            pair,
+            (Ok(_), Err(Error::ReusedComponent)) | (Err(Error::ReusedComponent), Ok(_))
+        ));
+        Ok(())
+    }
+
+    #[test]
+    fn issuance_remembers_both_components_across_generations() -> Result<(), Error> {
+        use distribution::Publisher;
+
+        let id = Identity::new("example.org", "ns", "worker");
+        let window = Validity::new(100, 900)?;
+        let mut publisher = Publisher::new("example.org", Validity::new(10, 1000)?)?;
+        let mut first = publisher.intermediate(window)?;
+        let mut sibling = publisher.intermediate(window)?;
+        let mut original = SigningKey::generate()?;
+        let csr = original.workload_csr(&id)?;
+        first.issue(&csr, &id, window)?;
+        let reused = |result| assert!(matches!(result, Err(Error::ReusedComponent)));
+        reused(sibling.issue(&csr, &id, window));
+
+        publisher.rotate(110, 110, 1200)?;
+        publisher.rotate(120, 120, 1400)?;
+        let later = Validity::new(120, 800)?;
+        let mut next = publisher.intermediate(later)?;
+        reused(next.issue(&csr, &id, later));
+        let old_ca = first.issuer.key.workload_csr(&id)?;
+        reused(next.issue(&old_ca, &id, later));
+
+        // Both mixed CSRs have valid proofs of possession. Reject each
+        // reused half without consuming the unused half of the fresh pair.
+        let mut fresh = SigningKey::generate()?;
+        std::mem::swap(&mut original.ec, &mut fresh.ec);
+        reused(next.issue(&original.workload_csr(&id)?, &id, later));
+        reused(next.issue(&fresh.workload_csr(&id)?, &id, later));
+        std::mem::swap(&mut original.ec, &mut fresh.ec);
+        let renewed = fresh.workload_csr(&id)?;
+        let leaf = next.issue(&renewed, &id, later)?;
+        publisher
+            .subscribe()
+            .verify_chain(next.certificate(), &leaf, &id, 130)?;
+        reused(first.issue(&renewed, &id, later));
+        Ok(())
+    }
 
     #[test]
     fn independently_reject_either_shared_component() -> Result<(), Error> {

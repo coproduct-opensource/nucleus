@@ -104,7 +104,11 @@ impl Publisher {
             return Err(Error::Profile);
         }
         let number = old.number.checked_add(1).ok_or(Error::Profile)?;
-        let root = Root::generate(&self.root.domain, Validity::new(now, new_end)?)?;
+        let root = Root::with_history(
+            &self.root.domain,
+            Validity::new(now, new_end)?,
+            self.root.issuer.history.clone(),
+        )?;
         let current = Arc::new(root.anchor());
         super::distinct(&current.key, &old.current.key)?;
         old.observe(now)?;
