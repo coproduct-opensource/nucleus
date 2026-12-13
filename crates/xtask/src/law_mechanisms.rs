@@ -390,6 +390,9 @@ pub enum FindingKind {
 /// without a checkout.
 pub fn decide(manifest: &Manifest, corpus: &BTreeMap<String, String>) -> Vec<Finding> {
     let mut findings = Vec::new();
+    // This cache belongs to one immutable corpus. A perturbation or restore
+    // always starts fresh, including when the same tracked paths are reused.
+    let mut regions = BTreeMap::new();
 
     for row in &manifest.rows {
         let Some(declaring) = corpus.get(&row.file) else {
@@ -401,7 +404,11 @@ pub fn decide(manifest: &Manifest, corpus: &BTreeMap<String, String>) -> Vec<Fin
             });
             continue;
         };
-        if !production_region(declaring).contains(&row.decl_anchor) {
+        if !regions
+            .entry(row.file.as_str())
+            .or_insert_with(|| production_region(declaring))
+            .contains(&row.decl_anchor)
+        {
             findings.push(Finding {
                 mechanism: row.mechanism.clone(),
                 kind: FindingKind::Stale {
@@ -418,10 +425,15 @@ pub fn decide(manifest: &Manifest, corpus: &BTreeMap<String, String>) -> Vec<Fin
             // corpus builder. A caller that hands over a wider corpus — a
             // future refactor, a test — must not be able to widen what counts
             // as production by accident.
-            if path == &row.file || !is_production_path(path) {
+            // Every surviving line is a substring of the original source.
+            // Absence rules out a site. Presence still needs the full check.
+            if path == &row.file || !src.contains(&row.use_anchor) || !is_production_path(path) {
                 continue;
             }
-            for (i, line) in production_region(src).lines().enumerate() {
+            let region = regions
+                .entry(path.as_str())
+                .or_insert_with(|| production_region(src));
+            for (i, line) in region.lines().enumerate() {
                 if line.contains(&row.use_anchor) {
                     sites.push(format!("{path}:{}", i + 1));
                 }
@@ -475,7 +487,14 @@ fn is_any_crate_rs(path: &str) -> bool {
 pub fn run() -> Result<i32> {
     let text = std::fs::read_to_string(MANIFEST).with_context(|| format!("reading {MANIFEST}"))?;
     let manifest = parse(&text)?;
-    let corpus = tracked(is_production_path)?;
+    let mut corpus = tracked(is_any_crate_rs)?;
+    // The allowance ratchet includes tests. Count before narrowing the
+    // same snapshot to the production domain used for declarations.
+    let counts = count_dead_code(&corpus);
+    corpus.retain(|path, _| is_production_path(path));
+    if corpus.is_empty() {
+        bail!("no tracked production Rust files found; the scan would be vacuous");
+    }
 
     let findings = decide(&manifest, &corpus);
 
@@ -484,7 +503,6 @@ pub fn run() -> Result<i32> {
         .with_context(|| format!("reading {DEAD_CODE_RATCHET}"))?;
     let ratchet: DeadCodeRatchet =
         toml::from_str(&ratchet_text).with_context(|| format!("parsing {DEAD_CODE_RATCHET}"))?;
-    let counts = count_dead_code(&tracked(is_any_crate_rs)?);
     let dead_code_violations = decide_dead_code(&ratchet, &counts);
 
     if findings.is_empty() && dead_code_violations.is_empty() {
@@ -607,6 +625,36 @@ mod tests {
             FindingKind::NowWired { sites } => assert_eq!(sites, &["crates/b/src/lib.rs:1"]),
             other => panic!("want NowWired, got {other:?}"),
         }
+    }
+
+    #[test]
+    fn shared_regions_preserve_sites_in_manifest_order_and_refresh_after_edits() {
+        let row = ONE_ROW.lines().next().unwrap();
+        let other = row.replace("MeetCap", "OtherCap");
+        let m = parse(&format!("{row}\n{other}\nDEAD_COUNT=2\n")).unwrap();
+        let mut c = corpus_of(&[
+            (
+                "crates/a/src/lib.rs",
+                "pub struct MeetCap;\npub struct OtherCap;",
+            ),
+            (
+                "crates/b/src/lib.rs",
+                "// MeetCap(\r\nOtherCap();\r\nMeetCap();\r\nOtherCap();",
+            ),
+            ("crates/c/tests/use.rs", "MeetCap();"),
+        ]);
+        let findings = decide(&m, &c);
+        assert_eq!(findings.len(), 2);
+        let FindingKind::NowWired { sites } = &findings[0].kind else {
+            panic!("missing MeetCap")
+        };
+        assert_eq!(sites, &["crates/b/src/lib.rs:2"]);
+        let FindingKind::NowWired { sites } = &findings[1].kind else {
+            panic!("missing OtherCap")
+        };
+        assert_eq!(sites, &["crates/b/src/lib.rs:1", "crates/b/src/lib.rs:3"]);
+        c.insert("crates/b/src/lib.rs".into(), "// OtherCap()".into());
+        assert!(decide(&m, &c).is_empty());
     }
 
     #[test]
