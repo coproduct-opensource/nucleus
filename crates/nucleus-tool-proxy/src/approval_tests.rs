@@ -11,10 +11,9 @@ use ed25519_dalek::{Signer, SigningKey};
 const SKEW: Duration = Duration::from_secs(30);
 
 fn fresh_key() -> [u8; 32] {
-    use ring::rand::SecureRandom;
-    let mut bytes = [0; 32];
-    ring::rand::SystemRandom::new().fill(&mut bytes).unwrap();
-    bytes
+    ring::rand::generate(&ring::rand::SystemRandom::new())
+        .expect("test approval key")
+        .expose()
 }
 
 // Reuse a value explicitly only when the test compares the same request.
