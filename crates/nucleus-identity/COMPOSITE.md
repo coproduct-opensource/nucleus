@@ -144,6 +144,44 @@ The run allocated 166 pairs (one initial root and three pairs for each
 of 55 iterations including warmups). These short
 runs under concurrent load cannot establish long-term memory costs.
 
+## Release rotation with durable signing history
+
+Build once on Unix. Run the same binary with and without `--durable`.
+The optional sample count defaults to 50 and accepts 1 through 3900.
+Each process starts a new lineage. The durable variant creates a temporary
+database, closes the publisher after the last rotation, reopens the registry
+with its original domain and ID, then removes the temporary directory.
+
+```text
+cargo build --locked --release -p nucleus-identity --features experimental-durable-svid --example benchmark_composite_rotation
+/usr/bin/time -l target/release/examples/benchmark_composite_rotation 250
+/usr/bin/time -l target/release/examples/benchmark_composite_rotation --durable 250
+```
+
+On macOS arm64 with Rust 1.96.1 on 2026-12-13 UTC, six processes ran
+in order M, D, D, M, M, D (memory and durable). Each discarded five
+warmups and measured 250 complete immediate rollovers. Each cell below
+gives the median of three per-process nearest-rank p50 or p95 values.
+
+| Operation | Memory p50 / p95 (ms) | Durable p50 / p95 (ms) |
+| --- | ---: | ---: |
+| Root rotation | 0.821 / 1.647 | 9.324 / 12.952 |
+| Leaf issuance | 0.815 / 1.619 | 9.558 / 12.426 |
+| Chain verification | 1.130 / 1.189 | 4.038 / 5.245 |
+| Complete rollover | 4.663 / 6.171 | 36.797 / 43.029 |
+
+Median throughput was 208.798/s in memory and 26.774/s with immediate
+two-phase registry writes. Median peak process RSS was 8,650,752 and
+9,797,632 bytes respectively. Leaf DER p50 and p95 were 7,835 bytes
+in all six runs. The three closed databases occupied 196,608 to
+282,624 bytes. All reopened in 3.583 to 3.962 ms outside the rotation clock.
+
+These are end-to-end local measurements. Even chain verification, which
+does not reserve signing components, took longer in the durable runs.
+The difference cannot be attributed entirely to storage latency. Reopening
+after a clean close does not demonstrate recovery from power loss, rollback
+protection or recovery of the signing keys.
+
 ## In-memory TLS 1.3 experiment
 
 The feature's test build alone exchanges rustls handshake records between
