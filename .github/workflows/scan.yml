@@ -20,9 +20,8 @@ permissions:
 jobs:
   scan:
     name: Scan PodSpecs
-    # Compile-class: `cargo build -p nucleus-audit --release` before the scan.
-    # On the gate pool (0.5 CPU request, 2 CPU limit) it was 11 pool-minutes
-    # per PR — the second-largest named consumer in the CI metrics.
+    # The fixtures complete in under a second. Reuse the CI-spec dependency
+    # build instead of optimizing a separate release scanner for each job.
     runs-on: ubuntu-24.04
     # Required context: without a timeout the job inherits GitHub's 360-minute
     # default, which is the whole merge-queue check budget (ci-spec I7).
@@ -34,69 +33,66 @@ jobs:
 
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-shared-key: ci-spec
+          cache-save-if: 'false'
           cache-on-failure: false
 
       - name: Build nucleus-audit
-        run: cargo build -p nucleus-audit --release
+        run: cargo build --locked -p nucleus-audit
 
       - name: Scan example PodSpecs
         run: |
-          set -uo pipefail
-          SCANNER=target/release/nucleus-audit
+          set -euo pipefail
+          SCANNER=target/debug/nucleus-audit
+
+          expect_findings() {
+            local report scan_status=0
+            report=$("$SCANNER" scan "$@" --format json) || scan_status=$?
+            if [[ "$scan_status" != 1 ]] ||
+                ! jq -e '.findings | any(.severity == "critical" or .severity == "high")' <<< "$report" >/dev/null; then
+              echo "::error::Expected a scan report with high or critical findings (exit 1), got exit $scan_status"
+              return 1
+            fi
+            echo "Confirmed high or critical findings"
+          }
 
           echo "::group::safe-pr-fixer.yaml"
-          $SCANNER scan --pod-spec examples/podspecs/safe-pr-fixer.yaml
+          "$SCANNER" scan --pod-spec examples/podspecs/safe-pr-fixer.yaml
           echo "::endgroup::"
 
           echo "::group::airgapped-review.yaml"
-          $SCANNER scan --pod-spec examples/podspecs/airgapped-review.yaml
+          "$SCANNER" scan --pod-spec examples/podspecs/airgapped-review.yaml
           echo "::endgroup::"
 
           echo "::group::secure-codegen.yaml"
-          $SCANNER scan --pod-spec examples/podspecs/secure-codegen.yaml
+          "$SCANNER" scan --pod-spec examples/podspecs/secure-codegen.yaml
           echo "::endgroup::"
 
           echo "::group::permissive-danger.yaml (expected FAIL)"
-          if $SCANNER scan --pod-spec examples/podspecs/permissive-danger.yaml; then
-            echo "::error::permissive-danger.yaml should fail the scan but passed"
-            exit 1
-          else
-            echo "Correctly failed — this PodSpec is intentionally insecure"
-          fi
+          expect_findings --pod-spec examples/podspecs/permissive-danger.yaml
           echo "::endgroup::"
 
           # Claude Code settings.json
           echo "::group::safe-restrictive.json (Claude settings)"
-          $SCANNER scan --agent-settings examples/claude-settings/safe-restrictive.json
+          "$SCANNER" scan --agent-settings examples/claude-settings/safe-restrictive.json
           echo "::endgroup::"
 
           echo "::group::permissive-danger.json (Claude settings, expected FAIL)"
-          if $SCANNER scan --agent-settings examples/claude-settings/permissive-danger.json; then
-            echo "::error::permissive-danger.json should fail the scan but passed"
-            exit 1
-          else
-            echo "Correctly failed — this Claude config is intentionally insecure"
-          fi
+          expect_findings --agent-settings examples/claude-settings/permissive-danger.json
           echo "::endgroup::"
 
           # MCP configs
           echo "::group::safe-local.json (MCP config)"
-          $SCANNER scan --mcp-config examples/mcp-configs/safe-local.json
+          "$SCANNER" scan --mcp-config examples/mcp-configs/safe-local.json
           echo "::endgroup::"
 
           echo "::group::permissive-danger.json (MCP config, expected FAIL)"
-          if $SCANNER scan --mcp-config examples/mcp-configs/permissive-danger.json; then
-            echo "::error::permissive-danger.json should fail the scan but passed"
-            exit 1
-          else
-            echo "Correctly failed — this MCP config is intentionally insecure"
-          fi
+          expect_findings --mcp-config examples/mcp-configs/permissive-danger.json
           echo "::endgroup::"
 
           # Combined scan
           echo "::group::Combined scan (all three formats)"
-          $SCANNER scan \
+          "$SCANNER" scan \
             --pod-spec examples/podspecs/safe-pr-fixer.yaml \
             --agent-settings examples/claude-settings/safe-restrictive.json \
             --mcp-config examples/mcp-configs/safe-local.json
@@ -105,7 +101,7 @@ jobs:
       - name: SARIF scan (all safe configs)
         if: always()
         run: |
-          target/release/nucleus-audit scan \
+          target/debug/nucleus-audit scan \
             --pod-spec examples/podspecs/safe-pr-fixer.yaml \
             --agent-settings examples/claude-settings/safe-restrictive.json \
             --mcp-config examples/mcp-configs/safe-local.json \
