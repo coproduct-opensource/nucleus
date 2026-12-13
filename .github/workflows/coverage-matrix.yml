@@ -510,13 +510,19 @@ jobs:
         run: echo "No crate or CI configuration changes in this diff."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ needs.changed-crates.outputs.all == 'true' || needs.changed-crates.outputs.crates != '' }}
+      # CI-1 seeds this dependency cache on main. Keep its Cargo profile and
+      # rebuild the local checker from this checkout, even on a cache hit.
+      - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        if: ${{ needs.changed-crates.outputs.all == 'true' || needs.changed-crates.outputs.crates != '' }}
+        with:
+          cache-shared-key: ci-spec
+          cache-save-if: 'false'
+          cache-on-failure: false
       - name: Count Kani proofs
         if: ${{ needs.changed-crates.outputs.all == 'true' || needs.changed-crates.outputs.crates != '' }}
         id: kani-count
         env:
           KANI_EMIT_COUNTS: "true"
-          CARGO_PROFILE_DEV_DEBUG: "0"
-          CARGO_INCREMENTAL: "0"
         run: cargo run -q --locked -p xtask -- kani-coverage
       - name: Count verification artifacts
         if: ${{ needs.changed-crates.outputs.all == 'true' || needs.changed-crates.outputs.crates != '' }}
