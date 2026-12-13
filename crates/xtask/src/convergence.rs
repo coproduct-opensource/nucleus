@@ -30,7 +30,7 @@
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::law_mechanisms::{is_production_path, production_region, tracked};
 
@@ -79,26 +79,39 @@ pub fn parse(text: &str) -> Result<Ratchet> {
 /// the number — correct, because it means the tree started making a claim it
 /// was not honouring.
 pub fn affine_types(corpus: &BTreeMap<String, String>) -> Vec<String> {
-    let mut declared: BTreeMap<String, String> = BTreeMap::new();
-    for (path, src) in corpus {
+    let mut declared = BTreeSet::new();
+    let mut derived = BTreeSet::new();
+    let mut manual = Vec::new();
+    for src in corpus.values() {
+        // Preserve the existing substring test, including its prefix semantics.
+        // A name cannot span the newline that previously joined source files.
+        for (at, marker) in src.match_indices("impl Clone for ") {
+            manual.push(&src[at + marker.len()..]);
+        }
         let lines: Vec<&str> = src.lines().collect();
         for (i, line) in lines.iter().enumerate() {
+            // A same-named declaration anywhere can carry the Clone derive.
+            // Join attributes so a multiline derive is still read whole.
+            if let Some(name) = struct_or_enum_name(line)
+                && derives_clone(&own_attributes(&lines, i).join(" "))
+            {
+                derived.insert(name);
+            }
             if !line.trim_start().starts_with("#[must_use") {
                 continue;
             }
             // The declaration may sit a few attributes below the marker.
             for probe in lines.iter().take((i + 8).min(lines.len())).skip(i + 1) {
                 if let Some(name) = struct_or_enum_name(probe) {
-                    declared.insert(name, path.clone());
+                    declared.insert(name);
                     break;
                 }
             }
         }
     }
-    let all: String = corpus.values().cloned().collect::<Vec<_>>().join("\n");
     declared
-        .into_keys()
-        .filter(|t| !is_clone(&all, corpus, t))
+        .into_iter()
+        .filter(|ty| !derived.contains(ty) && !manual.iter().any(|tail| tail.starts_with(ty)))
         .collect()
 }
 
@@ -112,27 +125,6 @@ fn struct_or_enum_name(line: &str) -> Option<String> {
         .take_while(|c| c.is_alphanumeric() || *c == '_')
         .collect();
     (!name.is_empty()).then_some(name)
-}
-
-/// Is `ty` `Clone`, by hand-written impl or by derive above its declaration?
-fn is_clone(all: &str, corpus: &BTreeMap<String, String>, ty: &str) -> bool {
-    if all.contains(&format!("impl Clone for {ty}")) {
-        return true;
-    }
-    for src in corpus.values() {
-        let lines: Vec<&str> = src.lines().collect();
-        for (i, line) in lines.iter().enumerate() {
-            if struct_or_enum_name(line).as_deref() != Some(ty) {
-                continue;
-            }
-            // Joined, so a `#[derive(` split across lines is still read whole —
-            // a per-line match missed `Clone` on a line of its own.
-            if derives_clone(&own_attributes(&lines, i).join(" ")) {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 /// Does any `derive(...)` in these attributes name `Clone`?
@@ -181,24 +173,22 @@ pub fn count_linearity(
     corpus: &BTreeMap<String, String>,
     types: &[String],
 ) -> BTreeMap<String, usize> {
-    let mut out = BTreeMap::new();
-    for ty in types {
-        let mut n = 0usize;
-        for src in corpus.values() {
-            for line in src.lines() {
-                if line.trim_start().starts_with("//") {
-                    continue;
-                }
-                if takes_by_reference(line, ty) {
-                    n += 1;
-                }
-            }
-        }
-        if n > 0 {
-            out.insert(ty.clone(), n);
-        }
-    }
-    out
+    // Every match contains this exact introducer. Split and filter the corpus once.
+    let candidates: Vec<_> = corpus
+        .values()
+        .flat_map(|src| src.lines())
+        .filter(|line| line.contains(": &") && !line.trim_start().starts_with("//"))
+        .collect();
+    types
+        .iter()
+        .filter_map(|ty| {
+            let n = candidates
+                .iter()
+                .filter(|line| takes_by_reference(line, ty))
+                .count();
+            (n > 0).then(|| (ty.clone(), n))
+        })
+        .collect()
 }
 
 /// `: &Ty` or `: &mut Ty`, with an optional path prefix.
@@ -397,6 +387,38 @@ mod tests {
             .iter()
             .map(|(p, s)| ((*p).to_string(), (*s).to_string()))
             .collect()
+    }
+
+    #[test]
+    fn clone_evidence_is_global_and_recomputed_after_an_edit() {
+        let mut c = corpus(&[
+            ("a", "#[derive(core::clone::Clone)]\npub enum Other {}\n"),
+            (
+                "b",
+                "#[must_use]\npub struct Other;\n#[must_use]\npub struct Key;\n",
+            ),
+            ("c", "impl Clone for KeyPair {}\n"),
+        ]);
+        // Preserve the existing substring rule even for a longer manual impl name.
+        assert!(affine_types(&c).is_empty());
+        c.remove("a");
+        c.remove("c");
+        assert_eq!(affine_types(&c), ["Key", "Other"]);
+    }
+
+    #[test]
+    fn linearity_counts_each_type_once_per_line_across_files() {
+        let c = corpus(&[
+            (
+                "a",
+                "fn f(a: &Key, b: &Key, c: &mut Token) {}\n  // a: &Key",
+            ),
+            ("b", "fn g(a: &crate::Key) {}"),
+        ]);
+        assert_eq!(
+            count_linearity(&c, &["Key".into(), "Token".into(), "Key".into()]),
+            BTreeMap::from([("Key".into(), 2), ("Token".into(), 1)])
+        );
     }
 
     /// The population is what the TYPES declare. A `#[must_use]` type that is
