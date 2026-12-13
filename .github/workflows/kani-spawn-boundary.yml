@@ -5,8 +5,7 @@ name: Kani spawn boundary
 # `proof_argv_check_fail_closed` proves that function refuses every malformed
 # shape it names and nothing well-formed. Its own workflow rather than a step
 # in kani-nightly.yml so the harness runs per PR on exactly the files that can
-# change what it proves. kani-spawn-boundary-noop.yml is the twin that reports
-# the same context on PRs not touching these paths (#2430).
+# change what it proves. This workflow reports the result when the proof runs.
 
 on:
   push:
