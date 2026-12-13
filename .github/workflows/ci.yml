@@ -602,7 +602,8 @@ jobs:
   # gates (which perturbs and restores real files, so it runs LAST, on a tree
   # nothing else in this job has written to — cargo's outputs are gitignored).
   live-path-gates:
-    name: Live-path gates (one pod)
+    # Publish CI-4 directly. The final verdict requires all four outcomes.
+    name: Gates must fail on their own subject
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # This job scopes its own probes from Git. Change detection is separately required.
@@ -839,25 +840,6 @@ jobs:
         env:
           JOB: ${{ needs.live-path-gates.result }}
           STEP: ${{ needs.live-path-gates.outputs.c1 }}
-        run: |
-          if [[ "$JOB" != success || "$STEP" != success ]]; then
-            echo "::error::live-path-gates job=$JOB step=$STEP"
-            exit 1
-          fi
-
-  gates-can-fail:
-    name: Gates must fail on their own subject
-    # GitHub-hosted: a relay that only reads a step outcome should not hold a
-    # pool slot. See `text-gates`.
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
-    needs: live-path-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.live-path-gates.result != 'skipped') && (github.event_name != 'push' || needs.live-path-gates.result != 'success' || needs.live-path-gates.outputs.gates != 'success')
-    steps:
-      - name: Report
-        env:
-          JOB: ${{ needs.live-path-gates.result }}
-          STEP: ${{ needs.live-path-gates.outputs.gates }}
         run: |
           if [[ "$JOB" != success || "$STEP" != success ]]; then
             echo "::error::live-path-gates job=$JOB step=$STEP"

@@ -119,7 +119,6 @@ ci.yml::c1-inbound-fences-enforced::Report | falsified by ci/test-text-gate-verd
 ci.yml::clippy::Require the verified SDK producer | falsified by ci/verifier-sdk-gates.rb in verifier-sdk
 ci.yml::verifier-sdk::Verify both embedded SDK digests | falsified by ci/verifier-sdk-gates.rb in verifier-sdk
 ci.yml::workspace-tests::Require the verified SDK producer | falsified by ci/verifier-sdk-gates.rb in verifier-sdk
-ci.yml::gates-can-fail::Report | falsified by ci/test-text-gate-verdict.mts in text-gates
 ci.yml::verify-strict::Report | ci/test-text-gate-verdict.mts checks the draft condition and all producer and step outcomes
 ci.yml::failclosed-verifier-gate::Report | ci/test-text-gate-verdict.mts checks the draft condition and all producer and step outcomes
 ci.yml::mediation-gate::Report | ci/test-text-gate-verdict.mts checks the draft condition and all producer and step outcomes
