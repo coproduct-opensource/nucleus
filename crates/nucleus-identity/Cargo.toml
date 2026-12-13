@@ -32,7 +32,7 @@ resolver = ["dep:reqwest"]
 
 [dependencies]
 ml-dsa = { version = "=0.1.2", optional = true, features = ["zeroize"] }
-yasna = { version = "0.6", optional = true }
+yasna = { version = "0.6", features = ["time"], optional = true }
 p521 = { version = "=0.14.1", optional = true, features = ["getrandom"] }
 nucleus-proto = { path = "../nucleus-proto" }
 tonic = { workspace = true }
@@ -111,3 +111,7 @@ rand = "0.10"
 
 [lints]
 workspace = true
+
+[[example]]
+name = "check_composite_components"
+required-features = ["experimental-composite-svid"]

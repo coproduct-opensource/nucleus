@@ -5,14 +5,14 @@ use crate::Identity;
 use x509_parser::{certification_request::X509CertificationRequest, prelude::FromDer};
 use yasna::{Tag, models::ObjectIdentifier};
 
-fn algorithm(w: yasna::DERWriter<'_>) {
+pub(super) fn algorithm(w: yasna::DERWriter<'_>) {
     w.write_sequence(|s| {
         s.next()
             .write_oid(&ObjectIdentifier::from_slice(&[1, 3, 6, 1, 5, 5, 7, 6, 54]))
     });
 }
 
-fn signed(info: &[u8], signature: &[u8]) -> Vec<u8> {
+pub(super) fn signed(info: &[u8], signature: &[u8]) -> Vec<u8> {
     yasna::construct_der(|w| {
         w.write_sequence(|s| {
             s.next().write_der(info);
