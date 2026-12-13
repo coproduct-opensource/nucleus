@@ -168,10 +168,15 @@ jobs:
       # `cd` rather than `--manifest-path`: rustup selects a toolchain from the
       # CURRENT DIRECTORY, so building from the repo root would silently use the
       # workspace's stable toolchain and fail to resolve `extern crate rustc_*`.
+      # Share dependency fingerprints and intermediates only within this job.
+      # Each lint keeps its own target/debug dylib and DYLINT_LIBRARY_PATH.
+      # Keep the setting off the driver, self-tests and analyzed crates.
       - name: Build the pass
         if: steps.relevance.outputs.relevant == 'true'
         working-directory: tools/nucleus-cb4a-lint
-        run: cargo build
+        env:
+          CARGO_BUILD_BUILD_DIR: ${{ runner.temp }}/dylint-build
+        run: cargo build --locked
 
       # Dylint resolves a library by a `@<toolchain>-<target>` suffixed filename.
       # A plain `cargo build` does not produce that name, and without it dylint
@@ -235,7 +240,9 @@ jobs:
       - name: Build the pass
         if: steps.relevance.outputs.relevant == 'true'
         working-directory: tools/nucleus-mediation-lint
-        run: cargo build
+        env:
+          CARGO_BUILD_BUILD_DIR: ${{ runner.temp }}/dylint-build
+        run: cargo build --locked
 
       - name: Name the dylib the way dylint resolves it
         if: steps.relevance.outputs.relevant == 'true'
@@ -271,7 +278,9 @@ jobs:
       - name: Build the pass
         if: steps.relevance.outputs.relevant == 'true'
         working-directory: tools/nucleus-identity-lint
-        run: cargo build
+        env:
+          CARGO_BUILD_BUILD_DIR: ${{ runner.temp }}/dylint-build
+        run: cargo build --locked
 
       - name: Name the dylib the way dylint resolves it
         if: steps.relevance.outputs.relevant == 'true'
@@ -321,7 +330,9 @@ jobs:
       - name: Build the pass
         if: steps.relevance.outputs.relevant == 'true'
         working-directory: tools/nucleus-egress-lint
-        run: cargo build
+        env:
+          CARGO_BUILD_BUILD_DIR: ${{ runner.temp }}/dylint-build
+        run: cargo build --locked
 
       - name: Name the dylib the way dylint resolves it
         if: steps.relevance.outputs.relevant == 'true'
@@ -438,7 +449,9 @@ jobs:
       - name: Build the pass
         if: steps.relevance.outputs.relevant == 'true'
         working-directory: tools/nucleus-observed-lint
-        run: cargo build
+        env:
+          CARGO_BUILD_BUILD_DIR: ${{ runner.temp }}/dylint-build
+        run: cargo build --locked
 
       - name: Name the dylib the way dylint resolves it
         if: steps.relevance.outputs.relevant == 'true'
@@ -479,7 +492,9 @@ jobs:
       - name: Build the pass
         if: steps.relevance.outputs.relevant == 'true'
         working-directory: tools/nucleus-rest-pattern-lint
-        run: cargo build
+        env:
+          CARGO_BUILD_BUILD_DIR: ${{ runner.temp }}/dylint-build
+        run: cargo build --locked
 
       - name: Name the dylib the way dylint resolves it
         if: steps.relevance.outputs.relevant == 'true'
@@ -524,7 +539,9 @@ jobs:
       - name: Build the pass
         if: steps.relevance.outputs.relevant == 'true'
         working-directory: tools/nucleus-preimage-lint
-        run: cargo build
+        env:
+          CARGO_BUILD_BUILD_DIR: ${{ runner.temp }}/dylint-build
+        run: cargo build --locked
 
       - name: Name the dylib the way dylint resolves it
         if: steps.relevance.outputs.relevant == 'true'
