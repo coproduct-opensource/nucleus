@@ -279,4 +279,66 @@ private def restarted := [Operation.sign 8 1 first .lost, .close, .release, .sta
 #guard submit restarted 9 1 ⟨3, 4, 1, 5⟩ .acknowledged == ([1, 2, 3], false)
 #guard submit restarted 9 1 ⟨3, 4, 5, 6⟩ .acknowledged == ([4, 5, 6, 1, 2, 3], true)
 
+/- The channel model above deliberately permits generation resets. Separately
+   specify v2's persistent bundle numbers. An exclusive writer recovers the
+   last committed counter from one intact registry. Startup has no expected
+   generation, rotation presents its current generation. A lost reply can
+   consume a number without publishing it. No file rollback is modeled. -/
+namespace BundleCounter
+
+def limit : Nat := 18446744073709551615
+
+structure Attempt where
+  expected : Option Nat
+  delivery : Delivery
+
+def reserve (last : Nat) (a : Attempt) : Nat × Option Nat :=
+  if (a.expected = none ∨ a.expected = some last) ∧ last < limit ∧
+      a.delivery ≠ .interrupted then
+    (last + 1, if a.delivery = .acknowledged then some (last + 1) else none)
+  else (last, none)
+
+theorem issued (last n : Nat) (a : Attempt) (h : (reserve last a).2 = some n) :
+    n = last + 1 ∧ n ≤ limit ∧ (reserve last a).1 = n ∧
+    (a.expected = none ∨ a.expected = some last) ∧ a.delivery = .acknowledged := by
+  unfold reserve at *
+  split
+  · next valid =>
+      simp only [if_pos valid] at h
+      split at h
+      · next ack =>
+          simp at h
+          subst n
+          exact ⟨rfl, valid.2.1, rfl, valid.1, ack⟩
+      · contradiction
+  · next invalid => simp [invalid] at h
+
+def recover (last : Nat) (attempts : List Attempt) : Nat :=
+  attempts.foldl (fun s a => (reserve s a).1) last
+
+theorem monotone (last : Nat) (attempts : List Attempt) :
+    last ≤ recover last attempts := by
+  induction attempts generalizing last with
+  | nil => exact Nat.le_refl _
+  | cons a rest ih =>
+      apply Nat.le_trans _ (ih (reserve last a).1)
+      unfold reserve
+      split <;> simp
+
+/-- Even an unacknowledged committed number cannot be published by a retry. -/
+theorem no_reissue (last n : Nat) (a b : Attempt) (attempts : List Attempt)
+    (committed : (reserve last a).1 = last + 1)
+    (published : (reserve (recover (reserve last a).1 attempts) b).2 = some n) :
+    last + 1 < n := by
+  rw [committed] at published
+  rw [(issued _ _ _ published).1]
+  exact Nat.lt_succ_of_le (monotone _ _)
+
+#guard reserve 1 ⟨some 1, .lost⟩ == (2, none)
+#guard reserve 2 ⟨some 1, .acknowledged⟩ == (2, none)
+#guard reserve 2 ⟨none, .acknowledged⟩ == (3, some 3)
+#guard reserve limit ⟨none, .acknowledged⟩ == (limit, none)
+#guard reserve 2 ⟨some 2, .interrupted⟩ == (2, none)
+
+end BundleCounter
 end CiSpec.SvidMigration.Registry
