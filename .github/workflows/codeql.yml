@@ -6,15 +6,12 @@ on:
   pull_request:
   merge_group:
   schedule:
-    # Nightly. `Analyze (rust)` runs on this trigger only — see the job comment.
+    # Refresh findings against the latest queries even when main is quiet.
     - cron: "30 4 * * *"
 
 concurrency:
-  # Supersede a PR's older in-flight runs; NEVER cancel anything else.
-  # cancel-in-progress is scoped to pull_request on purpose: cancelling a
-  # merge_group run would abort a queue entry mid-flight, and cancelling a
-  # push to main would drop the signal for a commit that already landed.
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  # Each landed revision gets its own scan. Supersede older revisions of one PR.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -40,15 +37,11 @@ jobs:
   # only; it is what makes CodeQL a SAST tool for this repo rather than a linter for its CI
   # (Scorecard SAST). Not a required context.
   #
-  # NIGHTLY ONLY, and that is load-bearing. The merge queue ruleset uses grouping_strategy
-  # ALLGREEN, which waits for *every* check on the merge group -- not only the required ones.
-  # At ~30 min this job was therefore the merge cadence: the slowest required check is Code
-  # Coverage at ~7.4 min, but observed inter-merge gaps sat at ~30 min, matching this job.
-  # Advisory findings do not justify gating every merge on them, so it runs on the schedule
-  # instead, off the queue path entirely.
+  # Scan landed revisions and refresh nightly. The merge queue waits for every
+  # job on the merge group, so run this longer analysis after admission.
   analyze-rust:
     name: Analyze (rust)
-    if: github.event_name == 'schedule'
+    if: github.event_name == 'push' || github.event_name == 'schedule'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:

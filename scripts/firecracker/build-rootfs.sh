@@ -576,6 +576,7 @@ chmod +x "$ROOTFS_DIR/usr/local/bin/nucleus-tool-proxy"
 chmod +x "$ROOTFS_DIR/usr/local/bin/nucleus-net-probe"
 chmod +x "$ROOTFS_DIR/usr/local/bin/nucleus-workload-probe"
 chmod +x "$ROOTFS_DIR/usr/local/bin/nucleus-egress-probe"
+[ -f "$ROOTFS_DIR/usr/local/bin/nucleus-podlist-probe" ] && chmod +x "$ROOTFS_DIR/usr/local/bin/nucleus-podlist-probe"
 [ -f "$ROOTFS_DIR/usr/local/bin/nucleus-adversary-probe" ] && chmod +x "$ROOTFS_DIR/usr/local/bin/nucleus-adversary-probe"
 [ -f "$ROOTFS_DIR/usr/local/bin/nucleus-mcp" ] && chmod +x "$ROOTFS_DIR/usr/local/bin/nucleus-mcp"
 

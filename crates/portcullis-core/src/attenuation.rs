@@ -245,10 +245,16 @@ impl PartialEq<LiteralDelegation> for DelegationConstraints {
     }
 }
 
+crate::lattice_laws!(
+    literal_delegation_laws,
+    LiteralDelegation,
+    tests::samples(),
+    [lattice]
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::category::verify_lattice_laws;
     use crate::{CapabilityLattice, SinkClass};
 
     fn lit(paths: &[&str], depth: u32, expiry: u64) -> LiteralDelegation {
@@ -264,12 +270,18 @@ mod tests {
         .expect("literal fragment")
     }
 
-    fn samples() -> Vec<LiteralDelegation> {
+    pub(super) fn samples() -> Vec<LiteralDelegation> {
+        let mut other_sink = lit(&["src/lib.rs"], 1, 200).constraints().clone();
+        other_sink.scope.allowed_sinks = vec![SinkClass::GitCommit];
+        let mut other_repo = lit(&["src/lib.rs"], 1, 200).constraints().clone();
+        other_repo.scope.allowed_repos = vec!["org/b".to_string()];
         vec![
             lit(&[], 0, 100),
             lit(&["src/lib.rs"], 1, 200),
             lit(&["src/lib.rs", "tests/it.rs"], 2, 300),
             lit(&["tests/it.rs"], 3, 150),
+            LiteralDelegation::new(other_sink).expect("literal fragment"),
+            LiteralDelegation::new(other_repo).expect("literal fragment"),
         ]
     }
 
@@ -281,14 +293,6 @@ mod tests {
             let f = MeetCap(cap.clone());
             assert_eq!(verify_attenuation_laws(&f, &pts), Vec::<String>::new());
         }
-    }
-
-    #[test]
-    fn literal_delegation_is_a_lawful_lattice() {
-        // The point of the newtype: on the glob-free fragment, the
-        // bespoke (intersect, min, min) really is a lattice. (With
-        // glob patterns this is exactly what FAILS — see module docs.)
-        assert_eq!(verify_lattice_laws(&samples()), Vec::<String>::new());
     }
 
     #[test]
