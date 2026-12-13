@@ -26,8 +26,8 @@ have() { command -v "$1" >/dev/null 2>&1; }
 
 git fetch -q origin main 2>/dev/null || true
 changed=$(git diff --name-only "$BASE...HEAD" 2>/dev/null || true)
-affected=$(scripts/affected-crates.sh "$BASE" 2>/dev/null); arc=$?
-[ "$arc" = 3 ] && affected=ALL
+affected=$(cargo run -q --frozen --manifest-path crates/ci-scope/offline/Cargo.toml --bin affected-crates -- "$BASE" 2>/dev/null); arc=$?
+[ "$arc" != 0 ] && affected=ALL
 
 echo "prepush against $BASE — $(printf '%s\n' "$changed" | grep -c .) file(s) changed; affected crates: $(printf '%s' "$affected" | tr '\n' ' ')"
 

@@ -4,6 +4,7 @@
 
 [package]
 name = "ci-scope-offline"
+default-run = "ci-scope"
 version = "0.0.0"
 edition = "2024"
 publish = false
@@ -15,3 +16,7 @@ path = "../src/lib.rs"
 [[bin]]
 name = "ci-scope"
 path = "../src/main.rs"
+
+[[bin]]
+name = "affected-crates"
+path = "../src/bin/affected-crates.rs"
