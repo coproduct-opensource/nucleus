@@ -28,6 +28,8 @@
 //! `new commits`) is still an ejection here: the model's `push` returns the
 //! PR to waiting, the same accounting as `fail` for what the replay asserts.
 
+use std::collections::BTreeMap;
+
 use serde::{Deserialize, Serialize};
 
 use crate::queue::{Ev, Illegal, Loc, State, try_step};
@@ -54,7 +56,11 @@ pub enum Kind {
 pub struct Replay {
     pub events: usize,
     pub enqueues: usize,
+    /// Entries already pending at the start, with an observed earlier enqueue.
+    pub carry_in: usize,
     pub merges: usize,
+    /// Observed merges whose own PR was the modeled head.
+    pub replayed_merges: usize,
     pub ejections: usize,
     /// Transitions the model rejected, with the event and the reason.
     pub violations: Vec<String>,
@@ -118,39 +124,88 @@ pub fn to_model_events(events: &[TraceEvent]) -> Vec<(TraceEvent, Ev)> {
     out
 }
 
-/// Replay a window of history.
+/// Replay a trace from an initially empty queue.
 #[must_use]
 pub fn replay(events: &[TraceEvent]) -> Replay {
-    let model = to_model_events(events);
+    replay_since(events, "")
+}
+
+/// Replay from a cutoff, using observed prior events to recover entries still
+/// queued at the cutoff. Earlier completed or ejected entries do not carry in.
+#[must_use]
+pub fn replay_since(events: &[TraceEvent], since: &str) -> Replay {
+    let mut sorted: Vec<_> = events.iter().collect();
+    sorted.sort_by(|a, b| a.at.cmp(&b.at));
+    let (before, window) = sorted.split_at(sorted.partition_point(|e| e.at.as_str() < since));
+    let mut pending = BTreeMap::new();
+    for (index, event) in before.iter().copied().enumerate() {
+        match &event.kind {
+            Kind::Added => {
+                pending.insert(event.pr, (index, event));
+            }
+            Kind::Removed { reason } if reason.eq_ignore_ascii_case("merged") => {}
+            Kind::Merged | Kind::Removed { .. } => {
+                pending.remove(&event.pr);
+            }
+        }
+    }
+    let mut carry_in: Vec<_> = pending.into_values().collect();
+    carry_in.sort_by_key(|&(index, _)| index);
+    let input: Vec<_> = carry_in
+        .iter()
+        .map(|&(_, e)| e)
+        .chain(window.iter().copied())
+        .cloned()
+        .collect();
+    let model = to_model_events(&input);
     let mut s = State::init();
     let mut r = Replay {
         unmodelled: Vec::new(),
-        events: events.len(),
+        events: window.len(),
         enqueues: 0,
+        carry_in: carry_in.len(),
         merges: 0,
+        replayed_merges: 0,
         ejections: 0,
         violations: Vec::new(),
         vacuous: None,
     };
+    let mut pending_merge = false;
     for (src, ev) in &model {
-        match ev {
-            Ev::Enqueue(_) => r.enqueues += 1,
-            Ev::Merge => r.merges += 1,
+        match *ev {
+            Ev::Enqueue(_) if src.at.as_str() >= since => r.enqueues += 1,
             Ev::Fail(_) => r.ejections += 1,
+            Ev::Pass(p) if s.loc(p) == Loc::Queued && s.queue.first() != Some(&p) => {
+                r.violations.push(format!(
+                    "{} PR #{} merged out of order (queue was {:?})",
+                    src.at, src.pr, s.queue
+                ));
+                pending_merge = false;
+                continue;
+            }
+            Ev::Merge => {
+                r.merges += 1;
+                if !pending_merge {
+                    continue;
+                }
+            }
             _ => {}
         }
         match try_step(s.clone(), *ev) {
-            Ok(next) => s = next,
+            Ok(next) => {
+                pending_merge = matches!(ev, Ev::Pass(_));
+                r.replayed_merges += usize::from(matches!(ev, Ev::Merge));
+                s = next;
+            }
             Err(boxed) => {
                 let (same, why) = *boxed;
-                // A window that starts mid-flight sees `Merged`/`Removed` for
-                // PRs whose `Added` is before the window: not a violation of
-                // the model, a truncation of the trace. Report it as such.
-                let truncated = matches!(
-                    why,
-                    Illegal::NotQueued(p) | Illegal::HeadNotGreen(p) if s.loc(p) == Loc::Waiting && !s.enq_log.contains(&p)
-                ) || matches!(why, Illegal::EmptyQueue) && s.enq_log.is_empty();
-                if truncated {
+                pending_merge = false;
+                // A standalone window can begin with an ejection for an entry
+                // absent from its input. A merge without its enqueue cannot
+                // be attributed to a different queued PR.
+                if matches!((*ev, &why), (Ev::Fail(p), Illegal::NotQueued(q)) if p == *q
+                    && s.loc(p) == Loc::Waiting && !s.enq_log.contains(&p))
+                {
                     s = same;
                     continue;
                 }
@@ -179,10 +234,10 @@ pub fn replay(events: &[TraceEvent]) -> Replay {
             }
         }
     }
-    if r.enqueues == 0 || r.merges == 0 {
+    if r.replayed_merges == 0 {
         r.vacuous = Some(format!(
-            "window has {} enqueue(s) and {} merge(s) — nothing to replay against the model",
-            r.enqueues, r.merges
+            "window has {} enqueue(s), {} entry or entries carried in, and {} replayable merge(s)",
+            r.enqueues, r.carry_in, r.replayed_merges
         ));
     }
     r
@@ -227,6 +282,45 @@ mod tests {
         assert_eq!(r.violations, Vec::<String>::new());
         assert_eq!((r.enqueues, r.merges, r.ejections), (2, 1, 1));
         assert_eq!(r.exit_code(), 0);
+    }
+
+    #[test]
+    fn window_carries_only_entries_pending_at_its_start() {
+        let events = vec![
+            ev("2026-12-11T17:16:00Z", 100, Kind::Added),
+            ev("2026-12-11T17:17:00Z", 100, Kind::Merged),
+            ev("2026-12-11T17:18:00Z", 3647, Kind::Added),
+            ev("2026-12-11T17:19:00Z", 111, Kind::Added),
+            ev(
+                "2026-12-11T18:01:00Z",
+                111,
+                Kind::Removed {
+                    reason: "manual".into(),
+                },
+            ),
+            ev("2026-12-12T01:18:01Z", 3660, Kind::Added),
+            ev("2026-12-12T01:55:54Z", 3647, Kind::Merged),
+            ev("2026-12-12T02:00:00Z", 3660, Kind::Merged),
+        ];
+        let r = replay_since(&events, "2026-12-12T01:00:00Z");
+        assert_eq!(
+            (r.events, r.enqueues, r.carry_in, r.replayed_merges),
+            (3, 1, 1, 2)
+        );
+        assert_eq!(r.exit_code(), 0, "{r:?}");
+    }
+
+    #[test]
+    fn an_out_of_order_event_cannot_consume_the_actual_head() {
+        let events = vec![
+            ev("2026-12-11T17:18:00Z", 9, Kind::Added),
+            ev("2026-12-11T17:18:00Z", 1, Kind::Added),
+            ev("2026-12-12T02:00:00Z", 1, Kind::Merged),
+            ev("2026-12-12T02:01:00Z", 9, Kind::Merged),
+        ];
+        let r = replay_since(&events, "2026-12-12T01:00:00Z");
+        assert_eq!((r.merges, r.replayed_merges, r.violations.len()), (2, 1, 1));
+        assert_eq!(r.exit_code(), 1, "{r:?}");
     }
 
     /// A merge the queue could not have performed (the PR was never added)

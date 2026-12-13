@@ -131,7 +131,9 @@ population_floor = 211
 # CommandLattice, BudgetLattice and TimeLattice have never had associativity or
 # absorption checked -- so it is its own commit. This number rises when that
 # lands.
-floor_bp = 4280
+# The temporal bounds law suite and the literal delegation suite both count
+# on this tree: 128 of 278 obligations.
+floor_bp = 4604
 floor_set = "measurement"
 population_floor = 278
 
@@ -496,7 +498,8 @@ population_floor = 30
 #
 # 2026-12-06: bounded artifact reads lift ToolResponse as Untrusted/Internal,
 # matching its intrinsic label. Three of 23 non-custom kinds are now lifted.
-floor_bp = 1304
+# Proposed measurement: typed node HTTP responses raise coverage to 4 of 23.
+floor_bp = 1739
 floor_set = "measurement"
 population_floor = 23
 
@@ -693,7 +696,9 @@ population_floor = 23
 # denominator shrank, not because anything was discharged; pinned at the measurement.
 # 50/153 = 32.67%.
 # Three audit constructor waivers now expire when their lint stops firing.
-floor_bp = 3506
+# The job executor, offer constructor, and bond slashing entry point add
+# three checked expectations, raising coverage from 54/154 to 57/154.
+floor_bp = 3701
 floor_set = "measurement"
 population_floor = 154
 
