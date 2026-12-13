@@ -175,4 +175,108 @@ private def overlap : Publisher := advance ⟨1, true, 0, []⟩ (.cutover 200)
 #guard issue overlap 2 first .acknowledged == ([1, 2, 3], true)
 #guard issue (advance overlap .close) 2 first .acknowledged == ([], false)
 
+/- A single stable registry file with exclusive access. Lifetime identifies
+   a publisher channel in this model, not a counter written to disk. Count
+   outstanding intermediate handles, including those retained after close.
+   Handle creation and release are trusted ownership events. -/
+structure Writer where
+  lifetime : Nat
+  publisher : Publisher
+  handles : Nat
+
+def acquire (w : Writer) : Option Writer :=
+  if w.publisher.live = false ∧ w.handles = 0 then
+    some ⟨w.lifetime + 1, ⟨1, true, 0, w.publisher.used⟩, 0⟩
+  else none
+
+theorem exclusive_handoff (w next : Writer) (h : acquire w = some next) :
+    w.publisher.live = false ∧ w.handles = 0 ∧
+    next.lifetime = w.lifetime + 1 ∧ next.publisher.used = w.publisher.used ∧
+    acquire next = none := by
+  unfold acquire at h
+  split at h
+  · next idle =>
+      cases h
+      exact ⟨idle.1, idle.2, rfl, rfl, rfl⟩
+  · contradiction
+
+def submit (w : Writer) (channel issuer : Nat) (r : Request) (d : Delivery) :=
+  if channel = w.lifetime ∧ 0 < w.handles then issue w.publisher issuer r d
+  else (w.publisher.used, false)
+
+inductive Operation where
+  | start
+  | retain
+  | release
+  | close
+  | rotate (deadline : Nat)
+  | sign (channel issuer : Nat) (r : Request) (d : Delivery)
+
+def runOp (w : Writer) : Operation → Writer
+  | .start => (acquire w).getD w
+  | .retain => if w.publisher.live then {w with handles := w.handles + 1} else w
+  | .release => {w with handles := w.handles - 1}
+  | .close => {w with publisher := advance w.publisher .close}
+  | .rotate deadline => {w with publisher := advance w.publisher (.cutover deadline)}
+  | .sign c i r d =>
+    {w with publisher := {w.publisher with used := (submit w c i r d).1}}
+
+theorem lifetime_mono (w : Writer) (ops : List Operation) :
+    w.lifetime ≤ (ops.foldl runOp w).lifetime := by
+  induction ops generalizing w with
+  | nil => exact Nat.le_refl _
+  | cons op ops ih =>
+    apply Nat.le_trans _ (ih (runOp w op))
+    cases op <;> simp [runOp, acquire] <;> split <;> simp
+
+/-- Even when the new root starts again at generation one, requests
+    belonging to the prior channel cannot consume fresh components. -/
+theorem closed_channel_never_revives (w next : Writer) (h : acquire w = some next)
+    (ops : List Operation) (issuer : Nat) (r : Request) (d : Delivery) :
+    submit (ops.foldl runOp next) w.lifetime issuer r d =
+      ((ops.foldl runOp next).publisher.used, false) := by
+  have increased := (exclusive_handoff w next h).2.2.1
+  have mono := lifetime_mono next ops
+  have stale : w.lifetime ≠ (ops.foldl runOp next).lifetime := by omega
+  simp [submit, stale]
+
+theorem signing_history_survives (w : Writer) (ops : List Operation) :
+    w.publisher.used ⊆ (ops.foldl runOp w).publisher.used := by
+  induction ops generalizing w with
+  | nil => exact fun _ h => h
+  | cons op ops ih =>
+    apply List.Subset.trans _ (ih (runOp w op))
+    cases op with
+    | start => simp [runOp, acquire]; split <;> simp
+    | retain => simp [runOp]; split <;> simp
+    | sign c i r d =>
+      simp only [runOp, submit, issue]
+      split
+      · split
+        · exact (history w.publisher.used [(r, d)]).1
+        · exact fun _ h => h
+      · exact fun _ h => h
+    | _ => exact fun _ h => h
+
+theorem no_reuse_after_handoff (w : Writer) (ops : List Operation)
+    (c i : Nat) (r : Request) (d : Delivery) (k : Id)
+    (used : k ∈ w.publisher.used) (requested : k ∈ r.keys) :
+    (submit (ops.foldl runOp w) c i r d).2 = false := by
+  unfold submit
+  split
+  · apply Bool.eq_false_iff.mpr
+    intro granted
+    exact (current_grant _ _ _ _ granted).2.2.2 k requested
+      (signing_history_survives w ops used)
+  · rfl
+
+private def draining : Writer := ⟨7, ⟨1, false, 0, []⟩, 1⟩
+#guard (acquire draining).isNone
+private def successor := [Operation.release, .start, .retain].foldl runOp draining
+#guard submit successor 7 1 first .acknowledged == ([], false)
+#guard submit successor 8 1 first .acknowledged == ([1, 2, 3], true)
+private def restarted := [Operation.sign 8 1 first .lost, .close, .release, .start, .retain].foldl runOp successor
+#guard submit restarted 9 1 ⟨3, 4, 1, 5⟩ .acknowledged == ([1, 2, 3], false)
+#guard submit restarted 9 1 ⟨3, 4, 5, 6⟩ .acknowledged == ([4, 5, 6, 1, 2, 3], true)
+
 end CiSpec.SvidMigration.Registry
