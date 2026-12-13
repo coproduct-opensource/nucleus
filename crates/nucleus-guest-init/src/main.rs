@@ -772,7 +772,7 @@ fn run() -> Result<(), String> {
     // exists only on the sealed boot — reordering these is a type error.
     let boot = boot
         .provisioned()
-        .seal(remount_root_ro)
+        .seal(|| remount_root_ro(platform_remount))
         .map_err(|e| e.to_string())?;
 
     let err = boot.exec(|proof| {
@@ -1120,25 +1120,22 @@ pub(crate) fn is_mountpoint(path: &str) -> bool {
 /// Returning `Result` rather than panicking so the caller aborts BEFORE
 /// `exec_proxy` — a controlled refusal with a legible message, not a panic
 /// midway through boot.
-fn remount_root_ro() -> Result<(), String> {
-    #[cfg(target_os = "linux")]
-    {
-        mount::<str, str, str, str>(
-            None,
-            "/",
-            None,
-            MsFlags::MS_REMOUNT | MsFlags::MS_RDONLY,
-            None,
-        )
-        .map_err(|err| {
-            format!(
-                "remount / read-only failed: {err} — refusing to start the \
-                     workload rather than run it on a writable rootfs"
-            )
-        })?;
-    }
+fn remount_root_ro(remount: impl FnOnce(&str, MsFlags) -> nix::Result<()>) -> Result<(), String> {
+    remount("/", MsFlags::MS_REMOUNT | MsFlags::MS_RDONLY).map_err(|err| err.to_string())
+}
+
+#[cfg(target_os = "linux")]
+fn platform_remount(target: &str, flags: MsFlags) -> nix::Result<()> {
+    mount::<str, str, str, str>(None, target, None, flags, None)
+}
+
+#[cfg(not(target_os = "linux"))]
+fn platform_remount(_: &str, _: MsFlags) -> nix::Result<()> {
     Ok(())
 }
+
+#[cfg(test)]
+mod seal_tests;
 
 fn read_secret(path: &str) -> Option<String> {
     fs::read_to_string(path).ok().map(|s| s.trim().to_string())
@@ -1485,7 +1482,7 @@ mod tests {
     /// Driven red by putting `Command::new("ip")` back into `configure_network`.
     #[test]
     fn the_only_programs_pid1_starts_are_the_guest_layers() {
-        const SOURCES: [(&str, &str); 7] = [
+        const SOURCES: [(&str, &str); 8] = [
             ("main.rs", include_str!("main.rs")),
             ("decisions.rs", include_str!("decisions.rs")),
             ("identity.rs", include_str!("identity.rs")),
@@ -1493,6 +1490,7 @@ mod tests {
             ("boot.rs", include_str!("boot.rs")),
             ("net.rs", include_str!("net.rs")),
             ("fence.rs", include_str!("fence.rs")),
+            ("seal_tests.rs", include_str!("seal_tests.rs")),
         ];
         // Spelled in pieces so this test's own text is not a match.
         let needle = ["Command", "::new("].concat();

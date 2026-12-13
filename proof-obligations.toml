@@ -379,14 +379,16 @@ tracking = "#3310"
 
 [[obligation]]
 function = "nucleus_node::pod_authority::PodAuthority::admit_as"
-kind = "missing"
-status = "allowlisted"
+kind = "parity"
+status = "proved"
+artifact = "crates/nucleus-node/src/pod_authority/tests/admission_parity.rs::admission_matches_slot_and_cost_model"
 tracking = "#3311"
 
 [[obligation]]
 function = "nucleus_tool_proxy::mediation::decide_and_record"
-kind = "missing"
-status = "allowlisted"
+kind = "parity"
+artifact = "crates/nucleus-tool-proxy/src/mediation.rs::mapped_decision_and_recorded_evidence_agree"
+status = "proved"
 tracking = "#3312"
 
 # #3313: the six scoped preflights share one test. Each is driven through the same four cases
@@ -463,8 +465,9 @@ tracking = "#3314"
 # Still open: needs an AppState fixture to drive the request path.
 [[obligation]]
 function = "nucleus_tool_proxy::pod_cert::evaluate_request_cert"
-kind = "missing"
-status = "allowlisted"
+kind = "parity"
+artifact = "crates/nucleus-tool-proxy/src/pod_cert.rs::request_certificate_matches_binding_and_anchor_model"
+status = "proved"
 tracking = "#3314"
 
 # All 16 input combinations pinned against the precedence table (32 until the
@@ -568,8 +571,9 @@ tracking = "#3322"
 
 [[obligation]]
 function = "nucleus_guest_init::remount_root_ro"
-kind = "missing"
-status = "allowlisted"
+kind = "typestate-fault-injection"
+artifact = "crates/nucleus-guest-init/src/seal_tests.rs::remount_failure_prevents_launch"
+status = "proved"
 tracking = "#3323"
 
 [[obligation]]
