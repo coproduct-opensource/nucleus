@@ -26,6 +26,9 @@ verdict of `PASS`, `FAIL`, or `COULD NOT RUN`, and it exits non-zero unless ever
 gate passes. On 2026-10-02 all four were first seen red in the merge queue, where
 a red ejects the whole group.
 
+The affected-crate gate uses `cargo nextest` when installed and falls back to
+`cargo test`. Nextest uses up to four workers unless `RUST_TEST_THREADS` is set.
+
 `COULD NOT RUN` is a red, not a skip. A missing `cargo-audit` prints the install
 command, which is `cargo +stable install cargo-audit --version 0.22.0 --locked
 --no-default-features`. `just prepush` (`scripts/prepush.sh`) calls it too, along
