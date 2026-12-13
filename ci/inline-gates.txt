@@ -11,7 +11,10 @@
 # Regenerate with `cargo xtask ci-spec inline-gates > ci/inline-gates.txt`
 # (annotations are carried forward).
 #
-# UNCOVERED_CEILING = 87
+# UNCOVERED_CEILING = 83
+#
+# 87 → 83. Each live-path report rejects a skipped or missing outcome.
+# The hosted fixture checks all four reports against 36 producer and step pairs.
 #
 # 89 → 87. Tests now reports unit, SDK and doc results together. The hosted
 # verdict fixture falsifies each binding and rejects unplanned producer skips.
