@@ -376,3 +376,36 @@ fn measure_handshake() -> ResultOf<()> {
     eprintln!("n={} p50={:?} p95={:?}", times.len(), times[24], times[47]);
     Ok(())
 }
+
+// Separate mixed-signer handshakes, with a fresh BC key for each role.
+// The fixture contains no private material. See COMPOSITE.md for scope.
+#[test]
+fn bouncy_castle_certificate_verify_inputs() -> ResultOf<()> {
+    use super::PublicKey;
+    use base64::{Engine, engine::general_purpose::STANDARD};
+    let cases: serde_json::Value = serde_json::from_str(include_str!("../bc187-tls.json"))?;
+    for (role, opposite) in [("client", "server"), ("server", "client")] {
+        let decode = |field: &str| STANDARD.decode(cases[role][field].as_str().unwrap());
+        let id = |name| Identity::new("example.org", "ns", name);
+        let csr = decode("csr")?;
+        let key = PublicKey::verify_workload_csr(&csr, &id(role))?;
+        assert!(PublicKey::verify_workload_csr(&csr, &id(opposite)).is_err());
+        let message = decode("message")?;
+        let prefix = |name: &str| format!("{}TLS 1.3, {name} CertificateVerify\0", " ".repeat(64));
+        let hash = message.strip_prefix(prefix(role).as_bytes()).unwrap();
+        assert_eq!(hash.len(), 48);
+        let sig = decode("signature")?;
+        key.verify_strict(&message, b"", &sig)?;
+        let reflected = [prefix(opposite).as_bytes(), hash].concat();
+        assert!(key.verify_strict(&reflected, b"", &sig).is_err());
+        let mut changed = message.clone();
+        *changed.last_mut().unwrap() ^= 1;
+        assert!(key.verify_strict(&changed, b"", &sig).is_err());
+        for index in [0, sig.len() - 1] {
+            let mut altered = sig.clone();
+            altered[index] ^= 1;
+            assert!(key.verify_strict(&message, b"", &altered).is_err());
+        }
+    }
+    Ok(())
+}

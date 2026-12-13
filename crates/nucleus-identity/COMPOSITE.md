@@ -245,6 +245,34 @@ validation twice per peer and excludes issuance, initial client key-share
 generation, network latency. Other
 local tests were running concurrently.
 
+## Independent CertificateVerify signatures
+
+On 2026-12-13 UTC two in-memory mutual handshakes used rustls on both
+sides. A separate OpenJDK 26.0.1 process using Bouncy Castle Java 1.87
+supplied one signing key in each handshake, first for the client and
+then for the server. Both handshakes completed with the private scheme
+above. The Java process kept its private keys in memory.
+
+To repeat the live experiment, replace one test signer at a time with
+an external signer. Have BC generate a fresh MLDSA87-ECDSA-P521-SHA512
+key and sign a CSR as in step 3 above, using the matching service account
+(`client` or `server`). Issue its certificate with the Rust intermediate.
+Pass the exact rustls signer input to BC, check the role prefix and 48-byte
+transcript hash length, and return the BC signature with empty context.
+In each run also capture the Rust peer's public leaf, verifier input and
+signature. BC verified both Rust signatures using the corresponding leaf
+keys and rejected changes to the role label, transcript hash and each
+signature component separately.
+
+Run `cargo test --locked -p nucleus-identity --features experimental-composite-svid --lib bouncy_castle_certificate_verify_inputs`
+to replay the two BC signatures, public CSRs and signed messages from
+`src/composite/bc187-tls.json`. The test checks both identities, role
+reflection, transcript modification and corruption of either component.
+It requires no Java installation. The external signer was temporary.
+Replay does not repeat the live BC verification of Rust signatures.
+Independent TLS negotiation, transcript computation by another TLS stack
+and cryptographic review remain open.
+
 ## Independent hybrid key exchange
 
 Run the Unix-only interop check with OPENSSL set to an absolute executable
