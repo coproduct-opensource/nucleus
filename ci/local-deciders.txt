@@ -58,7 +58,7 @@ The CI assurance ledger cannot outrun its wiring <- prepush: ci-spec check
 Rustfmt <- prepush: cargo fmt --check
 Clippy <- prepush --full: cargo clippy --all-targets --all-features -D warnings
 Ed25519 verify_strict gate (M-3) <- prepush: check-verify-strict
-Sandbox trusted-base gate <- prepush: check-sandbox-trusted-base
+Sandbox trusted-base gate <- prepush: cargo xtask sandbox-trusted-base
 Fail-closed verifier gate <- prepush: check-failclosed-verifiers
 Mediation backstop gate (North Star) <- prepush: check-mediation
 The North Star status table cannot outrun its wiring <- prepush: check-north-star-ledger

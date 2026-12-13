@@ -1343,6 +1343,20 @@ fn print_inputs(root: &Path, kind: &str, name: &str) -> i32 {
 mod tests {
     use super::*;
 
+    #[test]
+    fn negative_probe_adds_a_well_formed_pin() -> anyhow::Result<()> {
+        let probe = table::probes()
+            .into_iter()
+            .find(|p| p.target == "sandbox-trusted-base.txt")
+            .ok_or_else(|| anyhow::anyhow!("missing sandbox probe"))?;
+        let changed =
+            (probe.perturb.apply)(std::path::Path::new("."), "real | pinned_by:existing\n");
+        let pins = crate::sandbox_trusted_base::manifest(&changed.text, 0)?;
+        assert_eq!(pins.len(), 2);
+        assert!(pins.contains("definitely_not_a_real_test_anywhere"));
+        Ok(())
+    }
+
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| (*s).to_string()).collect()
     }
