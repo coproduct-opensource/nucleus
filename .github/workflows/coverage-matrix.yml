@@ -387,6 +387,10 @@ jobs:
     needs: [changed-crates, mutants-plan]
     if: ${{ github.event.pull_request.draft != true && needs.mutants-plan.outputs.run == 'true' }}
     strategy:
+      # Limit competing shards per run while keeping the full plan. Two waves
+      # of four on a full push leave room for merge-group jobs to start.
+      # This limits demand only. GitHub still assigns the shared runners.
+      max-parallel: ${{ github.event_name == 'merge_group' && 8 || 4 }}
       # Every shard runs to its own end: one red shard must not cancel the
       # others, or a re-run could not be confined to the shard that failed.
       fail-fast: false
