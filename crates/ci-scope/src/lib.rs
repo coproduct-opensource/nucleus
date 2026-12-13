@@ -518,7 +518,12 @@ scripts/check-egress-probe.sh
 #[test]
 fn dependency_scope_matches_manifests_at_any_depth() {
     let manifest = Pattern::CargoManifest;
-    let list = std::fs::read_to_string("../../ci/scope/dep-hygiene.paths").unwrap();
+    // This library is shared by the workspace and the nested offline manifest.
+    let package = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .find(|dir| dir.ends_with("crates/ci-scope"))
+        .expect("ci-scope package directory");
+    let list = std::fs::read_to_string(package.join("../../ci/scope/dep-hygiene.paths")).unwrap();
     let scope = ScopeList::parse(&list).unwrap();
     for input in [
         "sdks/verifier-js/Cargo.lock",
