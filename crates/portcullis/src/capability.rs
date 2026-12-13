@@ -411,11 +411,14 @@ impl CapabilityLattice {
     /// Since `min(x, Never) = Never`, absent extensions are fail-closed.
     pub fn meet(&self, other: &Self) -> Self {
         #[cfg(not(kani))]
-        let ext = {
+        let ext = if self.extensions.is_empty() && other.extensions.is_empty() {
+            BTreeMap::new()
+        } else {
             let mut ext = BTreeMap::new();
-            // Right-only keys meet the absent left level (Never).
-            for (key, &level) in &self.extensions {
-                let v = level.min(other.extension_level(key));
+            for key in self.extensions.keys().chain(other.extensions.keys()) {
+                let a = self.extension_level(key);
+                let b = other.extension_level(key);
+                let v = std::cmp::min(a, b);
                 if v != CapabilityLevel::Never {
                     ext.insert(key.clone(), v);
                 }
