@@ -12,7 +12,10 @@ use anyhow::{Context, Result, ensure};
 pub fn check(repo: Option<String>, json: bool) -> Result<()> {
     let root = repo_root(repo)?;
     let model = ci_spec::loader::from_repo(&root)?;
-    let report = ci_spec::check(&model);
+    let mut report = ci_spec::check(&model);
+    report
+        .findings
+        .extend(ci_spec::invariants::hosted_runners::check(&model));
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
