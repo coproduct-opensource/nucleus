@@ -386,8 +386,9 @@ tracking = "#3311"
 
 [[obligation]]
 function = "nucleus_tool_proxy::mediation::decide_and_record"
-kind = "missing"
-status = "allowlisted"
+kind = "parity"
+artifact = "crates/nucleus-tool-proxy/src/mediation.rs::mapped_decision_and_recorded_evidence_agree"
+status = "proved"
 tracking = "#3312"
 
 # #3313: the six scoped preflights share one test. Each is driven through the same four cases
