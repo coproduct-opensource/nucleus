@@ -117,7 +117,7 @@ interoperability and cryptographic review remain mandatory before activation.
 Run the optional timing diagnostic from the workspace root.
 
 ```text
-cargo test --locked -p nucleus-identity --features experimental-composite-svid --lib composite::handshake::measure_handshake -- --ignored --nocapture
+cargo test --locked -p nucleus-identity --features experimental-composite-svid --lib composite::tests::handshake::measure_handshake -- --ignored --nocapture
 ```
 
 On a local macOS debug build, five warmups followed by 50 fresh mutual
@@ -127,3 +127,20 @@ both peers complete and confirm the negotiated profile. It includes chain
 validation twice per peer and excludes issuance, initial client key-share
 generation, network latency. Other
 local tests were running concurrently.
+
+## Independent hybrid key exchange
+
+Run the Unix-only interop check with OPENSSL set to an absolute executable
+path, or with a suitable openssl on PATH.
+
+```text
+cargo test --locked -p nucleus-identity --features experimental-composite-svid --lib composite::tests::openssl::both_roles -- --ignored --nocapture
+```
+
+On macOS, OpenSSL 3.6.3 and 4.1.0 each completed both client and server
+exchanges against the experimental rustls group. Both roles constrain the
+protocol to TLS 1.3, the group to SecP384r1MLKEM1024 and the suite to
+TLS_AES_256_GCM_SHA384. The test checks group selection and encrypted
+application data on ephemeral IPv4 loopback ports. It uses a fresh
+classical server certificate pinned by the client solely to isolate key
+exchange. Composite CertificateVerify interoperability remains open.

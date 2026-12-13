@@ -149,9 +149,3 @@ impl PublicKey {
 
 #[cfg(test)]
 mod tests;
-
-#[cfg(test)]
-mod hybrid;
-
-#[cfg(test)]
-mod handshake;

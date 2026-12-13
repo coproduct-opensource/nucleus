@@ -100,3 +100,8 @@ fn bouncy_castle_csr_and_signature() {
         .unwrap();
     assert_eq!(accepted.encode(), key.encode());
 }
+
+mod handshake;
+mod hybrid;
+#[cfg(unix)]
+mod openssl;
