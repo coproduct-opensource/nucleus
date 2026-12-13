@@ -168,7 +168,10 @@ impl Offer {
     /// to build an `Offer` without answering the sponsorship question. Use
     /// [`Sponsorship::organic`] to say "nobody paid" — which is an assertion,
     /// not a default.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "Each offer field, including the sponsorship declaration, is required"
+    )]
     pub fn new(
         offer_id: impl Into<String>,
         seller_spiffe_id: impl Into<String>,
