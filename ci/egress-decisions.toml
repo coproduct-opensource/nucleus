@@ -12,8 +12,8 @@
 #   parity_test the Rust–Lean parity test in it
 # An obligation that is present but does not hold (sorry/admit/native_decide in the proof, a
 # vacuous statement, a signature that is not the pinned one, a missing def or parity test, an
-# axiom in the proof file) makes the command fail, naming it. No decision has an obligation
-# today: the measured value is 0 of 10. The public summary is docs/egress-as-olog.md.
+# axiom in the proof file) makes the command fail, naming it. L5 has a checked obligation for operation_for.
+# L1 remains open for that decision, while admitted_by discharges its membership obligation (1 of 10). The public summary is docs/egress-as-olog.md.
 #
 # A law's `falsifier` names existing Rust tests (`path::test_fn`) that would fail if the law broke;
 # the command checks each one is a `fn` in a tracked file. A law no decision cites must have status
@@ -72,7 +72,7 @@ statement = """An unclassified write (a body-carrying method) to a forge upstrea
 falsifier = [
   "crates/nucleus-cred-protocol/src/egress.rs::a_forge_write_is_what_the_operator_declared_or_refused",
 ]
-status = "stated; enforced by Rust tests; not proved"
+status = "proved"
 
 [[decision]]
 id = "operation_for"
@@ -80,6 +80,23 @@ crate = "nucleus-cred-protocol"
 file = "crates/nucleus-cred-protocol/src/egress.rs"
 fn = "operation_for"
 laws = ["Pa.Egress.1.L1", "Pa.Egress.1.L5"]
+
+[[decision.obligation]]
+law = "Pa.Egress.1.L5"
+lean = "crates/nucleus-cred-protocol/lean/ForgeWrite.lean"
+theorem = "unclassified_forge_write_refused"
+statement = """(effects : Slice extracted.classify.Effect) (method : egress.EgressMethod)
+    (path : Slice Std.U8) (query : Option (Slice Std.U8))
+    (body : extracted.classify.carries_body method = ok true)
+    (path_not_push : extracted.classify.names_push path = ok false)
+    (query_not_push : ∀ q, query = some q → extracted.classify.names_push q = ok false)
+    (undeclared : extracted.classify.declared effects method path = ok none) :
+    extracted.classify.operation_for egress.effects.UpstreamKind.Forge effects method path query =
+      ok (core.result.Result.Err ())"""
+extracted = "crates/nucleus-cred-protocol/lean/generated/NucleusCredProtocol/Funs.lean"
+lean_def = "extracted.classify.operation_for"
+parity = "crates/nucleus-cred-protocol/tests/forge_write.rs"
+parity_test = "forge_write_matches_extracted_lean"
 
 [[decision]]
 id = "effect_table_declared"
@@ -101,6 +118,21 @@ crate = "nucleus-spec"
 file = "crates/nucleus-spec/src/lib.rs"
 fn = "CredentialedEgressSpec::admitted_by"
 laws = ["Pa.Egress.1.L3"]
+
+[[decision.obligation]]
+law = "Pa.Egress.1.L3"
+lean = "crates/nucleus-cred-protocol/lean/Admission.lean"
+theorem = "admission_requires_whole_entry"
+statement = """{T : Type} [DecidableEq T]
+    (eqImpl : core.cmp.PartialEq T T)
+    (lawful : ∀ a b, eqImpl.eq a b = ok (decide (a = b)))
+    (entry : T) (ceiling : Slice T) :
+    extracted.admission.admitted_by eqImpl entry ceiling
+      ⦃ accepted => accepted = true → entry ∈ ceiling.val ⦄"""
+extracted = "crates/nucleus-cred-protocol/lean/generated/NucleusCredProtocol/Funs.lean"
+lean_def = "extracted.admission.admitted_by"
+parity = "crates/nucleus-spec/src/credentialed_egress_fixity_tests.rs"
+parity_test = "admission_matches_extracted_lean"
 
 [[decision]]
 id = "credentialed_egress_clamp"

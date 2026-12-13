@@ -24,8 +24,10 @@ over `extracted.headers.*` too, held by `header_rules_decide_as_before`.
 The parity tests compare the implementation each function had before the
 rewrite, kept test-only, with the production function on generated inputs.
 Each was driven red by mutating the extracted core (2026-11-18). They are
-Rust-to-Rust: they show the rewrite changed no decision. No theorem is
-stated over these definitions yet.
+Rust-to-Rust: they show the rewrite changed no decision. `ForgeWrite.lean` proves L5 over the extracted classifier. It and the Rust
+integration test check the same expected results for a POST to a forge and to an API.
+
+`Admission.lean` proves that acceptance implies membership in the ceiling if the supplied Rust equality instance implements whole-entry equality. The production wrapper uses derived equality. The Rust and Lean fixtures cover empty ceilings, later matches, changed headers and changed effect tables.
 
 ## What the extraction says about the code, and what it does not
 
@@ -81,5 +83,5 @@ Then `lake build` here (the library is a `@[default_target]`).
 * No CI job re-extracts and diffs this, so nothing yet fails when the Rust
   changes and this copy does not. Until one does, this is a snapshot of the
   code at the commit that last regenerated it.
-* No theorem. `ci/egress-decisions.toml` counts a decision as proved only
-  with a theorem over the extracted def and a Rust–Lean parity test.
+* The classifier still needs L1. The decision ledger counts a decision only
+  after all its laws have an extracted theorem and Rust–Lean parity evidence.

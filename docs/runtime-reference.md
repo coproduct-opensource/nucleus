@@ -16,6 +16,9 @@ covers wiring. Policy correctness and VM isolation need separate evidence.
 
 [Egress proofs](egress-as-olog.md) counts broker decisions with both a
 Lean theorem about the Aeneas-extracted code and a named Rust parity test.
+The first of ten decisions covers admission. With lawful equality, an
+accepted entry must belong to the supplied permission ceiling. The separate
+forge refusal theorem covers only part of the operation classifier.
 Run `cargo xtask egress-proofs --check` to compare the inventory with the
 [published count](../ci/egress-proofs.json). This check inspects the
 theorem statements and test names. Lean and Rust CI must still run them.
