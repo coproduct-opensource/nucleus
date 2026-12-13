@@ -107,4 +107,72 @@ private def first : Request := ⟨0, 1, 2, 3⟩
 #guard step [1, 2, 3] ⟨3, 4, 5, 1⟩ .acknowledged == ([1, 2, 3], false)
 #guard step [1, 2, 3] ⟨3, 4, 5, 6⟩ .acknowledged == ([4, 5, 6, 1, 2, 3], true)
 
+/- One publisher lifetime. Publication and the check/reserve/sign operation
+   are serialized. Only successful cutovers enter this trace. A shutdown
+   orders after any operation already granted. Clock and chain validation
+   are separate obligations. An overlap selects verification anchors only. -/
+structure Publisher where
+  generation : Nat
+  live : Bool
+  retireAt : Nat
+  used : List Id
+
+def anchorAllowed (s : Publisher) (issuer now : Nat) : Bool :=
+  s.live && decide (issuer = s.generation ∨
+    (issuer + 1 = s.generation ∧ now < s.retireAt))
+
+def issue (s : Publisher) (issuer : Nat) (r : Request) (d : Delivery) : List Id × Bool :=
+  if s.live = true ∧ issuer = s.generation then step s.used r d else (s.used, false)
+
+inductive Event where
+  | cutover (deadline : Nat)
+  | close
+  | request (issuer : Nat) (r : Request) (d : Delivery)
+
+def advance (s : Publisher) : Event → Publisher
+  | .cutover deadline => {s with generation := s.generation + 1, retireAt := deadline}
+  | .close => {s with live := false}
+  | .request issuer r d => {s with used := (issue s issuer r d).1}
+
+theorem current_grant (s : Publisher) (issuer : Nat) (r : Request) (d : Delivery)
+    (h : (issue s issuer r d).2 = true) :
+    s.live = true ∧ issuer = s.generation ∧ d = .acknowledged ∧
+      ∀ k ∈ r.keys, k ∉ s.used := by
+  unfold issue at h
+  split at h
+  · next valid =>
+      obtain ⟨ack, _, fresh⟩ := grant_fresh _ _ _ h
+      exact ⟨valid.1, valid.2, ack, fresh⟩
+  · contradiction
+
+theorem retired_stays_retired (s : Publisher) (issuer : Nat) (events : List Event)
+    (retired : s.live = false ∨ issuer < s.generation) (r : Request) (d : Delivery) :
+    issue (events.foldl advance s) issuer r d = ((events.foldl advance s).used, false) := by
+  induction events generalizing s with
+  | nil =>
+    rcases retired with closed | stale
+    · simp [issue, closed]
+    · simp [issue, Nat.ne_of_lt stale]
+  | cons e es ih =>
+    apply ih (advance s e)
+    cases e with
+    | close => exact Or.inl rfl
+    | request => exact retired
+    | cutover => exact retired.imp_right Nat.lt_succ_of_lt
+
+theorem verification_only (s : Publisher) (issuer now : Nat)
+    (accepted : anchorAllowed s issuer now = true) (old : issuer ≠ s.generation)
+    (events : List Event) (r : Request) (d : Delivery) :
+    now < s.retireAt ∧
+    issue (events.foldl advance s) issuer r d = ((events.foldl advance s).used, false) := by
+  simp [anchorAllowed, old] at accepted
+  exact ⟨accepted.2.2, retired_stays_retired s issuer events (Or.inr (by omega)) r d⟩
+
+private def overlap : Publisher := advance ⟨1, true, 0, []⟩ (.cutover 200)
+#guard anchorAllowed overlap 1 199
+#guard !anchorAllowed overlap 1 200
+#guard issue overlap 1 first .acknowledged == ([], false)
+#guard issue overlap 2 first .acknowledged == ([1, 2, 3], true)
+#guard issue (advance overlap .close) 2 first .acknowledged == ([], false)
+
 end CiSpec.SvidMigration.Registry
