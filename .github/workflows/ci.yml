@@ -633,7 +633,7 @@ jobs:
         id: declassify
         continue-on-error: true
         shell: bash
-        run: scripts/check-declassify-sink-scope-enforced.sh
+        run: cargo run -q --locked -p xtask -- declassify-sink-scope
       # C2 — the node records pod lineage on the LIVE path: boots the real
       # nucleus-node with the KVM-free local-driver, creates two sibling pods and
       # a child through the real signed POST /v1/pods, and asserts the listing

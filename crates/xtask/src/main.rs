@@ -48,6 +48,8 @@ enum Command {
     GuestKernelMirror(guest_kernel_mirror::Args),
     /// Verify the live C1 workload and command-line admission tests.
     C1InboundFences,
+    /// Check live and extracted declassification scope and one-shot consumption.
+    DeclassifySinkScope,
     /// Verify host broker journals after a real guest transaction on Linux/KVM.
     HostEvidenceLive {
         #[arg(long)]
@@ -668,6 +670,7 @@ mod clippy_ratchet_down;
 mod command_grammar;
 mod convergence;
 mod coverage_floor;
+mod declassify_sink_scope;
 mod econ_boundary;
 mod egress_census;
 mod escape_lane;
@@ -694,6 +697,7 @@ mod lockfiles;
 mod mediate;
 mod microvm_host_context;
 mod mutants_gate;
+mod named_tests;
 mod node_reference;
 mod pin_parity;
 mod pipefail;
@@ -722,6 +726,7 @@ fn main() -> Result<()> {
         Command::NodeReferenceManifest(args) => node_reference::run(&args),
         Command::ReleaseReferenceManifest(args) => release_reference::run(&args),
         Command::GuestKernelMirror(args) => guest_kernel_mirror::run(&args),
+        Command::DeclassifySinkScope => declassify_sink_scope::run(&repo_root()?),
         Command::C1InboundFences => c1_inbound_fences::run(&repo_root()?),
         Command::HostEvidenceLive { bin_dir, sudo } => {
             host_evidence_live::run(&repo_root()?, &bin_dir, sudo)

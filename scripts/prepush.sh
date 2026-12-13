@@ -161,9 +161,8 @@ if [ "$FULL" = 1 ] && printf '%s\n' "$changed" | grep -q '\.rs$'; then
         fi
     fi
     run "C1 inbound fences" cargo run -q --locked -p xtask -- c1-inbound-fences
-    for s in check-declassify-sink-scope-enforced check-declassify-value-bound; do
-        [ -x "scripts/$s.sh" ] && run "$s" bash "scripts/$s.sh"
-    done
+    run "Declassification sink scope" cargo run -q --locked -p xtask -- declassify-sink-scope
+    run "check-declassify-value-bound" bash scripts/check-declassify-value-bound.sh
     if [ -z "$(git status --porcelain)" ]; then run "check-gates-can-fail" bash scripts/check-gates-can-fail.sh
     else echo "  skip  check-gates-can-fail (needs a clean tree)"; fi
 fi

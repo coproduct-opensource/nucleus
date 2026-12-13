@@ -46,7 +46,7 @@ Detect changed crates <- prepush: affected
 Detect Changed Crates <- prepush: affected
 C1 inbound fences are enforced <- prepush: cargo run -q --locked -p xtask -- c1-inbound-fences
 Declassification is value-bound, single-use, and live <- prepush: check-declassify-value-bound
-Declassify sink scope is enforced <- prepush: check-declassify-sink-scope-enforced
+Declassify sink scope is enforced <- prepush: cargo run -q --locked -p xtask -- declassify-sink-scope
 test-helpers is not reachable from a shipping build <- prepush: check-test-helpers-not-in-production
 The node records pod lineage on the live path (C2) <- prepush: check-law-mechanisms
 Manifest Guards <- prepush: check-dep-ceiling
