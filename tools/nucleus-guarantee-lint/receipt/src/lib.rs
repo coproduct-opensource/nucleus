@@ -342,12 +342,13 @@ impl std::error::Error for ReceiptError {}
 mod tests {
     use super::*;
     use ed25519_dalek::SigningKey;
-    use rand_core::OsRng;
 
     // A FRESH key per test, generated in-test only. NO real/private key is ever
     // committed or read from disk in these unit tests (honesty / HARD STOP).
     fn test_key() -> SigningKey {
-        SigningKey::generate(&mut OsRng)
+        let mut seed = [0; 32];
+        getrandom::fill(&mut seed).expect("generate test signing key");
+        SigningKey::from_bytes(&seed)
     }
 
     fn clean_receipt(src: &str) -> Receipt {
