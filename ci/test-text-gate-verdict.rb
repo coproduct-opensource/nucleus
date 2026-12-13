@@ -78,3 +78,31 @@ check.call(skip.merge("SCOPE"=>"failure"), false)
 check.call(skip.merge("JOB"=>"failure"), false)
 check.call(skip.merge("JOB"=>"cancelled"), false)
 puts "30 combined Tests verdict cases passed"
+
+# Only an intentionally skipped producer on a draft can suppress a report.
+abort "Tests must report scope failures on drafts" unless jobs.fetch("test").fetch("if") == "always()"
+live = {
+  "declassify-sink-scope-enforced" => "declassify",
+  "cross-pod-lineage" => "lineage",
+  "c1-inbound-fences-enforced" => "c1",
+  "gates-can-fail" => "gates"
+}
+(live.keys + %w[owasp-gauntlet policy-kernel-parity]).each do |name|
+  job = jobs.fetch(name)
+  producer = live.key?(name) ? "live-path-gates" : "workspace-tests"
+  abort "wrong producer for #{name}" unless job.fetch("needs") == producer
+  abort "unsafe report condition for #{name}" unless job.fetch("if") ==
+    "always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.#{producer}.result != 'skipped')"
+  next unless live.key?(name)
+
+  step = job.fetch("steps").find { |candidate| candidate["name"] == "Report" }
+  env = step.fetch("env")
+  abort "wrong job binding for #{name}" unless env.fetch("JOB") == "${{ needs.live-path-gates.result }}"
+  abort "wrong output for #{name}" unless env.fetch("STEP") == "${{ needs.live-path-gates.outputs.#{live.fetch(name)} }}"
+  results = ["success", "failure", "skipped", "cancelled", "", "unknown"]
+  results.product(results).each do |result, output|
+    _, status = Open3.capture2e({"JOB"=>result, "STEP"=>output}, "bash", "-eo", "pipefail", "-c", step.fetch("run"))
+    abort "bad report #{name}/#{result}/#{output}" unless status.success? == (result == "success" && output == "success")
+  end
+end
+puts "6 draft conditions and 144 live-path verdict cases passed"

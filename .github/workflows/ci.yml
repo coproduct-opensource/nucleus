@@ -753,12 +753,15 @@ jobs:
             exit 1
           fi
 
+  # Only suppress reports for intentionally absent draft work. Tests still
+  # evaluates change detection on drafts. Every ready PR and merge group
+  # runs the reports, even when the upstream job failed or was cancelled.
   owasp-gauntlet:
     name: OWASP LLM Security Gauntlet
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: workspace-tests
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.workspace-tests.result != 'skipped')
     steps:
       - name: Report
         env:
@@ -773,7 +776,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: workspace-tests
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.workspace-tests.result != 'skipped')
     steps:
       - name: Report
         env:
@@ -790,15 +793,17 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: live-path-gates
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.live-path-gates.result != 'skipped')
     steps:
       - name: Report
         env:
           JOB: ${{ needs.live-path-gates.result }}
           STEP: ${{ needs.live-path-gates.outputs.declassify }}
         run: |
-          case "$JOB" in skipped) exit 0;; success) ;; *) echo "::error::live-path-gates job: $JOB"; exit 1;; esac
-          case "$STEP" in success|skipped) exit 0;; *) echo "::error::declassify sink scope: $STEP (see 'Live-path gates')"; exit 1;; esac
+          if [[ "$JOB" != success || "$STEP" != success ]]; then
+            echo "::error::live-path-gates job=$JOB step=$STEP"
+            exit 1
+          fi
 
   cross-pod-lineage:
     name: The node records pod lineage on the live path (C2)
@@ -807,15 +812,17 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: live-path-gates
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.live-path-gates.result != 'skipped')
     steps:
       - name: Report
         env:
           JOB: ${{ needs.live-path-gates.result }}
           STEP: ${{ needs.live-path-gates.outputs.lineage }}
         run: |
-          case "$JOB" in skipped) exit 0;; success) ;; *) echo "::error::live-path-gates job: $JOB"; exit 1;; esac
-          case "$STEP" in success|skipped) exit 0;; *) echo "::error::C2 lineage: $STEP (see 'Live-path gates')"; exit 1;; esac
+          if [[ "$JOB" != success || "$STEP" != success ]]; then
+            echo "::error::live-path-gates job=$JOB step=$STEP"
+            exit 1
+          fi
 
   c1-inbound-fences-enforced:
     name: C1 inbound fences are enforced
@@ -824,15 +831,17 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: live-path-gates
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.live-path-gates.result != 'skipped')
     steps:
       - name: Report
         env:
           JOB: ${{ needs.live-path-gates.result }}
           STEP: ${{ needs.live-path-gates.outputs.c1 }}
         run: |
-          case "$JOB" in skipped) exit 0;; success) ;; *) echo "::error::live-path-gates job: $JOB"; exit 1;; esac
-          case "$STEP" in success|skipped) exit 0;; *) echo "::error::C1 inbound fences: $STEP (see 'Live-path gates')"; exit 1;; esac
+          if [[ "$JOB" != success || "$STEP" != success ]]; then
+            echo "::error::live-path-gates job=$JOB step=$STEP"
+            exit 1
+          fi
 
   gates-can-fail:
     name: Gates must fail on their own subject
@@ -841,15 +850,17 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: live-path-gates
-    if: always()
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.live-path-gates.result != 'skipped')
     steps:
       - name: Report
         env:
           JOB: ${{ needs.live-path-gates.result }}
           STEP: ${{ needs.live-path-gates.outputs.gates }}
         run: |
-          case "$JOB" in skipped) exit 0;; success) ;; *) echo "::error::live-path-gates job: $JOB"; exit 1;; esac
-          case "$STEP" in success|skipped) exit 0;; *) echo "::error::gate of gates: $STEP (see 'Live-path gates')"; exit 1;; esac
+          if [[ "$JOB" != success || "$STEP" != success ]]; then
+            echo "::error::live-path-gates job=$JOB step=$STEP"
+            exit 1
+          fi
 
   clippy:
     name: Clippy
