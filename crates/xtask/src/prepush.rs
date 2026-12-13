@@ -14,15 +14,16 @@
 //! `CouldNotRun` is never a pass (ADR 0007 A): a missing `cargo-audit` is a red with the install
 //! command in it, not a skip. The run exits non-zero on any verdict that is not `Pass`.
 //!
-//! Each gate is a child process whose exit status is read directly — never through a pipe, so the
-//! status is the gate's own and not `tail`'s. The gates are independent and read-only on the
-//! tree, so they run in parallel; the wall clock is the slowest gate, not the sum.
+//! Child-process gates use the command's exit status directly. The gates are independent and
+//! read-only on the tree, so they run in parallel.
 
 use std::path::Path;
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
+
+mod verifier_sdk;
 
 /// The pinned cargo-audit, matching `.github/workflows/audit.yml` and the Fly runner image.
 const AUDIT_INSTALL: &str =
@@ -216,11 +217,21 @@ const GATES: &[Gate] = &[
     ("CI specification", |root| {
         xtask_gate(root, &["ci-spec", "check"])
     }),
+    (
+        "action-key census",
+        |root| match nucleus_action_key::census::check(root) {
+            Ok(_) => Verdict::Pass,
+            Err(error) => Verdict::Fail(format!("{error:#}")),
+        },
+    ),
     ("exemplar ratchet", exemplar_ratchet),
     ("cargo-audit (RUSTSEC)", cargo_audit),
     ("scorecard", |root| xtask_gate(root, &["scorecard"])),
     ("line ratchet --strict", |root| {
         xtask_gate(root, &["line-ratchet", "--strict"])
+    }),
+    ("workflow pipeline exit status", |root| {
+        xtask_gate(root, &["pipefail"])
     }),
     ("fmt (workspace Rustfmt)", fmt_gate),
     ("tests of affected crates", affected_tests),
@@ -249,25 +260,62 @@ fn affected_tests(root: &Path) -> Verdict {
         }
     };
     let names = String::from_utf8_lossy(&out.stdout).into_owned();
-    let mut cmd = Command::new("cargo");
-    cmd.args(["test", "--all-features", "--tests"]);
-    match out.status.code() {
+    let scope = match out.status.code() {
         Some(0) if names.trim().is_empty() => return Verdict::Pass,
-        Some(0) => {
-            for n in names.split_whitespace() {
-                cmd.args(["-p", n]);
-            }
-        }
-        Some(3) => {
-            cmd.arg("--workspace");
-        }
+        Some(0) => names
+            .split_whitespace()
+            .flat_map(|name| ["-p", name])
+            .collect(),
+        Some(3) => vec!["--workspace"],
         _ => {
             return Verdict::CouldNotRun(format!(
                 "scripts/affected-crates.sh {base} could not decide\n{}",
                 combined(&out)
             ));
         }
+    };
+    if scope.contains(&"--workspace") || scope.contains(&"nucleus-verifier-service") {
+        match verifier_sdk::reuse(root) {
+            Ok(true) => println!("prepush: reused pinned verifier SDK artifacts"),
+            Ok(false) => (),
+            Err(err) => eprintln!("prepush: could not reuse verifier SDK artifacts: {err}"),
+        }
     }
+    let mut probe = Command::new("cargo");
+    probe.args(["nextest", "--version"]);
+    let nextest_available = run_child(probe, root).is_ok_and(|output| output.status.success());
+    let mut cmd = Command::new("cargo");
+    let runner = if nextest_available {
+        let threads = std::env::var_os("RUST_TEST_THREADS").unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map_or(1, |count| count.get().min(4))
+                .to_string()
+                .into()
+        });
+        cmd.args([
+            "nextest",
+            "run",
+            "--profile",
+            "default",
+            "--retries",
+            "0",
+            "--no-tests=pass",
+            "--ignore-default-filter",
+            "--status-level",
+            "fail",
+            "--final-status-level",
+            "fail",
+            "--failure-output",
+            "final",
+            "--test-threads",
+        ])
+        .arg(threads);
+        "cargo nextest run"
+    } else {
+        cmd.arg("test");
+        "cargo test"
+    };
+    cmd.args(["--all-features", "--tests"]).args(scope);
     match run_child(cmd, root) {
         Ok(o) if o.status.success() => Verdict::Pass,
         Ok(o) => {
@@ -282,7 +330,7 @@ fn affected_tests(root: &Path) -> Verdict {
                 combined(&o)
             ))
         }
-        Err(e) => Verdict::CouldNotRun(format!("cannot run cargo test: {e}")),
+        Err(e) => Verdict::CouldNotRun(format!("cannot run {runner}: {e}")),
     }
 }
 
