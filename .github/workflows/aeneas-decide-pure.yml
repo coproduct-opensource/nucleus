@@ -89,7 +89,7 @@ jobs:
 
       # --- Rust nightly for Charon MIR extraction ---
       - name: Install Rust nightly for Charon
-        uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ env.CHARON_NIGHTLY }}
           components: rustc-dev,llvm-tools-preview,rust-src
@@ -182,30 +182,6 @@ jobs:
       # parameter named `exposure` shadowed the `exposure` namespace) and
       # nothing reported it. A failure here stops the job before the commit
       # step, so output Lean rejects cannot reach the bot branch.
-      - name: Install the pinned Lean toolchain
-        uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
-        env:
-          LEAN_NUM_THREADS: "4"
-        with:
-          lake-package-directory: crates/portcullis-core/lean
-          auto-config: "false"
-          build: "false"
-          test: "false"
-          lint: "false"
-          use-mathlib-cache: "false"
-          use-github-cache: "false"
-
-      - name: Fetch Mathlib artifacts with one recovery attempt
-        working-directory: crates/portcullis-core/lean
-        env:
-          MATHLIB_CACHE_GET_URL: https://cache.mathlib.org/mathlib4
-        shell: bash
-        run: |
-          if ! lake exe cache get; then
-            echo "::warning::Mathlib cache fetch failed. Retrying with the artifacts already on disk."
-            lake exe cache get
-          fi
-
       - name: Elaborate the fresh extraction (lake build PortcullisCoreDecide)
         uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1
         env:
@@ -216,7 +192,7 @@ jobs:
           build: "true"
           test: "false"
           lint: "false"
-          use-mathlib-cache: "false"
+          use-mathlib-cache: "true"
           use-github-cache: "false"
           build-args: PortcullisCoreDecide
 

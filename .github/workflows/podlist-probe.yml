@@ -50,7 +50,7 @@ jobs:
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
           HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha }}
         run: cargo run -q --locked -p ci-scope
-      - uses: dtolnay/rust-toolchain@683b588c487a69d01f6c6ddf40f036ff682cc2c8 # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         if: steps.relevance.outputs.relevant == 'true'
         with:
           toolchain: stable
@@ -68,6 +68,9 @@ jobs:
           test -e /dev/vhost-vsock || { echo "::error::no /dev/vhost-vsock"; exit 1; }
       - name: Build the host, guest and probe binaries (musl)
         if: steps.relevance.outputs.relevant == 'true'
+        env:
+          RUSTC_WRAPPER: ${{ steps.sccache.outputs.wrapper }}
+          CARGO_INCREMENTAL: '0'
         run: |
           sudo apt-get update -qq
           sudo apt-get install -y -qq musl-tools e2fsprogs

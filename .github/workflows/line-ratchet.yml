@@ -28,6 +28,12 @@ jobs:
     if: github.event_name == 'pull_request' || github.event_name == 'merge_group'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Restore Rust dependencies for the line ratchet
+        uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        with:
+          cache-shared-key: ci-spec
+          cache-save-if: "false"
+          cache-on-failure: false
       - name: Check line ratchet
         run: scripts/check-line-ratchet.sh --strict
 
@@ -43,6 +49,12 @@ jobs:
         with:
           token: ${{ secrets.GITHUB_TOKEN }}
 
+      - name: Restore Rust dependencies for the line ratchet
+        uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        with:
+          cache-shared-key: ci-spec
+          cache-save-if: "false"
+          cache-on-failure: false
       - name: Ratchet down
         run: |
           set -euo pipefail
