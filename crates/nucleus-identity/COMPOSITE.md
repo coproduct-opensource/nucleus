@@ -301,4 +301,39 @@ rollovers. Complete rollovers per second in that order were 21.464, 30.425,
 processes rose from 23.09 to 32.02 per second. Median per-process root
 rotation p50 fell from 15.864 to 8.339 ms. Both revisions used immediate
 two-phase durability. This single-host comparison measures sequential
-throughput. It leaves concurrent reader latency during self-signing open.
+throughput. The reader experiment below measures concurrent access.
+
+## Bundle reads during immediate root replacement
+
+Build the durable release example above. Add `--reader` to measure publication
+separately from leaf issuance and chain verification.
+
+```text
+/usr/bin/time -l target/release/examples/benchmark_composite_rotation --reader 250
+/usr/bin/time -l target/release/examples/benchmark_composite_rotation --durable --reader 250
+```
+
+One reader polls the public bundle from writer thread launch until it sees
+a new generation or observes writer completion. Each read must match the
+old or new DER bytes for its generation. After joining the writer, the
+reader requires exactly one generation advance and a different root. A
+sample with no reads fails the run. The writer times only the rotation.
+
+On 2026-12-13 UTC, macOS arm64 and Rust 1.96.1, eight fresh processes ran
+in order A B B A A B B A with five warmups and 250 measurements each.
+A used memory and B used a fresh durable registry. Each cell is the median
+of four process-level nearest-rank percentiles.
+
+| Measurement | A p50 | A p95 | B p50 | B p95 |
+| --- | ---: | ---: | ---: | ---: |
+| Slowest bundle read per rotation (ms) | 0.453 | 1.283 | 8.122 | 10.313 |
+| First read after joining the writer (ns) | 167 | 334 | 521 | 1,042 |
+| Writer rotation (ms) | 0.843 | 1.707 | 9.035 | 11.426 |
+
+The worst individual read took 3.529 ms in memory and 16.113 ms with
+durability. Maximum process RSS across runs reached 8,241,152 and
+9,453,568 bytes respectively, including warmup. The reader times include
+scheduling, lock acquisition and bundle copying. They cannot isolate
+lock wait or predict the latency of a typical request. The durable writer
+holds publication through reservation and signing to keep stale issuers
+from crossing the cutover.
