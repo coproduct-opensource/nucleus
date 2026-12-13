@@ -65,6 +65,12 @@ enum Command {
         #[arg(long)]
         sudo: bool,
     },
+    /// Check both operator and proxy lineage on isolated local-driver nodes.
+    CrossPodLocal {
+        /// Also require rejection of malformed lineage and cross-pod listings.
+        #[arg(long)]
+        self_test: bool,
+    },
     /// C2 on a real Firecracker boot: pods A (with child C) and sibling B on one node, each
     /// guest's vsock `POD_LIST` scoped to its own lineage. Linux/KVM only.
     CrossPodLive {
@@ -699,6 +705,7 @@ mod pin_parity;
 mod pipefail;
 mod plan_measurements;
 mod pnpm_lock_floors;
+mod pod_lineage;
 mod portability;
 mod prepush;
 mod proof_obligations;
@@ -732,6 +739,7 @@ fn main() -> Result<()> {
             sudo,
             host_evidence_live::Live::NodeStop,
         ),
+        Command::CrossPodLocal { self_test } => pod_lineage::run(&repo_root()?, self_test),
         Command::CrossPodLive {
             bin_dir,
             kernel,

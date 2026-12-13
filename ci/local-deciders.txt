@@ -48,7 +48,8 @@ C1 inbound fences are enforced <- prepush: cargo run -q --locked -p xtask -- c1-
 Declassification is value-bound, single-use, and live <- prepush: check-declassify-value-bound
 Declassify sink scope is enforced <- prepush: check-declassify-sink-scope-enforced
 test-helpers is not reachable from a shipping build <- prepush: check-test-helpers-not-in-production
-The node records pod lineage on the live path (C2) <- prepush: check-law-mechanisms
+# C2 uses the Linux local driver. Other hosts cannot seal the orchestrator key.
+The node records pod lineage on the live path (C2) <- prepush --full: cargo run -q --locked -p xtask -- cross-pod-local --self-test
 Manifest Guards <- prepush: check-dep-ceiling
 version ceiling + wasm closure <- prepush: check-wasm-closure
 Proof Count Ratchet <- prepush: check-kani-proof-count

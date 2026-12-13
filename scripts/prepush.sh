@@ -129,6 +129,11 @@ fi
 
 # ── full tier ─────────────────────────────────────────────────────────────
 if [ "$FULL" = 1 ]; then
+    if [ "$(uname -s)" = Linux ]; then
+        run "C2 operator and scoped lineage" cargo run -q --locked -p xtask -- cross-pod-local --self-test
+    else
+        echo "  skip  C2 requires Linux process isolation for the orchestrator identity"
+    fi
     # 53 s warm, minutes cold: real, and not worth a minute on every push. It reds when a crate
     # that was unanalysable starts compiling, which is how a one-line feature gate turned out to
     # restore clippy coverage over a whole crate (#2979).

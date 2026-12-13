@@ -528,6 +528,7 @@ pub const UNCOVERED_CEILING: usize = 3;
 /// subject. Listed so the accounting stays honest -- a gate that is neither probed, nor
 /// uncovered, nor here is UNACCOUNTED -- and so each falsifier's location is on the record.
 pub const SELF_FALSIFIED: &[&str] = &[
+    "xtask cross-pod-local      --self-test checks sibling disclosure, self-only views and wrong parents before both live C2 scenarios",
     // Needs a built Lean tier and its toolchain. The self-test compiles a sorry / native_decide /
     // axiom fixture under the tier's toolchain and requires each flagged (#3302).
     "xtask lean-axiom-audit      --self-test <tier> beside the `lean-axiom-audit --workflow` step, in that Lean proof job",

@@ -639,14 +639,7 @@ jobs:
       - name: The create API records lineage the listing serves; scoped listing excludes a sibling (C2)
         id: lineage
         continue-on-error: true
-        run: |
-          set -euo pipefail
-          cargo build -p nucleus-node --features local-driver -p nucleus-cli -p nucleus-tool-proxy
-          export NUCLEUS_NODE_BIN=target/debug/nucleus-node
-          export NUCLEUS_CLI_BIN=target/debug/nucleus
-          export NUCLEUS_TOOL_PROXY_BIN=target/debug/nucleus-tool-proxy
-          scripts/cross-pod-lineage-check.sh
-          scripts/cross-pod-scoped-check.sh
+        run: cargo run -q --locked -p xtask -- cross-pod-local --self-test
       # C1 ("cannot learn the secrets Nucleus holds on its behalf") is proven
       # over the seven inbound channels in Lean, but the RUNTIME must withhold
       # for that to hold on the live path. Test uid separation or explicit
