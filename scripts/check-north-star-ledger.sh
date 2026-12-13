@@ -157,6 +157,8 @@ while IFS= read -r row; do
     else
         if [[ ! -f "$f" ]]; then
             fail "$id: falsifier does not exist: $f"
+        elif [[ "$id" == C1 ]] && { [[ "$f" != crates/xtask/src/c1_inbound_fences.rs ]] || ! grep -Eq '^[[:space:]]*run: cargo run -q --locked -p xtask -- c1-inbound-fences$' .github/workflows/ci.yml; }; then
+            fail "$id: the C1 test inventory must run in CI"
         elif [[ "$f" == scripts/*.sh ]] && ! grep -rql "$f" .github/workflows/ 2>/dev/null; then
             fail "$id: falsifier $f is not invoked by any workflow"
         fi

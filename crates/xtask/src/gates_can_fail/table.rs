@@ -445,7 +445,7 @@ pub fn probes() -> Vec<Probe> {
             perturb: pert!(perturb_ledger_restore_false_row),
         },
         Probe {
-            family: script("check-c1-inbound-fences.sh", ""),
+            family: xtask("c1-inbound-fences"),
             target: "crates/nucleus-tool-proxy/src/workload.rs",
             desc: "the reserved-namespace fence D neutered",
             perturb: pert!(perturb_c1_inbound_fence),

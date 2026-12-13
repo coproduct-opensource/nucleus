@@ -46,6 +46,8 @@ enum Command {
     /// digest-checked stage into the release directory.
     #[command(subcommand)]
     GuestKernelMirror(guest_kernel_mirror::Args),
+    /// Verify the live C1 workload and command-line admission tests.
+    C1InboundFences,
     /// Verify host broker journals after a real guest transaction on Linux/KVM.
     HostEvidenceLive {
         #[arg(long)]
@@ -656,6 +658,7 @@ mod alg;
 mod allowlist_gates;
 mod assurance_required;
 mod bound;
+mod c1_inbound_fences;
 mod ci_ejections;
 mod ci_otel;
 mod ci_spec;
@@ -719,6 +722,7 @@ fn main() -> Result<()> {
         Command::NodeReferenceManifest(args) => node_reference::run(&args),
         Command::ReleaseReferenceManifest(args) => release_reference::run(&args),
         Command::GuestKernelMirror(args) => guest_kernel_mirror::run(&args),
+        Command::C1InboundFences => c1_inbound_fences::run(&repo_root()?),
         Command::HostEvidenceLive { bin_dir, sudo } => {
             host_evidence_live::run(&repo_root()?, &bin_dir, sudo)
         }
