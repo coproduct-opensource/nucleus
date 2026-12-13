@@ -1189,7 +1189,10 @@ mod tests {
     use tokio::io::{AsyncWriteExt, BufReader};
     use tokio_stream::StreamExt;
 
-    const KEY: &[u8] = b"test-broker-capability";
+    fn fresh_nonce() -> String {
+        uuid::Uuid::new_v4().to_string()
+    }
+
     const TOKEN: &str = "test-token-123";
     const MIB: usize = 1024 * 1024;
 
@@ -1282,6 +1285,7 @@ mod tests {
 
     /// One pod, as the listener would hold it.
     struct Pod {
+        broker_key: [u8; 32],
         host_policy: crate::host_decide::SharedPodPolicy,
         identity: PodIdentity,
         policy: PermissionLattice,
@@ -1310,6 +1314,9 @@ mod tests {
             }
             let dir = tempfile::tempdir().expect("tempdir");
             Self {
+                broker_key: ring::rand::generate(&ring::rand::SystemRandom::new())
+                    .expect("test broker key")
+                    .expose(),
                 host_policy: crate::host_decide::test_policy(PermissionLattice::permissive()),
                 identity: PodIdentity::observed_by_host("spiffe://nucleus/pod/stream"),
                 policy: PermissionLattice::permissive(),
@@ -1339,7 +1346,7 @@ mod tests {
                 identity: &self.identity,
                 policy: &self.policy,
                 credentials: &self.credentials,
-                broker_secret: Some(KEY),
+                broker_secret: Some(&self.broker_key),
                 upstreams: &self.upstreams,
                 ledger: &self.ledger,
                 egress: &self.egress,
@@ -1353,14 +1360,14 @@ mod tests {
         }
     }
 
-    fn open(target: &str, nonce: &str) -> StreamRequest {
+    fn open(target: &str) -> StreamRequest {
         StreamRequest {
             require_approval: false,
             approval_wait_seconds: 0,
             operation: "WebFetch".into(),
             target: target.into(),
             justification: "credentialed egress".into(),
-            nonce: nonce.into(),
+            nonce: fresh_nonce(),
             method: nucleus_cred_protocol::EgressMethod::Post,
             path: "/complete".into(),
             query: None,
@@ -1393,7 +1400,10 @@ mod tests {
     ) -> Heard {
         let open_line = format!(
             "{}\n",
-            nucleus_cred_protocol::frame::sign(KEY, &serde_json::to_string(req).expect("json"))
+            nucleus_cred_protocol::frame::sign(
+                &pod.broker_key,
+                &serde_json::to_string(req).expect("json")
+            )
         );
         let (client, server) = tokio::io::duplex(256 * 1024);
         let serving = pod.serving();
@@ -1454,9 +1464,9 @@ mod tests {
             .into_iter()
             .map(|entry| entry.with_call_charge(1_000_000))
             .collect();
-        let first = drive(&pod, &open("model-api", "paid"), b"request").await;
+        let first = drive(&pod, &open("model-api"), b"request").await;
         assert!(first.head.granted);
-        let second = drive(&pod, &open("model-api", "exhausted"), b"request").await;
+        let second = drive(&pod, &open("model-api"), b"request").await;
         assert!(!second.head.granted);
         assert!(second.head.reason.contains("budget exhausted"));
         assert_eq!(seen.lock().unwrap().len(), 1);
@@ -1477,7 +1487,7 @@ mod tests {
             .into_iter()
             .map(|entry| entry.with_metering(crate::upstreams::metering::Metering::live_rates()))
             .collect();
-        let refused = drive(&pod, &open("model-api", "short"), b"request").await;
+        let refused = drive(&pod, &open("model-api"), b"request").await;
         assert!(!refused.head.granted);
         assert!(
             refused.head.reason.contains("budget"),
@@ -1491,7 +1501,7 @@ mod tests {
         // Exactly one ceiling fits, and the call that runs is charged at most it.
         pod.policy.budget.max_cost_usd = rust_decimal::Decimal::new(245_766, 6);
         pod.host_policy = crate::host_decide::test_policy(pod.policy.clone());
-        let ran = drive(&pod, &open("model-api", "fits"), b"request").await;
+        let ran = drive(&pod, &open("model-api"), b"request").await;
         assert!(ran.head.granted, "{}", ran.head.reason);
         assert_eq!(seen.lock().unwrap().len(), 1);
     }
@@ -1518,7 +1528,7 @@ mod tests {
                 portcullis::kernel::Kernel::new(pod.policy.clone()),
                 evidence,
             );
-            let heard = drive(&pod, &open("model-api", "observed"), b"request").await;
+            let heard = drive(&pod, &open("model-api"), b"request").await;
             assert!(heard.head.granted);
             assert_eq!(heard.end.unwrap().complete, !truncated);
             let record: outcome::SignedOutcome = serde_json::from_str(
@@ -1591,7 +1601,7 @@ mod tests {
                 std::future::pending().await
             })
         });
-        let request = open("model-api", "cancelled");
+        let request = open("model-api");
         let mut serving = Box::pin(drive(&pod, &request, b"request"));
         tokio::select! {
             _ = &mut serving => panic!("upstream must remain pending"),
@@ -1791,7 +1801,7 @@ mod tests {
                 })
             })
         });
-        let heard = drive(&pod, &open("model-api", "reader-gone"), b"request").await;
+        let heard = drive(&pod, &open("model-api"), b"request").await;
         assert!(heard.head.granted);
         assert!(!heard.end.unwrap().complete);
     }
@@ -1805,7 +1815,7 @@ mod tests {
             panic!("policy update interrupted");
         }));
         assert!(fault.is_err());
-        let heard = drive(&pod, &open("model-api", "after-fault"), b"request").await;
+        let heard = drive(&pod, &open("model-api"), b"request").await;
         assert!(!heard.head.granted);
         assert_eq!(heard.head.reason, "host policy unavailable");
         assert!(heard.body.is_empty());
@@ -1824,7 +1834,7 @@ mod tests {
     async fn a_mebibyte_request_streams_up_and_an_sse_reply_streams_back() {
         let (base, seen) = upstream().await;
         let pod = Pod::new(&base, 1 << 30, StreamLimits::DEFAULT);
-        let heard = drive(&pod, &open("model-api", "n-1"), &mebibyte()).await;
+        let heard = drive(&pod, &open("model-api"), &mebibyte()).await;
 
         assert!(heard.head.granted, "{:?}", heard.head);
         // The guest never sent an Observe frame. The broker owns this fact.
@@ -1894,7 +1904,7 @@ mod tests {
         let ceiling = 200 * 1024;
         let pod = Pod::new(&base, ceiling, StreamLimits::DEFAULT);
         pod.egress.sample_eval_refusals();
-        let heard = drive(&pod, &open("model-api", "n-1"), &mebibyte()).await;
+        let heard = drive(&pod, &open("model-api"), &mebibyte()).await;
 
         assert!(!heard.head.granted);
         assert!(
@@ -1932,7 +1942,7 @@ mod tests {
             .obligations
             .insert(portcullis::Operation::WebFetch);
         pod.host_policy = crate::host_decide::test_policy(pod.policy.clone());
-        let req = open("model-api", "request-approval");
+        let req = open("model-api");
         let body = mebibyte();
         let refused = drive(&pod, &req, &body).await;
         assert!(!refused.head.granted);
@@ -1970,28 +1980,18 @@ mod tests {
         // Same OPEN metadata with an altered late payload byte cannot use it.
         let mut changed = body.clone();
         *changed.last_mut().unwrap() ^= 1;
-        assert!(
-            !drive(&pod, &open("model-api", "changed-payload"), &changed)
-                .await
-                .head
-                .granted
-        );
-        let mut content_type = open("model-api", "changed-media");
+        assert!(!drive(&pod, &open("model-api"), &changed).await.head.granted);
+        let mut content_type = open("model-api");
         content_type.content_type = "text/plain".into();
         assert!(!drive(&pod, &content_type, &body).await.head.granted);
-        let mut path = open("model-api", "changed-path");
+        let mut path = open("model-api");
         path.path = "/different".into();
         assert!(!drive(&pod, &path, &body).await.head.granted);
         assert!(seen.lock().unwrap().is_empty());
-        let granted = drive(&pod, &open("model-api", "approved"), &body).await;
+        let granted = drive(&pod, &open("model-api"), &body).await;
         assert!(granted.head.granted, "{:?}", granted.head);
         assert_eq!(seen.lock().unwrap().len(), 1);
-        assert!(
-            !drive(&pod, &open("model-api", "reused-approval"), &body)
-                .await
-                .head
-                .granted
-        );
+        assert!(!drive(&pod, &open("model-api"), &body).await.head.granted);
         assert_eq!(seen.lock().unwrap().len(), 1);
         assert_eq!(
             pod.host_policy
@@ -2015,7 +2015,7 @@ mod tests {
             .obligations
             .insert(portcullis::Operation::WebFetch);
         pod.host_policy = crate::host_decide::test_policy(pod.policy.clone());
-        let req = open("model-api", "approval-request");
+        let req = open("model-api");
         assert!(!drive(&pod, &req, b"{}").await.head.granted);
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -2051,12 +2051,7 @@ mod tests {
             crate::broker_perform::handle_perform(&buffered, &ctx, now, |c| caller(c)).await;
         assert!(reply.granted, "{reply:?}");
         assert_eq!(seen.lock().unwrap().len(), 1);
-        assert!(
-            !drive(&pod, &open("model-api", "streamed-again"), b"{}")
-                .await
-                .head
-                .granted
-        );
+        assert!(!drive(&pod, &open("model-api"), b"{}").await.head.granted);
         assert_eq!(seen.lock().unwrap().len(), 1);
     }
 
@@ -2072,7 +2067,7 @@ mod tests {
             invoked.fetch_add(1, Ordering::SeqCst);
             caller(call)
         });
-        let mut req = open("model-api", "late-taint");
+        let mut req = open("model-api");
         req.operation = "GitCommit".into();
         // More than the duplex capacity: completing this upload requires the
         // host to read it, so the assertion cannot pass just from no scheduling.
@@ -2093,7 +2088,7 @@ mod tests {
         for scenario in ["budget", "taint", "network"] {
             let (base, seen) = upstream().await;
             let mut pod = Pod::new(&base, 1 << 30, StreamLimits::DEFAULT);
-            let mut req = open("model-api", "denied");
+            let mut req = open("model-api");
             let mut host_policy = pod.policy.clone();
             match scenario {
                 "budget" => host_policy.budget.max_cost_usd = rust_decimal::Decimal::ZERO,
@@ -2135,7 +2130,7 @@ mod tests {
             StreamLimits::DEFAULT,
             &["model-api", "not-configured"],
         );
-        let heard = drive(&pod, &open("not-configured", "n-1"), b"{}").await;
+        let heard = drive(&pod, &open("not-configured"), b"{}").await;
         assert!(!heard.head.granted);
         assert_eq!(heard.head.reason, "not permitted");
         assert!(
@@ -2144,7 +2139,7 @@ mod tests {
         );
 
         // Non-vacuity: the configured name on the same pod is served.
-        let heard = drive(&pod, &open("model-api", "n-2"), b"{}").await;
+        let heard = drive(&pod, &open("model-api"), b"{}").await;
         assert!(heard.head.granted, "{:?}", heard.head);
     }
 
@@ -2153,13 +2148,9 @@ mod tests {
     async fn a_replayed_open_frame_is_refused() {
         let (base, seen) = upstream().await;
         let pod = Pod::new(&base, 1 << 30, StreamLimits::DEFAULT);
-        assert!(
-            drive(&pod, &open("model-api", "once"), b"{}")
-                .await
-                .head
-                .granted
-        );
-        let again = drive(&pod, &open("model-api", "once"), b"{}").await;
+        let request = open("model-api");
+        assert!(drive(&pod, &request, b"{}").await.head.granted);
+        let again = drive(&pod, &request, b"{}").await;
         assert!(!again.head.granted);
         assert_eq!(again.head.reason, "stream nonce already used");
         assert_eq!(seen.lock().expect("log").len(), 1);
@@ -2173,7 +2164,7 @@ mod tests {
         let limits =
             StreamLimits::new(256 * 1024, DEFAULT_MAX_STREAM_RESPONSE_BYTES).expect("limits");
         let pod = Pod::new(&base, 1 << 30, limits);
-        let heard = drive(&pod, &open("model-api", "n-1"), &mebibyte()).await;
+        let heard = drive(&pod, &open("model-api"), &mebibyte()).await;
         assert!(!heard.head.granted);
         assert!(
             heard
@@ -2194,7 +2185,7 @@ mod tests {
         let (base, _seen) = upstream().await;
         let limits = StreamLimits::new(DEFAULT_MAX_STREAM_REQUEST_BYTES, 10).expect("limits");
         let pod = Pod::new(&base, 1 << 30, limits);
-        let heard = drive(&pod, &open("model-api", "n-1"), b"{}").await;
+        let heard = drive(&pod, &open("model-api"), b"{}").await;
         assert!(heard.head.granted);
         assert_eq!(heard.body.len(), 10);
         let end = heard.end.expect("an end");
@@ -2219,12 +2210,17 @@ mod tests {
     #[test]
     fn a_full_nonce_memory_refuses() {
         let nonces = StreamNonces::new();
-        for i in 0..STREAM_NONCE_CAPACITY {
-            assert_eq!(nonces.claim(&format!("n{i}"), 0), NonceClaim::Fresh);
+        let first = fresh_nonce();
+        assert_eq!(nonces.claim(&first, 0), NonceClaim::Fresh);
+        for _ in 1..STREAM_NONCE_CAPACITY {
+            assert_eq!(nonces.claim(&fresh_nonce(), 0), NonceClaim::Fresh);
         }
-        assert_eq!(nonces.claim("one-more", 0), NonceClaim::Full);
-        assert_eq!(nonces.claim("n0", 0), NonceClaim::Seen);
+        assert_eq!(nonces.claim(&fresh_nonce(), 0), NonceClaim::Full);
+        assert_eq!(nonces.claim(&first, 0), NonceClaim::Seen);
         // Past the TTL the memory empties and the nonce is fresh again.
-        assert_eq!(nonces.claim("n0", STREAM_NONCE_TTL_SECS), NonceClaim::Fresh);
+        assert_eq!(
+            nonces.claim(&first, STREAM_NONCE_TTL_SECS),
+            NonceClaim::Fresh
+        );
     }
 }

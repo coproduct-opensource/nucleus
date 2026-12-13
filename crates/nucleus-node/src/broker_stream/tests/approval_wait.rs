@@ -77,7 +77,7 @@ async fn original_stream_waits_for_operator_and_resumes_exactly_once() {
         } else {
             gated(&base)
         };
-        let mut request = open("model-api", "paused");
+        let mut request = open("model-api");
         request.approval_wait_seconds = 10;
         request.require_approval = guest_required;
         let body = mebibyte();
@@ -123,7 +123,7 @@ async fn original_stream_waits_for_operator_and_resumes_exactly_once() {
 async fn operator_can_grant_after_credential_authorization_expires() {
     let (base, seen) = upstream().await;
     let pod = gated(&base);
-    let mut request = open("model-api", "slow-operator");
+    let mut request = open("model-api");
     request.approval_wait_seconds = 120;
     let control = async {
         let id = pending(&pod).await;
@@ -149,7 +149,7 @@ async fn operator_can_grant_after_credential_authorization_expires() {
 async fn approval_wait_times_out_without_dispatch_or_erasing_the_review() {
     let (base, seen) = upstream().await;
     let pod = gated(&base);
-    let mut request = open("model-api", "timeout");
+    let mut request = open("model-api");
     request.approval_wait_seconds = 1;
     let heard = tokio::time::timeout(Duration::from_secs(5), drive(&pod, &request, b"pending"))
         .await
@@ -172,11 +172,14 @@ async fn broker_disconnect_and_revocation_cancel_pending_streams_without_dispatc
     for revoke in [false, true] {
         let (base, seen) = upstream().await;
         let pod = gated(&base);
-        let mut request = open("model-api", "disconnect");
+        let mut request = open("model-api");
         request.approval_wait_seconds = 120;
         let line = format!(
             "{}\n",
-            nucleus_cred_protocol::frame::sign(KEY, &serde_json::to_string(&request).unwrap())
+            nucleus_cred_protocol::frame::sign(
+                &pod.broker_key,
+                &serde_json::to_string(&request).unwrap()
+            )
         );
         let (mut guest, host) = tokio::io::duplex(16 * 1024);
         let serving = pod.serving();
@@ -213,7 +216,7 @@ async fn wait_option_preserves_non_approval_refusal_reasons() {
     let mut pod = Pod::new(&base, 1 << 30, StreamLimits::DEFAULT);
     pod.policy.budget.max_cost_usd = rust_decimal::Decimal::ZERO;
     pod.host_policy = crate::host_decide::test_policy(pod.policy.clone());
-    let mut request = open("model-api", "exhausted");
+    let mut request = open("model-api");
     request.approval_wait_seconds = 120;
     let heard = drive(&pod, &request, b"budget exhausted").await;
     assert!(!heard.head.granted);
