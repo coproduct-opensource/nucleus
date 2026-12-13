@@ -279,7 +279,7 @@ impl Index {
                     out.extend(self.pkgs.iter().map(|(_, d)| format!("{d}/")));
                 }
             }
-            for cap in regex!(r"xtask -- ([a-z][a-z-]*)").captures_iter(line) {
+            for cap in super::wiring::XTASK_COMMAND.captures_iter(line) {
                 out.extend(self.xtask_inputs(&cap[1]));
             }
         }
@@ -593,6 +593,9 @@ mod tests {
     #[test]
     fn c1_tracks_all_three_test_targets_and_their_dependencies() -> Result<()> {
         let index = Index::new(&crate::repo_root()?)?;
+        assert!(
+            super::super::wiring::xtask_domain(&crate::repo_root()?).contains("c1-inbound-fences")
+        );
         let inputs = index.xtask_inputs("c1-inbound-fences");
         for pkg in ["nucleus-tool-proxy", "nucleus-node", "nucleus-ifc-kernel"] {
             assert!(inputs.contains(&format!("crates/{pkg}/")));
