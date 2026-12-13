@@ -624,3 +624,76 @@ pub async fn get_attestation(
         .map(Json)
         .map_err(|e| ApiError::Internal(format!("exporting {}: {e}", format.name())))
 }
+
+/// #3317. A caller's index is its only permitted owner index. Compare the
+/// real route guard against this table without using owns() or job.owner().
+#[test]
+fn every_job_state_hides_non_owners() {
+    use crate::auth::{UNAUTHENTICATED_SUB, job_principals};
+    let subjects = [
+        "spiffe://prod.example.com/ns/agents/sa/coder",
+        "spiffe://prod.example.com/ns/agents/sa/coder2",
+        "spiffe://prod.example.com/ns/agents/sa/reviewer",
+    ];
+    let callers = job_principals(&subjects);
+    let owners = [
+        subjects[0],
+        subjects[1],
+        subjects[2],
+        UNAUTHENTICATED_SUB,
+        "spiffe://other.example.com/ns/agents/sa/coder",
+        "spiffe://prod.example.com/ns/agents/sa/Coder",
+        "",
+    ];
+    let time = chrono::DateTime::UNIX_EPOCH;
+    let outcome = JobOutcome {
+        bundle: serde_json::from_reader(
+            std::fs::File::open("../../sdks/verifier-js/demo-fixtures/bundle.basic.json").unwrap(),
+        )
+        .unwrap(),
+        delivered: true,
+    };
+    let mut allowed = 0;
+    let mut hidden = 0;
+    for (i, owner) in owners.iter().enumerate() {
+        let owner = owner.to_string();
+        let states = [
+            JobState::Queued {
+                submitted_at: time,
+                owner: owner.clone(),
+            },
+            JobState::Running {
+                started_at: time,
+                session_root: subjects[0].into(),
+                owner: owner.clone(),
+            },
+            JobState::Completed {
+                started_at: time,
+                completed_at: time,
+                outcome: Box::new(outcome.clone()),
+                owner: owner.clone(),
+            },
+            JobState::Failed {
+                started_at: None,
+                failed_at: time,
+                reason: "fixture".into(),
+                owner,
+            },
+        ];
+        for job in states {
+            for (j, caller) in callers.iter().enumerate() {
+                let verdict = require_owner(caller, &job);
+                if i == j {
+                    verdict.expect("recorded owner");
+                    allowed += 1;
+                } else {
+                    let error = verdict.expect_err("foreign job");
+                    assert!(matches!(error, ApiError::NotFound));
+                    assert_eq!(error.into_response().status(), StatusCode::NOT_FOUND);
+                    hidden += 1;
+                }
+            }
+        }
+    }
+    assert_eq!((allowed, hidden), (16, 96));
+}
