@@ -10,8 +10,20 @@ use ed25519_dalek::{Signer, SigningKey};
 
 const SKEW: Duration = Duration::from_secs(30);
 
+fn fresh_key() -> [u8; 32] {
+    use ring::rand::SecureRandom;
+    let mut bytes = [0; 32];
+    ring::rand::SystemRandom::new().fill(&mut bytes).unwrap();
+    bytes
+}
+
+// Reuse a value explicitly only when the test compares the same request.
+fn fresh_nonce() -> String {
+    uuid::Uuid::new_v4().to_string()
+}
+
 fn approver() -> SigningKey {
-    SigningKey::from_bytes(&[7; 32])
+    SigningKey::from_bytes(&fresh_key())
 }
 
 fn verifier_for(key: &SigningKey) -> auth::ApprovalVerifier {
@@ -94,11 +106,12 @@ fn test_nonce_cache_rejects_replay() {
     let expiry = 2000;
 
     // First use should succeed
-    assert!(cache.check_and_insert("nonce-1", expiry, now));
+    let nonce = fresh_nonce();
+    assert!(cache.check_and_insert(&nonce, expiry, now));
     // Replay should fail
-    assert!(!cache.check_and_insert("nonce-1", expiry, now));
+    assert!(!cache.check_and_insert(&nonce, expiry, now));
     // Different nonce should succeed
-    assert!(cache.check_and_insert("nonce-2", expiry, now));
+    assert!(cache.check_and_insert(&fresh_nonce(), expiry, now));
 }
 
 #[test]
@@ -107,12 +120,13 @@ fn test_nonce_cache_expires_old_entries() {
     let now = 1000;
     let expiry = 1500;
 
-    assert!(cache.check_and_insert("nonce-old", expiry, now));
+    let nonce = fresh_nonce();
+    assert!(cache.check_and_insert(&nonce, expiry, now));
 
     // Time passes, entry expires
     let later = 2000;
     // Old nonce was cleaned up, so this should succeed
-    assert!(cache.check_and_insert("nonce-old", 3000, later));
+    assert!(cache.check_and_insert(&nonce, 3000, later));
 }
 
 #[test]
@@ -120,7 +134,7 @@ fn test_approval_registry_consume() {
     let registry = ApprovalRegistry::default();
 
     // Approve 2 uses, signed for real.
-    let body = approve_body("read /etc/passwd", 2, None, "n-consume");
+    let body = approve_body("read /etc/passwd", 2, None, &fresh_nonce());
     registry.approve(mint(&approver(), &body).unwrap());
 
     // Should consume successfully twice
@@ -329,7 +343,7 @@ fn approval_bundle_requires_pinned_trusted_key_not_header_self_trust() {
 /// No signature headers at all: nothing mints, whatever the body says.
 #[test]
 fn a_request_without_a_signature_mints_nothing() {
-    let body = approve_body("run_bash", 1, None, "n-unsigned");
+    let body = approve_body("run_bash", 1, None, &fresh_nonce());
     let err = mint_with(
         &HeaderMap::new(),
         &body,
@@ -347,8 +361,9 @@ fn a_request_without_a_signature_mints_nothing() {
 #[test]
 fn a_tampered_body_mints_nothing() {
     let key = approver();
-    let signed = approve_body("read_files", 1, None, "n-tamper");
-    let tampered = approve_body("run_bash", 1, None, "n-tamper");
+    let nonce = fresh_nonce();
+    let signed = approve_body("read_files", 1, None, &nonce);
+    let tampered = approve_body("run_bash", 1, None, &nonce);
     let err = mint_with(
         &ed25519_headers(&key, &signed),
         &tampered,
@@ -366,8 +381,8 @@ fn a_tampered_body_mints_nothing() {
 #[test]
 fn a_signature_from_another_key_mints_nothing() {
     let configured = approver();
-    let stranger = SigningKey::from_bytes(&[9; 32]);
-    let body = approve_body("run_bash", 1, None, "n-stranger");
+    let stranger = approver();
+    let body = approve_body("run_bash", 1, None, &fresh_nonce());
     let err = mint_with(
         &ed25519_headers(&stranger, &body),
         &body,
@@ -388,10 +403,11 @@ fn a_signature_from_another_key_mints_nothing() {
 fn an_unsigned_request_burns_no_nonce() {
     let key = approver();
     let nonces = ApprovalNonceCache::default();
-    let body = approve_body("run_bash", 1, None, "n-shared");
+    let nonce = fresh_nonce();
+    let body = approve_body("run_bash", 1, None, &nonce);
 
     assert!(mint_with(&HeaderMap::new(), &body, &key, &nonces).is_err());
-    let forged = approve_body("run_bash", 5, None, "n-shared");
+    let forged = approve_body("run_bash", 5, None, &nonce);
     assert!(mint_with(&ed25519_headers(&key, &body), &forged, &key, &nonces).is_err());
 
     let _minted = mint_with(&ed25519_headers(&key, &body), &body, &key, &nonces)
@@ -402,7 +418,7 @@ fn an_unsigned_request_burns_no_nonce() {
 fn a_replayed_nonce_mints_nothing() {
     let key = approver();
     let nonces = ApprovalNonceCache::default();
-    let body = approve_body("run_bash", 1, None, "n-replay");
+    let body = approve_body("run_bash", 1, None, &fresh_nonce());
     let headers = ed25519_headers(&key, &body);
 
     let _minted = mint_with(&headers, &body, &key, &nonces).expect("first use mints");
@@ -419,12 +435,13 @@ fn a_short_lived_approval_keeps_its_nonce_for_the_signature_window() {
     let key = approver();
     let nonces = ApprovalNonceCache::default();
     let now = now_unix();
-    let body = approve_body("run_bash", 1, Some(now + 1), "n-short");
+    let nonce = fresh_nonce();
+    let body = approve_body("run_bash", 1, Some(now + 1), &nonce);
     let _minted = mint_with(&ed25519_headers(&key, &body), &body, &key, &nonces).expect("mints");
 
     let later = now + SKEW.as_secs();
     assert!(
-        !nonces.check_and_insert("n-short", later + 1, later),
+        !nonces.check_and_insert(&nonce, later + 1, later),
         "the nonce must outlive the approval while the signature is still acceptable"
     );
 }
@@ -433,11 +450,12 @@ fn a_short_lived_approval_keeps_its_nonce_for_the_signature_window() {
 fn zero_count_is_refused() {
     let key = approver();
     let nonces = ApprovalNonceCache::default();
-    let body = approve_body("run_bash", 0, None, "n-zero");
+    let nonce = fresh_nonce();
+    let body = approve_body("run_bash", 0, None, &nonce);
     let err = mint_with(&ed25519_headers(&key, &body), &body, &key, &nonces).unwrap_err();
     assert!(err.to_string().contains("at least 1"), "got {err}");
     assert!(
-        nonces.check_and_insert("n-zero", now_unix() + 60, now_unix()),
+        nonces.check_and_insert(&nonce, now_unix() + 60, now_unix()),
         "a refused count burns no nonce"
     );
 }
@@ -446,7 +464,7 @@ fn zero_count_is_refused() {
 fn expiry_is_clamped_to_ttl() {
     let key = approver();
     let now = now_unix();
-    let far = approve_body("run_bash", 1, Some(now + 86_400), "n-far");
+    let far = approve_body("run_bash", 1, Some(now + 86_400), &fresh_nonce());
     let v = mint(&key, &far).unwrap();
     assert!(
         v.expires_at_unix <= now_unix() + MAX_APPROVAL_TTL_SECS
@@ -455,11 +473,11 @@ fn expiry_is_clamped_to_ttl() {
         v.expires_at_unix
     );
 
-    let unset = approve_body("run_bash", 1, None, "n-unset");
+    let unset = approve_body("run_bash", 1, None, &fresh_nonce());
     let v = mint(&key, &unset).unwrap();
     assert!(v.expires_at_unix >= now + MAX_APPROVAL_TTL_SECS);
 
-    let past = approve_body("run_bash", 1, Some(now - 10), "n-past");
+    let past = approve_body("run_bash", 1, Some(now - 10), &fresh_nonce());
     let err = mint(&key, &past).unwrap_err();
     assert!(err.to_string().contains("in the past"), "got {err}");
 }
@@ -472,22 +490,24 @@ fn expiry_is_clamped_to_ttl() {
 /// `hmac_signs_only_where_no_keys_are_configured` pinned that it did).
 #[test]
 fn an_hmac_signed_approval_is_refused() {
-    let shared = b"approval-secret-for-tests-only-32b";
-    let body = approve_body("run_bash", 1, None, "n-hmac");
-    let headers = signed_headers(|m| auth::sign_message(shared, m), &body);
+    let key = approver();
+    let shared = fresh_key();
+    let nonce = fresh_nonce();
+    let body = approve_body("run_bash", 1, None, &nonce);
+    let headers = signed_headers(|m| auth::sign_message(&shared, m), &body);
     let nonces = ApprovalNonceCache::default();
 
-    let err = mint_with(&headers, &body, &approver(), &nonces).unwrap_err();
+    let err = mint_with(&headers, &body, &key, &nonces).unwrap_err();
     assert!(
         matches!(err, ApiError::Auth(AuthError::InvalidSignature)),
         "got {err:?}"
     );
     assert!(
-        nonces.check_and_insert("n-hmac", now_unix() + 60, now_unix()),
+        nonces.check_and_insert(&nonce, now_unix() + 60, now_unix()),
         "a refused HMAC approval burns no nonce"
     );
     let registry = ApprovalRegistry::default();
-    if let Ok(v) = mint_with(&headers, &body, &approver(), &ApprovalNonceCache::default()) {
+    if let Ok(v) = mint_with(&headers, &body, &key, &ApprovalNonceCache::default()) {
         registry.approve(v);
     }
     assert!(!registry.is_granted("run_bash"));
@@ -508,7 +528,7 @@ fn an_svid_without_a_signature_grants_nothing() {
         );
     }
     let registry = ApprovalRegistry::default();
-    let body = approve_body("run_bash", 1, None, "n-svid");
+    let body = approve_body("run_bash", 1, None, &fresh_nonce());
     if let Ok(v) = mint_with(
         &HeaderMap::new(),
         &body,
@@ -733,16 +753,17 @@ fn a_lapsed_grant_does_not_cap_a_fresh_one() {
     let op = "write repo/src/lib.rs";
 
     let lapsed_at = now_unix() + 1;
-    let body = approve_body(op, 1, Some(lapsed_at), "n-lapsed");
-    registry.approve(mint(&approver(), &body).unwrap());
+    let key = approver();
+    let body = approve_body(op, 1, Some(lapsed_at), &fresh_nonce());
+    registry.approve(mint(&key, &body).unwrap());
     // Wait on the clock, not the registry: asking the registry would purge
     // the lapsed entry and hide the defect.
     while now_unix() <= lapsed_at {
         std::thread::sleep(Duration::from_millis(100));
     }
 
-    let body = approve_body(op, 1, Some(now_unix() + 60), "n-fresh");
-    registry.approve(mint(&approver(), &body).unwrap());
+    let body = approve_body(op, 1, Some(now_unix() + 60), &fresh_nonce());
+    registry.approve(mint(&key, &body).unwrap());
 
     assert!(
         registry.is_granted(op),
