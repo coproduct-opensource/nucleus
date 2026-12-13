@@ -42,4 +42,5 @@
 # The changed-crate scope detector now checks the complete diff.
 # 2026-12-11: 40 -> 39. The hosted ARM64 smoke test replaces the legacy
 # bare-metal boot job and drops its unguarded pipeline.
-UNGUARDED=39
+# 2026-12-13: 39 -> 38. Lean now reads CI model inputs directly.
+UNGUARDED=38

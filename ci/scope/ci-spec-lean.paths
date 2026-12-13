@@ -3,6 +3,7 @@
 .github/workflows/ci-spec-lean-noop.yml
 ci/scope/ci-spec-lean.paths
 ci/lean/**
+ci/CheckProofSources.lean
 crates/ci-scope/**
 crates/ci-spec/**
 crates/xtask/src/ci_spec.rs
