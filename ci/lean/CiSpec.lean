@@ -7,3 +7,4 @@ import CiSpec.Queue
 import CiSpec.Capacity
 import CiSpec.Golden
 import CiSpec.SvidMigration
+import CiSpec.SvidRegistry
