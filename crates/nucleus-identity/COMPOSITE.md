@@ -72,3 +72,28 @@ against Rust, including wrong message and wrong context controls. Its DER
 CSR SHA-256 is `58c76f99973fa7e0db68822e2b08d3a155af37933a63de98ebfc70e18565b937`.
 This fixture does not repeat the external PKIX check. Independent review
 and composite TLS interoperability remain separate release requirements.
+
+## Local performance baseline
+
+Build and run the benchmark using the same profile for each comparison.
+
+```text
+cargo build --locked -p nucleus-identity --features experimental-composite-svid --example benchmark_composite_rotation
+/usr/bin/time -l target/debug/examples/benchmark_composite_rotation
+```
+
+In a macOS arm64 debug run on 2026-12-13 UTC, 50 full immediate rotations
+after five warmups produced these nearest-rank measurements.
+
+| Operation | p50 | p95 |
+| --- | ---: | ---: |
+| Root replacement | 16.74 ms | 32.49 ms |
+| Leaf issuance including CSR verification | 15.40 ms | 46.12 ms |
+| Chain verification | 23.52 ms | 23.75 ms |
+| Complete iteration | 94.15 ms | 120.63 ms |
+| Leaf DER | 7,835 bytes | 7,835 bytes |
+
+The single-threaded run completed 10.25 iterations per measured second.
+Maximum process RSS including warmup was 9,273,344 bytes. This is an
+in-process diagnostic with concurrent local tests. Release builds, remote
+distribution and TLS handshakes need their own measurements.

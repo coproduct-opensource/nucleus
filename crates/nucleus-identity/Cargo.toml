@@ -115,3 +115,7 @@ workspace = true
 [[example]]
 name = "check_composite_components"
 required-features = ["experimental-composite-svid"]
+
+[[example]]
+name = "benchmark_composite_rotation"
+required-features = ["experimental-composite-svid"]
