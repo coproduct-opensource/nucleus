@@ -18,7 +18,7 @@ pub(crate) struct Harness {
     source_target: bool,
 }
 
-#[derive(Default)]
+#[derive(Default, Debug, PartialEq, Eq)]
 struct Proofs(Vec<String>, Vec<String>);
 
 impl<'ast> Visit<'ast> for Proofs {
@@ -66,7 +66,47 @@ fn rust_files(path: &Path, files: &mut Vec<std::path::PathBuf>) -> Result<()> {
     Ok(())
 }
 
+fn parse_source(file: &Path) -> Result<Proofs> {
+    let source = std::fs::read_to_string(file).with_context(|| file.display().to_string())?;
+    let ast = syn::parse_file(&source).with_context(|| format!("parsing {}", file.display()))?;
+    let mut proofs = Proofs::default();
+    proofs.visit_file(&ast);
+    Ok(proofs)
+}
+
+// Keep syntax trees local to each worker. Join in input order so a parse
+// failure cannot turn into a partial inventory or race another diagnostic.
+fn parse_sources(files: &[std::path::PathBuf], workers: usize) -> Result<Vec<Proofs>> {
+    if workers <= 1 || files.len() < 8 {
+        return files.iter().map(|file| parse_source(file)).collect();
+    }
+    std::thread::scope(|scope| {
+        let mut jobs = Vec::new();
+        for batch in files.chunks(files.len().div_ceil(workers)) {
+            jobs.push(
+                std::thread::Builder::new()
+                    .stack_size(8 * 1024 * 1024)
+                    .spawn_scoped(scope, move || {
+                        batch
+                            .iter()
+                            .map(|f| parse_source(f))
+                            .collect::<Result<Vec<_>>>()
+                    })?,
+            );
+        }
+        let mut results = Vec::with_capacity(files.len());
+        for job in jobs {
+            results.extend(
+                job.join()
+                    .map_err(|_| anyhow::anyhow!("Kani inventory worker panicked"))??,
+            );
+        }
+        Ok(results)
+    })
+}
+
 pub(crate) fn sources(root: &Path) -> Result<Vec<Harness>> {
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
     let mut harnesses = Vec::new();
     let mut linked_sources = BTreeSet::new();
     for entry in std::fs::read_dir(root.join("crates"))? {
@@ -82,12 +122,9 @@ pub(crate) fn sources(root: &Path) -> Result<Vec<Harness>> {
         for directory in ["src", "tests", "proofs", "examples", "benches"] {
             let mut files = Vec::new();
             rust_files(&path.join(directory), &mut files)?;
-            for file in files {
-                let source = std::fs::read_to_string(&file)?;
-                let ast = syn::parse_file(&source)
-                    .with_context(|| format!("parsing {}", file.display()))?;
-                let mut proofs = Proofs::default();
-                proofs.visit_file(&ast);
+            let parsed = parse_sources(&files, workers)?;
+            anyhow::ensure!(parsed.len() == files.len(), "incomplete Kani inventory");
+            for (file, proofs) in files.into_iter().zip(parsed) {
                 if directory == "src" {
                     for linked in &proofs.1 {
                         let linked = file.parent().context("source has no parent")?.join(linked);
@@ -316,6 +353,34 @@ pub fn check(root: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn parallel_inventory_preserves_links_order_and_parse_errors() -> Result<()> {
+        let tmp = tempfile::tempdir()?;
+        let files: Vec<_> = (0..11)
+            .map(|i| tmp.path().join(format!("{i}.rs")))
+            .collect();
+        for (i, file) in files.iter().enumerate() {
+            std::fs::write(
+                file,
+                format!("#[path=\"{i}.rs\"] mod other; #[kani::proof] fn p{i}() {{}}"),
+            )?;
+        }
+        let serial = parse_sources(&files, 1)?;
+        assert_eq!(serial.len(), files.len());
+        assert_eq!(serial[10].0, ["p10"]);
+        assert_eq!(serial[10].1, ["10.rs"]);
+        for workers in 2..=4 {
+            assert_eq!(parse_sources(&files, workers)?, serial);
+        }
+        for i in [10, 3] {
+            std::fs::write(&files[i], "fn broken(")?;
+            let error = parse_sources(&files, 1).unwrap_err().to_string();
+            assert!(error.contains(&files[i].display().to_string()));
+            assert_eq!(parse_sources(&files, 4).unwrap_err().to_string(), error);
+        }
+        Ok(())
+    }
 
     #[test]
     fn source_parser_ignores_strings_and_comments() {
