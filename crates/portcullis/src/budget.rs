@@ -262,6 +262,34 @@ impl BudgetLattice {
     }
 }
 
+// Vary the three limits and three spent counters independently. A meet can
+// put a counter above its limit, so those values belong in the law samples.
+portcullis_core::lattice_laws!(
+    budget_order_laws,
+    BudgetLattice,
+    (0..64_u8)
+        .map(|fields| {
+            let dollars = |bit| {
+                if fields & bit == 0 {
+                    Decimal::ZERO
+                } else {
+                    Decimal::new(125, 2)
+                }
+            };
+            let tokens = |bit| if fields & bit == 0 { 0 } else { u64::MAX };
+            BudgetLattice {
+                max_cost_usd: dollars(1),
+                consumed_usd: dollars(2),
+                max_input_tokens: tokens(4),
+                max_output_tokens: tokens(8),
+                consumed_input_tokens: tokens(16),
+                consumed_output_tokens: tokens(32),
+            }
+        })
+        .collect(),
+    [lattice]
+);
+
 #[cfg(test)]
 mod tests {
     use super::*;

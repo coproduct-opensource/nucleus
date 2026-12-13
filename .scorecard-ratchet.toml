@@ -136,7 +136,8 @@ population_floor = 211
 # Exhaustive truth-order checks cover all four Verdict values and their bounds.
 # Progress and isolation suites bring measured coverage to 169 of 278 obligations.
 # Authority distributivity and the label product cover 171 of 278 obligations.
-floor_bp = 6151
+# Budget lattice tests over all six fields bring coverage to 180 of 278.
+floor_bp = 6474
 floor_set = "measurement"
 population_floor = 278
 
