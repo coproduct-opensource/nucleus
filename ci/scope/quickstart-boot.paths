@@ -16,6 +16,7 @@ crates/ci-scope/**
 .github/actions/musl-compiler-cache/action.yml
 Cargo.lock
 rust-toolchain.toml
+.cargo/**
 
 # The host and guest the boot job builds and boots.
 crates/nucleus-cli/**

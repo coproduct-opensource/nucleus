@@ -118,17 +118,12 @@ jobs:
       - name: Determine Dylint scope
         id: relevance
         env:
-          EVENT: ${{ github.event_name }}
+          EVENT: ${{ github.event_name == 'pull_request' && 'pull_request' || 'unscoped' }}
           BASE: ${{ github.event.pull_request.base.sha }}
           HEAD: ${{ github.event.pull_request.head.sha }}
           SCOPE_PATHS: ci/scope/dylint.paths
-        run: |
-          if [ "$EVENT" = pull_request ]; then
-            cargo run -q --locked -p ci-scope
-          else
-            echo "relevant=true" >> "$GITHUB_OUTPUT"
-          fi
-
+        # Only pull requests are scoped. Merge groups always run the full gate.
+        run: cargo run -q --frozen --manifest-path crates/ci-scope/offline/Cargo.toml
 
       # The toolchain is a LOCKSTEP TRIPLE with clippy_utils and dylint_linting;
       # rust-toolchain.toml inside each lint crate pins it. `rustc-dev` and

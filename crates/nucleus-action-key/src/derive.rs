@@ -214,7 +214,12 @@ fn decided_read_set(
     }
     let launcher_inputs: &[&str] = match step.run.as_deref().map(str::trim) {
         Some("cargo run -q --locked -p ci-scope") => &["crates/ci-scope/Cargo.toml"],
-        Some("bash scripts/run-ci-scope.sh") => &["scripts/run-ci-scope.sh"],
+        Some("cargo run -q --frozen --manifest-path crates/ci-scope/offline/Cargo.toml") => &[
+            "crates/ci-scope/offline/Cargo.toml",
+            "crates/ci-scope/offline/Cargo.lock",
+            "rust-toolchain.toml",
+            ".cargo/config.toml",
+        ],
         _ => return Ok(None),
     };
     let Some(Ok(scope)) = model.scope_lists.get(path) else {

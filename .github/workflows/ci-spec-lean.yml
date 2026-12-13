@@ -46,7 +46,7 @@ jobs:
           EVENT: ${{ github.event_name == 'push' && 'merge_group' || github.event_name }}
           BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
           HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.event.after }}
-        run: bash scripts/run-ci-scope.sh
+        run: cargo run -q --frozen --manifest-path crates/ci-scope/offline/Cargo.toml
 
       # Reuse the previous run's Lake output. Lake decides freshness by content-hash
       # traces, not mtimes, so an older .lake is sound: what changed rebuilds, the
