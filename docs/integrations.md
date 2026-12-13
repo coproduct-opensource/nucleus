@@ -96,7 +96,7 @@ Nucleus (what)                    agentsh (how)
 | 3. Syscall enforcement | `agentsh` | `bash -c` indirection, symlink races, raw socket access |
 | 4. VM isolation | Agent Sandbox / Firecracker | Kernel-level containment |
 
-Layer 3 (agentsh) closes the `bash -c` bypass documented in [Known Gaps](../README.md#known-gaps) -- the command-level check Nucleus acknowledges as incomplete is enforced at the syscall level by agentsh.
+Layer 3 (agentsh) closes the `bash -c` bypass documented in [Known Gaps](runtime-reference.md#known-gaps) -- the command-level check Nucleus acknowledges as incomplete is enforced at the syscall level by agentsh.
 
 ## Tailscale + SPIFFE
 
