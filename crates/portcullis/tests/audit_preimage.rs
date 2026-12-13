@@ -13,7 +13,7 @@
 //! differently, every field reaches the hash, and the framing is injective.
 //!
 //! The dylint pass `debug_format_in_preimage` keeps the `format!` from coming
-//! back (`scripts/check-preimage-dylint.sh`); these keep the replacement
+//! back (`cargo xtask dylint-gate preimage`); these keep the replacement
 //! honest. Neither alone is enough — the pass cannot tell a stable encoding
 //! from an unstable one, and a test cannot see the next author's new sink.
 

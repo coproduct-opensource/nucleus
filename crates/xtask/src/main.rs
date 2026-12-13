@@ -35,6 +35,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Run a Dylint gate, or verify its positive control in a disposable checkout.
+    DylintGate {
+        pass: dylint_gate::Pass,
+        #[arg(long)]
+        self_test: bool,
+    },
     /// Write a node reference manifest (expected boot and IMA measurements)
     /// from build outputs, for `nucleus-node-evidence` appraisal.
     NodeReferenceManifest(Box<node_reference::Args>),
@@ -665,6 +671,7 @@ mod clippy_ratchet_down;
 mod command_grammar;
 mod convergence;
 mod coverage_floor;
+mod dylint_gate;
 mod econ_boundary;
 mod egress_census;
 mod escape_lane;
@@ -716,6 +723,7 @@ mod workspace_members;
 
 fn main() -> Result<()> {
     match Cli::parse().command {
+        Command::DylintGate { pass, self_test } => dylint_gate::run(&repo_root()?, pass, self_test),
         Command::NodeReferenceManifest(args) => node_reference::run(&args),
         Command::ReleaseReferenceManifest(args) => release_reference::run(&args),
         Command::GuestKernelMirror(args) => guest_kernel_mirror::run(&args),

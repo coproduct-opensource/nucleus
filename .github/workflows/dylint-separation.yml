@@ -43,7 +43,7 @@ name: Dylint (mediation + CB4A separation + identity isolation)
 # signal, and the gate deliberately does not count them (a higher-order call is a
 # call-graph observation, not an unmediated sink).
 #
-# The gate lives in scripts/check-mediation-dylint.sh (one source of truth), and
+# The gate lives in crates/xtask/src/dylint_gate.rs (one source of truth), and
 # its `--self-test` proves reds-on-revert on the pinned toolchain every run.
 
 on:
@@ -59,13 +59,10 @@ on:
       - "tools/nucleus-egress-lint/**"
       - "tools/nucleus-observed-lint/**"
       - ".observed-ratchet.toml"
-      - "scripts/check-observed-dylint.sh"
       - "tools/nucleus-rest-pattern-lint/**"
-      - "scripts/check-rest-pattern-dylint.sh"
       - "tools/nucleus-preimage-lint/**"
-      - "scripts/check-preimage-dylint.sh"
       - ".github/workflows/dylint-separation.yml"
-      - "scripts/check-mediation-dylint.sh"
+      - "crates/xtask/src/dylint_gate.rs"
       - "ci/scope/dylint.paths"
       - "Cargo.toml"
       - "Cargo.lock"
@@ -261,10 +258,10 @@ jobs:
         if: steps.relevance.outputs.relevant == 'true'
         env:
           DYLINT_LIBRARY_PATH: ${{ github.workspace }}/tools/nucleus-mediation-lint/target/debug
-        run: scripts/check-mediation-dylint.sh --self-test
+        run: cargo run -q --locked -p xtask -- dylint-gate mediation --self-test
 
       # ZERO unmediated-I/O findings over the mediated set, ENFORCED. `cargo
-      # dylint` exits 0 even when the `Warn` pass reports, so the script counts
+      # dylint` exits 0 even when the `Warn` pass reports, so the gate counts
       # the findings rather than trusting exit status, and guards the
       # compile-failure false-green. Closure/unresolved-call reports are printed
       # but NOT counted (advisory).
@@ -272,7 +269,7 @@ jobs:
         if: steps.relevance.outputs.relevant == 'true'
         env:
           DYLINT_LIBRARY_PATH: ${{ github.workspace }}/tools/nucleus-mediation-lint/target/debug
-        run: scripts/check-mediation-dylint.sh
+        run: cargo run -q --locked -p xtask -- dylint-gate mediation
 
       # ── workload_identity_isolation (enforced at zero) ──────────────────
       - name: Build the pass
@@ -469,13 +466,13 @@ jobs:
         if: steps.relevance.outputs.relevant == 'true'
         env:
           DYLINT_LIBRARY_PATH: ${{ github.workspace }}/tools/nucleus-observed-lint/target/debug
-        run: scripts/check-observed-dylint.sh --self-test
+        run: cargo run -q --locked -p xtask -- dylint-gate observed --self-test
 
       - name: Unobserved ingest is at or under the ceiling
         if: steps.relevance.outputs.relevant == 'true'
         env:
           DYLINT_LIBRARY_PATH: ${{ github.workspace }}/tools/nucleus-observed-lint/target/debug
-        run: scripts/check-observed-dylint.sh
+        run: cargo run -q --locked -p xtask -- dylint-gate observed
 
       # ── rest_pattern_on_policy_path (ADR 0007 E-1) ──────────────────────
       #
@@ -511,13 +508,13 @@ jobs:
         if: steps.relevance.outputs.relevant == 'true'
         env:
           DYLINT_LIBRARY_PATH: ${{ github.workspace }}/tools/nucleus-rest-pattern-lint/target/debug
-        run: scripts/check-rest-pattern-dylint.sh --self-test
+        run: cargo run -q --locked -p xtask -- dylint-gate rest-pattern --self-test
 
       - name: No `..` in a record pattern on a policy path
         if: steps.relevance.outputs.relevant == 'true'
         env:
           DYLINT_LIBRARY_PATH: ${{ github.workspace }}/tools/nucleus-rest-pattern-lint/target/debug
-        run: scripts/check-rest-pattern-dylint.sh
+        run: cargo run -q --locked -p xtask -- dylint-gate rest-pattern
 
       # ── debug_format_in_preimage (ADR 0007 F-1) ─────────────────────────
       #
@@ -532,7 +529,7 @@ jobs:
       # Gates at ZERO. Both sites now build their preimage from an exhaustive
       # match over an explicit encoding, absorbed tagged and length-prefixed.
       #
-      # The gate lives in scripts/check-preimage-dylint.sh (one source of
+      # The gate lives in crates/xtask/src/dylint_gate.rs (one source of
       # truth). On an all-zero gate the self-test is not a nicety: it is the
       # only thing separating "clean" from "the pass never loaded", so it runs
       # first, every time.
@@ -558,10 +555,10 @@ jobs:
         if: steps.relevance.outputs.relevant == 'true'
         env:
           DYLINT_LIBRARY_PATH: ${{ github.workspace }}/tools/nucleus-preimage-lint/target/debug
-        run: scripts/check-preimage-dylint.sh --self-test
+        run: cargo run -q --locked -p xtask -- dylint-gate preimage --self-test
 
       - name: No formatted value reaches a digest or signature preimage
         if: steps.relevance.outputs.relevant == 'true'
         env:
           DYLINT_LIBRARY_PATH: ${{ github.workspace }}/tools/nucleus-preimage-lint/target/debug
-        run: scripts/check-preimage-dylint.sh
+        run: cargo run -q --locked -p xtask -- dylint-gate preimage

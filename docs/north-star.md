@@ -646,7 +646,7 @@ What each status means, and what it deliberately does not:
   match arm (#2241). (b) *The effect boundary is enforced, not advisory:* the
   `mediated` dylint pass runs enforcing-at-zero over the sealed effect home
   `portcullis-effects` — counted by report count, not exit status, with a
-  reds-on-revert self-test (`scripts/check-mediation-dylint.sh`, #2244). (c)
+  reds-on-revert self-test (`cargo xtask dylint-gate mediation`, #2244). (c)
   *The transport/egress surface now has a unified, gated inventory:*
   `docs/architecture/mediated-set.md` enumerates every outbound channel against
   the closed `EgressChannel` enum, and `documented_inventory_equals_the_enum`

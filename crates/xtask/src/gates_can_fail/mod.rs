@@ -61,7 +61,7 @@ mod inputs;
 mod lifecycle_tests;
 mod main_red;
 mod perturb;
-mod restore;
+pub(crate) mod restore;
 mod selftest;
 use restore::Restore;
 pub mod table;
