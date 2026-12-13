@@ -1047,7 +1047,7 @@ impl PodAuthority {
     ///
     /// # Errors
     /// As [`Self::new`].
-    #[cfg(test)]
+    #[cfg(all(test, feature = "local-driver"))]
     pub fn from_args(args: &crate::Args) -> Result<Self, String> {
         Self::new(
             &args.authority,
