@@ -106,6 +106,8 @@ impl Publisher {
                 &domain,
                 validity,
                 super::History::Durable(Arc::new(registry)),
+                super::SigningKey::generate()?,
+                None,
             )?,
             validity,
         )
@@ -113,7 +115,7 @@ impl Publisher {
 
     fn from_root(root: Root, validity: Validity) -> Result<Self, Error> {
         let (tx, _) = watch::channel(Arc::new(Generation {
-            number: root.issuer.history.next_generation(None)?,
+            number: root.number,
             clock: Arc::new(AtomicI64::new(validity.start)),
             start: validity.start,
             end: validity.end,
@@ -151,29 +153,33 @@ impl Publisher {
         {
             return Err(Error::Profile);
         }
-        let root = Root::with_history(
-            &self.root.domain,
-            Validity::new(now, new_end)?,
-            self.root.issuer.history.clone(),
-        )?;
-        let current = Arc::new(root.anchor());
-        super::distinct(&current.key, &old.current.key)?;
+        let validity = Validity::new(now, new_end)?;
+        let key = super::SigningKey::generate()?;
+        super::distinct(&key.public_key(), &old.current.key)?;
         // A reader must not advance time on the old generation between
         // checking the cutover and installing its successor. As in issuance,
         // take the channel lock before reserving in the registry.
         let mut result = Ok(());
         self.tx.send_if_modified(|slot| {
-            let reservation = old
-                .observe(now)
-                .and_then(|()| root.issuer.history.next_generation(Some(old.number)));
-            let number = match reservation {
-                Ok(number) => number,
+            let reservation = old.observe(now).and_then(|()| {
+                Root::with_history(
+                    &self.root.domain,
+                    validity,
+                    self.root.issuer.history.clone(),
+                    key,
+                    Some(old.number),
+                )
+            });
+            let root = match reservation {
+                Ok(root) => root,
                 Err(error) => {
                     // Keep the observed time but do not announce a generation.
                     result = Err(error);
                     return false;
                 }
             };
+            let number = root.number;
+            let current = Arc::new(root.anchor());
             self.root = root;
             *slot = Arc::new(Generation {
                 clock: Arc::clone(&old.clock),
@@ -286,7 +292,14 @@ mod tests {
         let mut publisher = Publisher::with_registry(registry, Validity::new(10, 900)?)?;
         let reader = publisher.subscribe();
         // Simulate a durable commit whose acknowledgment never arrived.
-        assert_eq!(publisher.root.issuer.history.next_generation(Some(1))?, 2);
+        assert_eq!(
+            publisher
+                .root
+                .issuer
+                .history
+                .reserve_root(&super::super::SigningKey::generate()?.public_key(), Some(1))?,
+            2
+        );
         for now in [100, 110] {
             assert!(matches!(
                 publisher.rotate(now, now, 1000),

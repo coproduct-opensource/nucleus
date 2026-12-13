@@ -196,17 +196,28 @@ enum History {
 }
 
 impl History {
-    fn next_generation(&self, previous: Option<u64>) -> Result<u64, Error> {
+    fn reserve_root(&self, key: &PublicKey, previous: Option<u64>) -> Result<u64, Error> {
         match self {
-            Self::Memory(_) => previous.unwrap_or(0).checked_add(1).ok_or(Error::Profile),
+            Self::Memory(_) => {
+                let next = previous.unwrap_or(0).checked_add(1).ok_or(Error::Profile)?;
+                self.reserve(key)?;
+                Ok(next)
+            }
             #[cfg(all(unix, feature = "experimental-durable-svid"))]
-            Self::Durable(registry) => registry.next_generation(previous),
+            Self::Durable(registry) => {
+                let (pq, ec) = Self::fingerprints(key);
+                registry.reserve_root(pq, ec, previous)
+            }
         }
     }
 
-    fn reserve(&self, key: &PublicKey) -> Result<(), Error> {
+    fn fingerprints(key: &PublicKey) -> ([u8; 64], [u8; 64]) {
         let pq: [u8; 64] = Sha512::digest(key.pq.encode()).into();
         let ec: [u8; 64] = Sha512::digest(key.ec.to_sec1_point(false).as_bytes()).into();
+        (pq, ec)
+    }
+    fn reserve(&self, key: &PublicKey) -> Result<(), Error> {
+        let (pq, ec) = Self::fingerprints(key);
         let memory = match self {
             Self::Memory(memory) => memory,
             #[cfg(all(unix, feature = "experimental-durable-svid"))]
@@ -239,9 +250,7 @@ impl Issuer {
     ) -> Result<Vec<u8>, Error> {
         self.validity.encloses(validity)?;
         let issuer = self.key.public_key();
-        if !matches!(role, Role::Root(_)) {
-            distinct(&issuer, subject)?;
-        }
+        distinct(&issuer, subject)?;
         let serial = self.serial.checked_add(1).ok_or(Error::Profile)?;
         let info = Profile {
             role,
@@ -259,6 +268,7 @@ impl Issuer {
 }
 
 pub struct Root {
+    number: u64,
     domain: String,
     issuer: Issuer,
     cert: Vec<u8>,
@@ -280,18 +290,42 @@ pub struct Anchor {
 
 impl Root {
     pub fn generate(domain: &str, validity: Validity) -> Result<Self, Error> {
-        Self::with_history(domain, validity, History::Memory(Arc::default()))
+        Self::with_history(
+            domain,
+            validity,
+            History::Memory(Arc::default()),
+            SigningKey::generate()?,
+            None,
+        )
     }
-    fn with_history(domain: &str, validity: Validity, history: History) -> Result<Self, Error> {
+    fn with_history(
+        domain: &str,
+        validity: Validity,
+        history: History,
+        key: SigningKey,
+        previous: Option<u64>,
+    ) -> Result<Self, Error> {
         Identity::node(domain).map_err(|_| Error::Profile)?;
-        let mut issuer = Issuer {
+        let subject = key.public_key();
+        let info = Profile {
+            role: Role::Root(domain),
+            serial: 1,
+            validity,
+            subject: &subject,
+            issuer: &subject,
+        }
+        .tbs()?;
+        // Never sign before the pair and generation have committed together.
+        let number = history.reserve_root(&subject, previous)?;
+        let cert = signed(&info, &key.sign(&info, b"")?);
+        let issuer = Issuer {
             history,
-            key: SigningKey::generate()?,
-            serial: 0,
+            key,
+            serial: 1,
             validity,
         };
-        let cert = issuer.issue(Role::Root(domain), &issuer.key.public_key(), validity)?;
         Ok(Self {
+            number,
             domain: domain.into(),
             issuer,
             cert,

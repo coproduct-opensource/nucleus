@@ -113,8 +113,14 @@ impl SigningRegistry {
 
     // Reserve before announcing a new anchor. A lost commit reply may leave
     // a gap, but the same registry must never issue that number again.
-    pub(super) fn next_generation(&self, previous: Option<u64>) -> Result<u64, Error> {
+    pub(super) fn reserve_root(
+        &self,
+        pq: [u8; 64],
+        ec: [u8; 64],
+        previous: Option<u64>,
+    ) -> Result<u64, Error> {
         let tx = transaction(&self.db)?;
+        Self::insert_pair(&tx, pq, ec)?;
         let next = {
             let mut generations = storage(tx.open_table(GENERATION))?;
             let last = storage(generations.get("last"))?
@@ -133,6 +139,11 @@ impl SigningRegistry {
 
     pub(super) fn reserve(&self, pq: [u8; 64], ec: [u8; 64]) -> Result<(), Error> {
         let tx = transaction(&self.db)?;
+        Self::insert_pair(&tx, pq, ec)?;
+        storage(tx.commit())
+    }
+
+    fn insert_pair(tx: &redb::WriteTransaction, pq: [u8; 64], ec: [u8; 64]) -> Result<(), Error> {
         {
             let mut used = storage(tx.open_table(USED))?;
             for key in [pq, ec] {
@@ -142,7 +153,7 @@ impl SigningRegistry {
                 }
             }
         }
-        storage(tx.commit())
+        Ok(())
     }
 }
 
@@ -296,6 +307,38 @@ mod tests {
     }
 
     #[test]
+    fn only_one_root_can_claim_the_next_generation() -> Result<(), Error> {
+        let tmp = storage(tempfile::tempdir())?;
+        let path = tmp.path().join("history");
+        let r = SigningRegistry::initialize(&path, DOMAIN)?;
+        let pin = r.id();
+        assert_eq!(r.reserve_root([1; 64], [2; 64], None)?, 1);
+        let barrier = std::sync::Barrier::new(2);
+        let (a, b) = std::thread::scope(|scope| {
+            let a = scope.spawn(|| {
+                barrier.wait();
+                r.reserve_root([3; 64], [4; 64], Some(1))
+            });
+            barrier.wait();
+            let b = r.reserve_root([5; 64], [6; 64], Some(1));
+            (a.join(), b)
+        });
+        let (winner, loser) = match (a, b) {
+            (Ok(Ok(2)), Err(Error::Registry)) => (3, 5),
+            (Ok(Err(Error::Registry)), Ok(2)) => (5, 3),
+            _ => return Err(Error::Registry),
+        };
+        drop(r);
+        let r = SigningRegistry::open(&path, DOMAIN, pin)?;
+        assert!(matches!(
+            r.reserve_root([loser; 64], [winner + 1; 64], Some(2)),
+            Err(Error::ReusedComponent)
+        ));
+        assert_eq!(r.reserve_root([loser; 64], [loser + 1; 64], Some(2))?, 3);
+        Ok(())
+    }
+
+    #[test]
     fn generations_survive_rotation_and_restart() -> Result<(), Error> {
         let tmp = storage(tempfile::tempdir())?;
         let path = tmp.path().join("history");
@@ -344,13 +387,24 @@ mod tests {
         let path = tmp.path().join("history");
         let r = SigningRegistry::initialize(&path, DOMAIN)?;
         let pin = r.id();
-        assert_eq!(r.next_generation(None)?, 1);
-        assert!(matches!(r.next_generation(Some(0)), Err(Error::Registry)));
-        assert_eq!(r.next_generation(Some(1))?, 2);
+        assert_eq!(r.reserve_root([1; 64], [2; 64], None)?, 1);
+        assert!(matches!(
+            r.reserve_root([3; 64], [4; 64], Some(0)),
+            Err(Error::Registry)
+        ));
+        assert!(matches!(
+            r.reserve_root([3; 64], [2; 64], Some(1)),
+            Err(Error::ReusedComponent)
+        ));
+        assert_eq!(r.reserve_root([3; 64], [4; 64], Some(1))?, 2);
         let tx = transaction(&r.db)?;
         storage(storage(tx.open_table(GENERATION))?.insert("last", u64::MAX))?;
         storage(tx.commit())?;
-        assert!(matches!(r.next_generation(None), Err(Error::Registry)));
+        assert!(matches!(
+            r.reserve_root([5; 64], [6; 64], None),
+            Err(Error::Registry)
+        ));
+        r.reserve([5; 64], [6; 64])?;
         let tx = transaction(&r.db)?;
         storage(storage(tx.open_table(GENERATION))?.remove("last"))?;
         storage(tx.commit())?;
@@ -369,8 +423,7 @@ mod tests {
             // Exit after commit without running Drop or issuing a certificate.
             let pin = storage(storage(hex::decode(encoded))?.try_into())?;
             let r = SigningRegistry::open(Path::new("history"), DOMAIN, pin)?;
-            r.reserve([1; 64], [2; 64])?;
-            assert_eq!(r.next_generation(None)?, 1);
+            assert_eq!(r.reserve_root([1; 64], [2; 64], None)?, 1);
             std::process::exit(73);
         }
         let tmp = storage(tempfile::tempdir())?;
@@ -387,7 +440,7 @@ mod tests {
         )?;
         assert_eq!(child.status.code(), Some(73), "{child:?}");
         let r = SigningRegistry::open(&tmp.path().join("history"), DOMAIN, pin)?;
-        assert_eq!(r.next_generation(None)?, 2);
+        assert_eq!(r.reserve_root([5; 64], [6; 64], None)?, 2);
         assert!(matches!(
             r.reserve([1; 64], [3; 64]),
             Err(Error::ReusedComponent)

@@ -61,8 +61,14 @@ registry stores no private keys. In format v2, startup and rotation each
 commit a strictly increasing generation number before announcing the root.
 An interrupted publication can leave a gap. Rotation checks that the stored
 counter still matches the published generation. A missing counter, stale
-rotation or overflow stops publication. Root key reservation is a separate
-earlier commit, so failed publication may consume components.
+rotation or overflow stops publication. A single immediate two-phase transaction
+reserves both root signing components and the generation before signing.
+A stale counter or reused component aborts the entire reservation.
+After commit, signing or publication failure consumes all three. If the
+published generation falls behind durable state, further rotation fails
+closed. Reopen the intact registry under the recovery procedure above.
+The publisher generates keys outside the cutover lock. Readers can wait
+for both the storage commit and self-signature under that lock.
 
 Format v1 lacks a trustworthy generation history. The two formats use
 different metadata tables and reject each other. There is no automatic
@@ -248,3 +254,16 @@ TLS_AES_256_GCM_SHA384. The test checks group selection and encrypted
 application data on ephemeral IPv4 loopback ports. It uses a fresh
 classical server certificate pinned by the client solely to isolate key
 exchange. Composite CertificateVerify interoperability remains open.
+
+## Atomic root reservation comparison
+
+On macOS arm64 with Rust 1.96.1 on 2026-12-13 UTC, the durable release
+benchmark above compared B (fb7ce2ece, separate commits for root keys and
+generation) with C (joint reservation). Eight processes ran in order
+B C C B B C C B, each with a fresh database, five warmups and 250 measured
+rollovers. Complete rollovers per second in that order were 21.464, 30.425,
+31.397, 23.767, 22.414, 33.553, 32.647 and 27.636. The median across four
+processes rose from 23.09 to 32.02 per second. Median per-process root
+rotation p50 fell from 15.864 to 8.339 ms. Both revisions used immediate
+two-phase durability. This single-host comparison measures sequential
+throughput. It leaves concurrent reader latency during self-signing open.
