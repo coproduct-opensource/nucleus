@@ -352,6 +352,30 @@ mod tests {
     }
 
     #[test]
+    fn observing_expiry_fences_backdated_reads_and_rotation() -> Result<(), Error> {
+        let mut publisher = Publisher::new("example.org", Validity::new(10, 300)?)?;
+        let live = publisher.subscribe();
+        let idle = live.clone();
+        assert_eq!(live.bundle(299)?.generation, 1);
+        assert!(matches!(live.bundle(300), Err(Error::Profile)));
+        assert!(matches!(idle.bundle(299), Err(Error::Profile)));
+        assert!(matches!(
+            publisher.rotate(299, 300, 500),
+            Err(Error::Profile)
+        ));
+        assert!(matches!(
+            publisher.subscribe().bundle(300),
+            Err(Error::Profile)
+        ));
+
+        // The same cutover is valid before any reader has observed expiry.
+        let mut fresh = Publisher::new("example.org", Validity::new(10, 300)?)?;
+        fresh.rotate(299, 300, 500)?;
+        assert_eq!(fresh.subscribe().bundle(300)?.generation, 2);
+        Ok(())
+    }
+
+    #[test]
     fn two_subscribers_and_a_bounded_rollover() -> Result<(), Error> {
         let id = Identity::new("example.org", "ns", "worker");
         let mut publisher = Publisher::new("example.org", Validity::new(10, 1000)?)?;
