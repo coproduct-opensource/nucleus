@@ -492,8 +492,9 @@ artifact = "crates/nucleus-control-plane-server/src/auth.rs::small_order_key_is_
 
 [[obligation]]
 function = "nucleus_control_plane_server::routes::require_owner"
-kind = "missing"
-status = "allowlisted"
+kind = "parity"
+status = "proved"
+artifact = "crates/nucleus-control-plane-server/src/routes.rs::every_job_state_hides_non_owners"
 tracking = "#3317"
 
 [[obligation]]
