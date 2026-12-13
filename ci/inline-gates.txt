@@ -110,7 +110,6 @@ ci-assurance.yml::live-parity::Ledger == branch protection; queue pin == ruleset
 ci-assurance.yml::trace-check::Replay 24h of merge-queue events through CiSpec.Queue | falsified by crates/ci-spec/src/trace.rs fixtures (a violation, a vacuous window, a truncated window); exit 2 is red in the step
 ci-spec-lean.yml::ci-spec-lean::Ban sorry / admit / native_decide / sorryAx in the CI model | falsified by the "The sorry-ban REDs on a planted sorry" step in the same job, every run
 ci-spec-lean.yml::ci-spec-lean::The sorry-ban REDs on a planted sorry | self-falsifying: internal perturbation (plants a sorry, asserts the grep finds it)
-ci.yml::test::Report | ci/test-text-gate-verdict.mts falsifies unit, SDK, doc and producer results
 ci.yml::owasp-gauntlet::Report | UNCOVERED: relay of a consolidated step's outcome to this required context; the relayed step carries the falsifier
 ci.yml::policy-kernel-parity::Report | UNCOVERED: relay of a consolidated step's outcome to this required context; the relayed step carries the falsifier
 ci.yml::declassify-sink-scope-enforced::Report | falsified by ci/test-text-gate-verdict.mts in text-gates
@@ -118,6 +117,7 @@ ci.yml::cross-pod-lineage::Report | falsified by ci/test-text-gate-verdict.mts i
 ci.yml::c1-inbound-fences-enforced::Report | falsified by ci/test-text-gate-verdict.mts in text-gates
 ci.yml::clippy::Require the verified SDK producer | falsified by ci/verifier-sdk-gates.rb in verifier-sdk
 ci.yml::verifier-sdk::Verify both embedded SDK digests | falsified by ci/verifier-sdk-gates.rb in verifier-sdk
+ci.yml::workspace-tests::Outcomes | ci/test-text-gate-verdict.mts falsifies scope, SDK producer and all five step outcomes
 ci.yml::workspace-tests::Require the verified SDK producer | falsified by ci/verifier-sdk-gates.rb in verifier-sdk
 ci.yml::verify-strict::Report | ci/test-text-gate-verdict.mts checks the draft condition and all producer and step outcomes
 ci.yml::failclosed-verifier-gate::Report | ci/test-text-gate-verdict.mts checks the draft condition and all producer and step outcomes

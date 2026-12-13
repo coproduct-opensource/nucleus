@@ -31,14 +31,16 @@ end
 
 %w[workspace-tests clippy].each do |name|
   job = jobs.fetch(name)
-  status_condition = name == "clippy" ? "always()" : "!cancelled()"
+  status_condition = "always()"
   abort "#{name} must evaluate after producer failure" unless Array(job.fetch("needs")).include?("verifier-sdk") && job.fetch("if").include?(status_condition)
   steps = job.fetch("steps")
   guard = steps.index { |s| s["name"] == "Require the verified SDK producer" }
   download = steps.index { |s| s["uses"].to_s.start_with?("actions/download-artifact@") }
   abort "#{name} must check producer before download" unless guard && download && guard < download
   step = steps.fetch(guard)
-  abort "#{name} must reject every unsuccessful producer" unless step["if"] == "needs.verifier-sdk.result != 'success'"
+  failure = "needs.verifier-sdk.result != 'success'"
+  expected = name == "clippy" ? failure : "env.RUN_WORKSPACE == 'true' && (#{failure})"
+  abort "#{name} must reject every unsuccessful producer" unless step["if"] == expected
   abort "#{name} accepted failed producer" if system("bash", "-ec", step.fetch("run"))
 end
 puts "SDK pin checks and both consumer failure paths passed"
