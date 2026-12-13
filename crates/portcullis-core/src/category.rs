@@ -779,16 +779,8 @@ pub fn assert_samples_are_witnesses<L: PartialEq>(samples: &[L], ty: &str) {
 
 // ── Declared law suites ──────────────────────────────────────────────────────
 //
-// One invocation per type, naming the law families it discharges. These replace
-// eight hand-written test functions that called the `verify_*` helpers directly
-// and were, between them, four different spellings of the same three assertions.
-//
-// The families listed are exactly those the hand-written tests checked, so this
-// change is verdict-for-verdict identical. Where a type implements a trait whose
-// laws are NOT listed here — `CapabilityLattice` and `AuthorityLevel` both
-// implement `DistributiveLattice` and neither had a distributivity test — the
-// omission is now visible on one line instead of spread across a test module,
-// which is the point.
+// One invocation per type, naming the law families it verifies. For example,
+// the capability lattice suite checks its bounds and lattice laws.
 
 lattice_laws!(
     capability_level_laws,
@@ -812,10 +804,20 @@ lattice_laws!(
     [bounded]
 );
 
+#[cfg(test)]
+const CONF_LEVELS: [ConfLevel; 3] = [ConfLevel::Public, ConfLevel::Internal, ConfLevel::Secret];
+
+#[cfg(test)]
+const INTEG_LEVELS: [IntegLevel; 3] = [
+    IntegLevel::Adversarial,
+    IntegLevel::Untrusted,
+    IntegLevel::Trusted,
+];
+
 lattice_laws!(
     conf_level_laws,
     ConfLevel,
-    vec![ConfLevel::Public, ConfLevel::Internal, ConfLevel::Secret],
+    CONF_LEVELS.to_vec(),
     [bounded, distributive]
 );
 
@@ -839,7 +841,7 @@ lattice_laws!(
         AuthorityLevel::Suggestive,
         AuthorityLevel::Directive,
     ],
-    [bounded]
+    [bounded, distributive]
 );
 
 lattice_laws!(
@@ -892,11 +894,10 @@ lattice_laws!(
 lattice_laws!(
     product_lattice_laws,
     ProductLattice<ConfLevel, IntegLevel>,
-    vec![
-        ProductLattice(ConfLevel::Public, IntegLevel::Trusted),
-        ProductLattice(ConfLevel::Secret, IntegLevel::Adversarial),
-        ProductLattice(ConfLevel::Internal, IntegLevel::Untrusted),
-    ],
+    CONF_LEVELS
+        .into_iter()
+        .flat_map(|conf| INTEG_LEVELS.into_iter().map(move |integ| ProductLattice(conf, integ)))
+        .collect::<Vec<_>>(),
     [bounded, distributive]
 );
 
