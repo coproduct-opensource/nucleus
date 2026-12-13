@@ -239,6 +239,10 @@ enum Command {
     /// checksum, the aeneas/charon pins, the first-party lean-toolchain files. Decided
     /// from committed declarations alone — no source tree, no toolchain.
     PinParity,
+    /// Check the all-feature workspace dependency version ratchet.
+    CheckDepCeiling,
+    /// Verify the browser SDK closure for wasm32.
+    CheckWasmClosure,
     /// A pnpm lockfile keeps the overrides its project declares, and resolves each floored
     /// package at or above its floor (`examples/openclaw-nucleus-plugin`: the MCP SDK, #3530).
     PnpmLockFloors,
@@ -665,6 +669,7 @@ mod clippy_ratchet_down;
 mod command_grammar;
 mod convergence;
 mod coverage_floor;
+mod dependency_hygiene;
 mod econ_boundary;
 mod egress_census;
 mod escape_lane;
@@ -837,6 +842,8 @@ fn main() -> Result<()> {
             self_pin::Outcome::Clean => Ok(()),
         },
         Command::PinParity => pin_parity::check(&std::env::current_dir()?),
+        Command::CheckDepCeiling => dependency_hygiene::workspace(),
+        Command::CheckWasmClosure => dependency_hygiene::wasm(),
         Command::PnpmLockFloors => pnpm_lock_floors::check(&repo_root()?),
         Command::ScheduleLiveness {
             repo,

@@ -1,0 +1,12 @@
+**/Cargo.toml
+Cargo.lock
+sdks/verifier-js/Cargo.lock
+.cargo/**
+rust-toolchain.toml
+.github/workflows/dep-hygiene.yml
+.github/workflows/dep-hygiene-noop.yml
+ci/scope/dep-hygiene.paths
+ci/dependency-ceilings.toml
+ci/wasm-closure.toml
+crates/ci-scope/**
+crates/xtask/**
