@@ -4,12 +4,8 @@ use anyhow::{Context, Result, bail};
 use std::fs;
 use std::path::{Path, PathBuf};
 
-/// Runner variables with a dedicated hardware requirement. The retired Linux pools have no
-/// variable routes. A typo or reintroduction of a retired label must fail this check.
-const RUNNER_VARS: &[(&str, &str)] = &[(
-    "ARM64_METAL_RUNNER",
-    "arm64 with KVM and vsock, provisioned per-fork",
-)];
+/// Every live workflow uses GitHub-hosted labels or the release matrix.
+const RUNNER_VARS: &[(&str, &str)] = &[];
 
 /// GitHub-hosted label families. A `runs-on:` naming one of these needs no pool.
 const HOSTED_PREFIXES: &[&str] = &["ubuntu-", "macos-", "windows-"];
@@ -26,8 +22,7 @@ struct Site {
 /// the job that owns it.
 ///
 /// The `if:` matters and collecting it is the point: an expression that can evaluate to the empty
-/// string is only safe when something refuses the empty case, and in this repository exactly one
-/// site relies on that.
+/// string needs a guard. The live workflows currently have no runner variable exceptions.
 fn runs_on_sites(root: &Path) -> Result<Vec<Site>> {
     let mut out = Vec::new();
     let dir = root.join(".github/workflows");
@@ -362,6 +357,7 @@ mod tests {
             "nucleus-fly-build",
             "self-hosted",
             "${{ vars.CI_HEAVY_RUNNER || 'ubuntu-latest' }}",
+            "${{ vars.ARM64_METAL_RUNNER || 'ubuntu-24.04-arm' }}",
         ] {
             std::fs::write(
                 &workflow,
