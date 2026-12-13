@@ -464,8 +464,9 @@ tracking = "#3314"
 # Still open: needs an AppState fixture to drive the request path.
 [[obligation]]
 function = "nucleus_tool_proxy::pod_cert::evaluate_request_cert"
-kind = "missing"
-status = "allowlisted"
+kind = "parity"
+artifact = "crates/nucleus-tool-proxy/src/pod_cert.rs::request_certificate_matches_binding_and_anchor_model"
+status = "proved"
 tracking = "#3314"
 
 # All 16 input combinations pinned against the precedence table (32 until the
