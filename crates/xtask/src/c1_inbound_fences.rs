@@ -63,6 +63,18 @@ fn check(root: &Path, package: &str, required: &[&str], module: Option<&str>) ->
     let mut cmd = Command::new("cargo");
     cmd.current_dir(root)
         .args(["test", "--locked", "-p", package]);
+    if package == "nucleus-tool-proxy"
+        && std::env::var_os("C1_PROXY_INCREMENTAL").as_deref() == Some(std::ffi::OsStr::new("1"))
+    {
+        // CI sets CARGO_INCREMENTAL=0, which overrides even package-specific profiles.
+        // Leave dependencies non-incremental and reuse only this job’s proxy test build.
+        cmd.env_remove("CARGO_INCREMENTAL").args([
+            "--config",
+            "profile.test.incremental=false",
+            "--config",
+            "profile.test.package.nucleus-tool-proxy.incremental=true",
+        ]);
+    }
     if module.is_some() {
         cmd.arg("--lib");
     } else {

@@ -605,6 +605,9 @@ jobs:
   # gates (which perturbs and restores real files, so it runs LAST, on a tree
   # nothing else in this job has written to — cargo's outputs are gitignored).
   live-path-gates:
+    env:
+      # Recompile only the C1 proxy test incrementally across the baseline, mutation and restoration.
+      C1_PROXY_INCREMENTAL: "1"
     name: Live-path gates (one pod)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
