@@ -26,7 +26,8 @@
 //! Each entry point is classified by its handler body into a [`Tier`]:
 //!
 //! * **Sealed** — the handler mints an `Authority`, so its effect is reached
-//!   through a preflight by construction.
+//!   through a preflight by construction, or passes the result of its own
+//!   verifier into an effect taking that operation-specific witness by value.
 //! * **Checked** — a runtime decision is on the path (a kernel decider or a
 //!   `run_gate::preflight_*` in the body, the auth middleware's
 //!   `run_gate::endpoint_operation` ceiling, or a declared authority of its own
@@ -47,6 +48,8 @@
 //! whole decision to a helper reads as the helper's absence. Every current
 //! handler decides inline; a delegating one would read LOW, which is the safe
 //! direction.
+
+mod witness;
 
 use anyhow::{Context, Result, bail};
 use std::collections::{BTreeMap, BTreeSet};
@@ -283,10 +286,13 @@ fn find_fn(src: &str, name: &str) -> Result<Option<syn::Block>> {
     let file: syn::File = syn::parse_str(src).context("parsing a handler file")?;
     for item in &file.items {
         match item {
-            syn::Item::Fn(f) if f.sig.ident == name => return Ok(Some((*f.block).clone())),
-            syn::Item::Impl(i) => {
+            syn::Item::Fn(f) if f.sig.ident == name && witness::production(&f.attrs) => {
+                return Ok(Some((*f.block).clone()));
+            }
+            syn::Item::Impl(i) if witness::production(&i.attrs) => {
                 for it in &i.items {
                     if let syn::ImplItem::Fn(f) = it
+                        && witness::production(&f.attrs)
                         && f.sig.ident == name
                     {
                         return Ok(Some(f.block.clone()));
@@ -297,6 +303,25 @@ fn find_fn(src: &str, name: &str) -> Result<Option<syn::Block>> {
         }
     }
     Ok(None)
+}
+
+/// A router path resolves to a module-level function. An inherent method
+/// with the same name cannot implement that route.
+fn http_handler(src: &str, name: &str) -> Result<Option<syn::Block>> {
+    let file = syn::parse_file(src).context("parsing HTTP handler")?;
+    let mut body = None;
+    for item in file.items {
+        if let syn::Item::Fn(f) = item
+            && f.sig.ident == name
+            && witness::production(&f.attrs)
+        {
+            if body.is_some() {
+                bail!("ambiguous HTTP handler {name}")
+            }
+            body = Some(*f.block);
+        }
+    }
+    Ok(body)
 }
 
 /// `(tool name, body)` for every `#[tool]` method in the MCP file.
@@ -387,6 +412,16 @@ pub fn entries(corpus: &BTreeMap<String, String>) -> Result<Vec<Entry>> {
         .collect();
 
     let tier_of = |name: &str, calls: &Calls, path: Option<&str>| -> Result<(Tier, String)> {
+        if let Some((file, evidence)) = own.get(name) {
+            if !source(corpus, file)?.contains(evidence) {
+                bail!(
+                    "OWN_AUTHORITY says {name} is authorized by `{evidence}` in {file}, and \
+                     {file} no longer contains it. A row cannot buy a tier without the mechanism \
+                     behind it."
+                );
+            }
+            return Ok((Tier::Checked, format!("own authority: `{evidence}`")));
+        }
         if calls.mints_authority() {
             return Ok((Tier::Sealed, "mints an Authority".into()));
         }
@@ -403,16 +438,6 @@ pub fn entries(corpus: &BTreeMap<String, String>) -> Result<Vec<Entry>> {
                 Tier::Checked,
                 "middleware ceiling (`endpoint_operation`)".into(),
             ));
-        }
-        if let Some((file, evidence)) = own.get(name) {
-            if !source(corpus, file)?.contains(evidence) {
-                bail!(
-                    "OWN_AUTHORITY says {name} is authorized by `{evidence}` in {file}, and \
-                     {file} no longer contains it. A row cannot buy a tier without the mechanism \
-                     behind it."
-                );
-            }
-            return Ok((Tier::Checked, format!("own authority: `{evidence}`")));
         }
         Ok((Tier::Unchecked, "no decision on the path".into()))
     };
@@ -443,10 +468,13 @@ pub fn entries(corpus: &BTreeMap<String, String>) -> Result<Vec<Entry>> {
             [.., m, f] => (format!("{SRC}/{m}.rs"), f.clone()),
             [] => bail!("{name}: a route with no handler path"),
         };
-        let Some(body) = find_fn(source(corpus, &file)?, &func)? else {
+        let Some(body) = http_handler(source(corpus, &file)?, &func)? else {
             bail!("{name}: handler `{func}` not found at the top level of {file}");
         };
-        let (tier, because) = tier_of(&name, &Calls::of(&body), Some(&path))?;
+        let (tier, because) = match witness::spent(&name, &file, &body, corpus)? {
+            Some(w) => (Tier::Sealed, format!("spends {w} by value")),
+            None => tier_of(&name, &Calls::of(&body), Some(&path))?,
+        };
         out.push(Entry {
             name,
             handler: format!("{file}::{func}"),
@@ -606,6 +634,19 @@ mod tests {
         assert!(c.mints_authority());
         let mention = Calls::of(&block("{ tracing::info!(\"no Authority::new here\"); }"));
         assert!(!mention.mints_authority(), "a string is not a mint");
+    }
+
+    #[test]
+    fn http_handler_uses_only_the_production_free_function() {
+        let src = "impl Other {fn read(){Authority::new(x);}} #[cfg(test)] fn read(){Authority::new(x);} fn read(){raw();}";
+        let body = http_handler(src, "read").unwrap().unwrap();
+        assert!(!Calls::of(&body).mints_authority());
+        assert!(
+            http_handler("impl Other {fn read(){}}", "read")
+                .unwrap()
+                .is_none()
+        );
+        assert!(http_handler("fn read(){} fn read(){}", "read").is_err());
     }
 
     #[test]

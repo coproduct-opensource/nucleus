@@ -16,9 +16,10 @@ enforced, family by family, and an average would let a family at zero hide behin
 one at a hundred. It is deliberately uncomfortable.
 
 The sealed-mediation badge counts the tool-proxy's agent-reachable entry points —
-every HTTP route and MCP tool — whose effect is reachable only by spending an
-`Authority` minted from a preflight. The rest are *checked* (a runtime decision is
-on the path, but the effect does not need its result) or *unchecked*;
+every HTTP route and MCP tool — whose effect requires a preflight `Authority`
+or a verified witness specific to approval, declassification, or escalation.
+The rest are *checked* (a runtime decision is on the path, but the effect does
+not need its result) or *unchecked*;
 `cargo xtask mediation` prints which is which. It measures wiring, not whether the
 decisions are right, and not the VM isolation that keeps the tool-proxy the pod's
 only way out.

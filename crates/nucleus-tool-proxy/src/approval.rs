@@ -38,9 +38,6 @@ use std::num::NonZeroUsize;
 use std::sync::Mutex;
 use std::time::Duration;
 
-use axum::Json;
-use axum::body::Bytes;
-use axum::extract::State;
 use axum::http::HeaderMap;
 use nucleus::portcullis::Operation;
 use nucleus_identity::approval_bundle::{ApprovalBundleVerifier, compute_manifest_hash};
@@ -78,6 +75,13 @@ fn default_approve_count() -> usize {
 #[derive(Debug, Serialize)]
 pub(crate) struct ApproveResponse {
     ok: bool,
+    #[serde(skip)]
+    subject: String,
+}
+impl ApproveResponse {
+    pub(crate) fn subject(&self) -> &str {
+        &self.subject
+    }
 }
 
 /// How many operations one approval buys.
@@ -342,7 +346,7 @@ impl ApprovalRegistry {
     /// expired is purged first, as [`Self::live`] would at the next check, so
     /// a lapsed, unspent grant can neither cap a fresh one at a deadline in
     /// the past nor carry its uses into it.
-    pub(crate) fn approve(&self, approval: VerifiedApproval) {
+    pub(crate) fn approve(&self, approval: VerifiedApproval) -> ApproveResponse {
         let VerifiedApproval {
             operation,
             count,
@@ -376,6 +380,10 @@ impl ApprovalRegistry {
             event = "approval_granted",
             "approval registered"
         );
+        ApproveResponse {
+            ok: true,
+            subject: operation,
+        }
     }
 
     /// Spend one use of `operation`. Test-only: in production the one spend
@@ -768,39 +776,6 @@ fn resolve_approval_expiry(expires_at_unix: Option<u64>, now: u64) -> Result<u64
         return Err(ApiError::Spec("approval expiry is in the past".to_string()));
     }
     Ok(requested.min(max_allowed))
-}
-
-/// `POST /v1/approve`. Verifies the approver's signature itself — see the
-/// module doc for why it cannot take the witness from the middleware.
-pub(crate) async fn approve_operation(
-    State(state): State<AppState>,
-    headers: HeaderMap,
-    body: Bytes,
-) -> Result<Json<ApproveResponse>, ApiError> {
-    // Rate limit approval requests to prevent DoS
-    if !state.approval_rate_limiter.try_acquire() {
-        return Err(ApiError::RateLimited);
-    }
-    let approval = VerifiedApproval::verify_request(
-        &headers,
-        &body,
-        ApprovalKeys::of(&state),
-        &state.approval_nonces,
-        now_unix(),
-    )?;
-    let subject = approval.operation.clone();
-    state.approvals.approve(approval);
-    if let Err(e) = state.verdict_sink.record(VerdictContext {
-        operation: Operation::ManagePods, // meta-operation: approval grant
-        subject,
-        outcome: VerdictOutcome::Allow,
-        actor: ActorIdentity::Unknown,
-        policy_rule: None,
-        extensions: BTreeMap::new(),
-    }) {
-        warn!(error = %e, "verdict recording failed -- audit gap");
-    }
-    Ok(Json(ApproveResponse { ok: true }))
 }
 
 /// Load and verify a signed approval bundle from the NUCLEUS_APPROVAL_BUNDLE env var.
