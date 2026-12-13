@@ -148,7 +148,7 @@ jobs:
       - name: cargo fmt
         run: cargo fmt-check
 
-  # ── The grep-only gates, ONCE per pod ─────────────────────────────────────
+  # ── Read-only source checks, once per checkout ───────────────────────────
   #
   # Eleven jobs that each took a pod to run ONE `scripts/check-*.sh` over the
   # checked-out tree. Measured on #2848, across its pull_request and
@@ -170,7 +170,8 @@ jobs:
   # expose individual contexts for branch protection.
   text-gates:
     name: Sandbox trusted-base gate
-    runs-on: ubuntu-slim
+    # Build xtask on the same hosted image as the ci-spec cache writer.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
       verify_strict: ${{ steps.verify_strict.outcome }}
