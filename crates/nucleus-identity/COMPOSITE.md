@@ -218,6 +218,13 @@ CertificateVerify. The provider permits only TLS_AES_256_GCM_SHA384 and
 Ephemeral P-384 and ML-KEM-1024 material is generated for each exchange.
 Resumption is disabled.
 
+The test `both_peers_require_both_certificate_verify_components` exercises
+five faults in each direction. It strips either signature, substitutes
+either signature with one from a fresh key over the same transcript, or
+appends a byte. Each handshake must reach signature verification and return
+`BadSignature`. A failure during key exchange or certificate path validation
+would fail the test. The positive control completes mutual authentication.
+
 The signature scheme 0xFE54 is a local private-use value. It has no
 interoperability claim. The test uses the empty composite context from
 [draft-ietf-tls-composite-mldsa-00](https://datatracker.ietf.org/doc/html/draft-ietf-tls-composite-mldsa-00#section-3).

@@ -22,7 +22,18 @@ use std::{fmt, sync::Arc};
 const SCHEME: SignatureScheme = SignatureScheme::Unknown(0xfe54);
 const INVALID: Error = Error::InvalidCertificate(CertificateError::ApplicationVerificationFailure);
 type ResultOf<T> = Result<T, Box<dyn std::error::Error>>;
-struct Key(Arc<SigningKey>);
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Fault {
+    StripMlDsa,
+    StripP521,
+    ReplaceMlDsa,
+    ReplaceP521,
+    ReplaceBoth,
+    TrailingByte,
+}
+
+#[derive(Clone)]
+struct Key(Arc<SigningKey>, Option<Fault>);
 impl fmt::Debug for Key {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str("Composite test key")
@@ -36,7 +47,7 @@ impl rustls::sign::SigningKey for Key {
         if !offered.contains(&SCHEME) {
             return None;
         }
-        Some(Box::new(Key(self.0.clone())))
+        Some(Box::new(self.clone()))
     }
 }
 impl Signer for Key {
@@ -44,7 +55,32 @@ impl Signer for Key {
         SCHEME
     }
     fn sign(&self, message: &[u8]) -> Result<Vec<u8>, Error> {
-        self.0.sign(message, b"").map_err(|_| INVALID)
+        let signature = self.0.sign(message, b"").map_err(|_| INVALID)?;
+        let Some(fault) = self.1 else {
+            return Ok(signature);
+        };
+        let (pq, ec) = signature.split_at(super::PQ_SIG);
+        match fault {
+            Fault::StripMlDsa => Ok(ec.to_vec()),
+            Fault::StripP521 => Ok(pq.to_vec()),
+            Fault::TrailingByte => Ok([signature.as_slice(), &[0]].concat()),
+            Fault::ReplaceBoth => SigningKey::generate()
+                .and_then(|key| key.sign(message, b""))
+                .map_err(|_| INVALID),
+            Fault::ReplaceMlDsa | Fault::ReplaceP521 => {
+                // Both halves sign the same transcript. Only one belongs to
+                // the certified key, and each still has its native encoding.
+                let other = SigningKey::generate()
+                    .and_then(|key| key.sign(message, b""))
+                    .map_err(|_| INVALID)?;
+                let (other_pq, other_ec) = other.split_at(super::PQ_SIG);
+                Ok(if fault == Fault::ReplaceMlDsa {
+                    [other_pq, ec].concat()
+                } else {
+                    [pq, other_ec].concat()
+                })
+            }
+        }
     }
 }
 
@@ -152,18 +188,13 @@ fn credentials(
     ca: &mut Intermediate,
     id: &Identity,
     valid: Validity,
-    substitute: bool,
+    fault: Option<Fault>,
 ) -> ResultOf<Arc<SingleCertAndKey>> {
     let key = SigningKey::generate()?;
     let leaf = ca.issue(&key.workload_csr(id)?, id, valid)?;
-    let signer = if substitute {
-        SigningKey::generate()?
-    } else {
-        key
-    };
     let certified = CertifiedKey::new(
         vec![leaf.into(), ca.certificate().to_vec().into()],
-        Arc::new(Key(Arc::new(signer))),
+        Arc::new(Key(Arc::new(key), fault)),
     );
     Ok(Arc::new(SingleCertAndKey::from(Arc::new(certified))))
 }
@@ -173,7 +204,8 @@ enum Case {
     Valid,
     WrongClient,
     WrongServer,
-    SubstituteSigner,
+    ClientProof(Fault),
+    ServerProof(Fault),
     ClassicalOnly,
 }
 fn connect(case: Case) -> ResultOf<(Publisher, Connection, Connection)> {
@@ -182,13 +214,13 @@ fn connect(case: Case) -> ResultOf<(Publisher, Connection, Connection)> {
     let mut ca = roots.intermediate(Validity::new(now - 5, now + 1800)?)?;
     let valid = Validity::new(now - 5, now + 600)?;
     let id = |name| Identity::new("example.org", "ns", name);
-    let client = credentials(&mut ca, &id("client"), valid, false)?;
-    let server = credentials(
-        &mut ca,
-        &id("server"),
-        valid,
-        case == Case::SubstituteSigner,
-    )?;
+    let (client_fault, server_fault) = match case {
+        Case::ClientProof(fault) => (Some(fault), None),
+        Case::ServerProof(fault) => (None, Some(fault)),
+        _ => (None, None),
+    };
+    let client = credentials(&mut ca, &id("client"), valid, client_fault)?;
+    let server = credentials(&mut ca, &id("server"), valid, server_fault)?;
     let peer = |name| {
         Arc::new(Peer {
             trust: roots.subscribe(),
@@ -278,7 +310,7 @@ fn reject_substitution_and_downgrade() -> ResultOf<()> {
         (Case::WrongServer, INVALID),
         (Case::WrongClient, INVALID),
         (
-            Case::SubstituteSigner,
+            Case::ServerProof(Fault::ReplaceBoth),
             Error::InvalidCertificate(CertificateError::BadSignature),
         ),
         (
@@ -289,6 +321,32 @@ fn reject_substitution_and_downgrade() -> ResultOf<()> {
         let (_roots, client, server) = connect(case)?;
         let err = handshake(client, server).unwrap_err();
         assert_eq!(err.downcast_ref::<Error>(), Some(&expected));
+    }
+    Ok(())
+}
+
+#[test]
+fn both_peers_require_both_certificate_verify_components() -> ResultOf<()> {
+    let expected = Error::InvalidCertificate(CertificateError::BadSignature);
+    for fault in [
+        Fault::StripMlDsa,
+        Fault::StripP521,
+        Fault::ReplaceMlDsa,
+        Fault::ReplaceP521,
+        Fault::TrailingByte,
+    ] {
+        for (role, case) in [
+            ("client", Case::ClientProof(fault)),
+            ("server", Case::ServerProof(fault)),
+        ] {
+            let (_roots, client, server) = connect(case)?;
+            let err = handshake(client, server).expect_err("accepted incomplete composite proof");
+            assert_eq!(
+                err.downcast_ref::<Error>(),
+                Some(&expected),
+                "{role} {fault:?}"
+            );
+        }
     }
     Ok(())
 }
