@@ -100,6 +100,10 @@ impl PublicKey {
             return Err(Error::Profile);
         }
         key.verify_strict(&info, b"", signature)?;
+        let uri = crate::certificate::sole_csr_uri(&csr).map_err(|_| Error::Profile)?;
+        if uri != expected.to_spiffe_uri() {
+            return Err(Error::Profile);
+        }
         Ok(key)
     }
 }
@@ -107,7 +111,6 @@ impl PublicKey {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use x509_parser::extensions::{GeneralName, ParsedExtension};
 
     #[test]
     fn exact_workload_and_proof_of_possession() {
@@ -116,18 +119,12 @@ mod tests {
         let mut der = key.workload_csr(&id).unwrap();
         let verified = PublicKey::verify_workload_csr(&der, &id).unwrap();
         assert_eq!(verified.encode(), key.public_key().encode());
-        {
-            let (_, parsed) = X509CertificationRequest::from_der(&der).unwrap();
-            let mut extensions = parsed.requested_extensions().unwrap();
-            let Some(ParsedExtension::SubjectAlternativeName(san)) = extensions.next() else {
-                panic!()
-            };
-            assert_eq!(
-                san.general_names,
-                [GeneralName::URI("spiffe://example.org/ns/ns/sa/worker")]
-            );
-            assert!(extensions.next().is_none());
-        }
+        let (_, parsed) = X509CertificationRequest::from_der(&der).unwrap();
+        assert_eq!(
+            crate::certificate::sole_csr_uri(&parsed).unwrap(),
+            "spiffe://example.org/ns/ns/sa/worker"
+        );
+        assert_eq!(parsed.requested_extensions().unwrap().count(), 1);
         let different = Identity::new("example.org", "ns", "other");
         assert!(PublicKey::verify_workload_csr(&der, &different).is_err());
         let end = der.last_mut().unwrap();
