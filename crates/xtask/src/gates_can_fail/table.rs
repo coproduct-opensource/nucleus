@@ -471,7 +471,7 @@ pub fn probes() -> Vec<Probe> {
         // CI-1 (crates/ci-spec): one probe per founding-defect class.
         Probe {
             family: script("check-ci-spec.sh", ""),
-            target: ".github/workflows/kani-nightly-noop.yml",
+            target: ".github/workflows/adversary-probe-noop.yml",
             desc: "a noop twin missing one of the real twin's paths",
             perturb: pert!(perturb_twin_paths_ignore),
         },

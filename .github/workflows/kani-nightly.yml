@@ -4,6 +4,8 @@ on:
   push:
     branches: ["main"]
     paths:
+      - "ci/scope/kani.paths"
+      - "crates/ci-scope/**"
       - "crates/portcullis/src/**"
       - "crates/ck-*/src/**"
       - "crates/nucleus-ifc-kernel/src/**"
@@ -13,19 +15,6 @@ on:
       - ".kani-minimum-proofs"
       - ".github/workflows/kani-nightly.yml"
   pull_request:
-    paths:
-      - "crates/portcullis/src/**"
-      - "crates/ck-*/src/**"
-      - "crates/nucleus-ifc-kernel/src/**"
-      - "crates/portcullis-core/**"
-      - "crates/nucleus-econ-kernels/**"
-      - "scripts/kani-bounded.sh"
-      - ".kani-minimum-proofs"
-      - ".github/workflows/kani-nightly.yml"
-  # Bare, unfiltered: the merge queue's own re-validation of the fast-tier
-  # jobs (#2430 — required status checks). Not path-filtered like push/
-  # pull_request above; kani-nightly-noop.yml is pull_request-only (its own
-  # comment explains why merge_group needs no twin).
   merge_group:
   schedule:
     - cron: "17 3 * * *"
@@ -58,14 +47,29 @@ jobs:
     if: github.event_name != 'schedule'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          filter: blob:none
+      # Only a successfully observed, unrelated PR may omit proof execution.
+      # Merge groups, pushes and manual runs still execute unconditionally.
+      - name: Determine Kani scope
+        if: github.event_name == 'pull_request'
+        id: relevance
+        env:
+          SCOPE_PATHS: ci/scope/kani.paths
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: cargo run -q --locked -p ci-scope
       - uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae # v2.9.1
         # Hosted only: the self-hosted scale set has persistent registry and
         # sccache mounts, and this action's restore of a hosted x86 cache blob
         # was observed hanging runner jobs for 15+ minutes.
-        if: ${{ runner.environment == 'github-hosted' }}
+        if: steps.relevance.outputs.relevant != 'false' && runner.environment == 'github-hosted'
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Restore Kani toolchain
+        if: steps.relevance.outputs.relevant != 'false'
         id: kani_cache
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
@@ -85,6 +89,7 @@ jobs:
       # ledger at unwind(8), the same profile as the seven harnesses beside
       # them, not the 15-minute normalize_* shape the header warns about.
       - name: Run Kani (fast harnesses)
+        if: steps.relevance.outputs.relevant != 'false'
         id: verify
         uses: model-checking/kani-github-action@f838096619a707b0f6b2118cf435eaccfa33e51f # v1.1
         with:
@@ -106,15 +111,16 @@ jobs:
             --harness proof_budget_ledger_release_conserves
             --harness proof_seccomp_policy_monotone
       - name: Proof count regression gate
+        if: steps.relevance.outputs.relevant != 'false'
         run: cargo run -q --locked -p xtask -- kani-coverage
       - name: Save the verified Kani toolchain on main
-        if: github.ref == 'refs/heads/main' && steps.kani_cache.outputs.cache-hit != 'true'
+        if: steps.relevance.outputs.relevant != 'false' && github.ref == 'refs/heads/main' && steps.kani_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.kani
           key: ${{ steps.kani_cache.outputs.cache-primary-key }}
       - name: Summary
-        if: always()
+        if: steps.relevance.outputs.relevant != 'false' && always()
         env:
           KANI_OUTCOME: ${{ steps.verify.outcome }}
         run: |
@@ -145,17 +151,32 @@ jobs:
     if: github.event_name != 'schedule'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          filter: blob:none
+      # Only a successfully observed, unrelated PR may omit proof execution.
+      # Merge groups, pushes and manual runs still execute unconditionally.
+      - name: Determine Kani scope
+        if: github.event_name == 'pull_request'
+        id: relevance
+        env:
+          SCOPE_PATHS: ci/scope/kani.paths
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: cargo run -q --locked -p ci-scope
       - uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae # v2.9.1
-        if: ${{ runner.environment == 'github-hosted' }}
+        if: steps.relevance.outputs.relevant != 'false' && runner.environment == 'github-hosted'
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Restore Kani toolchain
-        if: ${{ runner.environment == 'github-hosted' }}
+        if: steps.relevance.outputs.relevant != 'false' && runner.environment == 'github-hosted'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.kani
           key: kani-toolchain-${{ runner.os }}-kani-0.67.0
       - name: Run Kani (flow.rs harnesses, per-harness timeout)
+        if: steps.relevance.outputs.relevant != 'false'
         uses: model-checking/kani-github-action@f838096619a707b0f6b2118cf435eaccfa33e51f # v1.1
         with:
           kani-version: "0.67.0"
@@ -174,6 +195,7 @@ jobs:
             --harness proof_propagation_monotone_leq
             --harness proof_trusted_user_allowed
       - name: All six flow.rs harnesses are still declared
+        if: steps.relevance.outputs.relevant != 'false'
         # The harness list above is explicit; if a harness is renamed or
         # deleted, Kani would silently verify fewer. Pin the count.
         run: |
@@ -187,14 +209,29 @@ jobs:
     if: github.event_name != 'schedule'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          filter: blob:none
+      # Only a successfully observed, unrelated PR may omit proof execution.
+      # Merge groups, pushes and manual runs still execute unconditionally.
+      - name: Determine Kani scope
+        if: github.event_name == 'pull_request'
+        id: relevance
+        env:
+          SCOPE_PATHS: ci/scope/kani.paths
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: cargo run -q --locked -p ci-scope
       - uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae # v2.9.1
         # Hosted only: the self-hosted scale set has persistent registry and
         # sccache mounts, and this action's restore of a hosted x86 cache blob
         # was observed hanging runner jobs for 15+ minutes.
-        if: ${{ runner.environment == 'github-hosted' }}
+        if: steps.relevance.outputs.relevant != 'false' && runner.environment == 'github-hosted'
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Restore Kani toolchain
+        if: steps.relevance.outputs.relevant != 'false'
         uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/.kani
@@ -204,6 +241,7 @@ jobs:
           # upgrading Kani.
           key: kani-toolchain-${{ runner.os }}-kani-0.67.0
       - name: Run Kani (constitutional kernel — fast tier)
+        if: steps.relevance.outputs.relevant != 'false'
         id: verify
         uses: model-checking/kani-github-action@f838096619a707b0f6b2118cf435eaccfa33e51f # v1.1
         with:
@@ -220,7 +258,7 @@ jobs:
             --harness proof_combined_monotonicity_complete
             --harness proof_capability_subset_transitive
       - name: Summary
-        if: always()
+        if: steps.relevance.outputs.relevant != 'false' && always()
         env:
           KANI_OUTCOME: ${{ steps.verify.outcome }}
         run: |
@@ -393,11 +431,27 @@ jobs:
     if: github.event_name != 'schedule'
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: ${{ github.event_name == 'pull_request' && '0' || '1' }}
+          filter: blob:none
+      # Only a successfully observed, unrelated PR may omit proof execution.
+      # Merge groups, pushes and manual runs still execute unconditionally.
+      - name: Determine Kani scope
+        if: github.event_name == 'pull_request'
+        id: relevance
+        env:
+          SCOPE_PATHS: ci/scope/kani.paths
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: cargo run -q --locked -p ci-scope
       - uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        if: steps.relevance.outputs.relevant != 'false'
         with:
           path: ~/.kani
           key: kani-toolchain-${{ runner.os }}-kani-0.67.0
       - name: Verify named harnesses within memory and time budgets
+        if: steps.relevance.outputs.relevant != 'false'
         uses: model-checking/kani-github-action@f838096619a707b0f6b2118cf435eaccfa33e51f # v1.1
         with:
           kani-version: "0.67.0"
