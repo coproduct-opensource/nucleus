@@ -480,13 +480,21 @@ pub fn spiffe_uri_from_parsed_svid(
 /// * that URI is a well-formed SPIFFE ID ([`Identity::from_spiffe_uri`]).
 pub fn spiffe_uri_from_csr_der(csr_der: &[u8]) -> Result<String> {
     use x509_parser::certification_request::X509CertificationRequest;
-    use x509_parser::extensions::{GeneralName, ParsedExtension};
     use x509_parser::prelude::FromDer;
 
     let (_, csr) = X509CertificationRequest::from_der(csr_der)
         .map_err(|e| Error::Certificate(format!("failed to parse CSR: {e}")))?;
     csr.verify_signature()
         .map_err(|e| Error::Certificate(format!("CSR signature does not verify: {e}")))?;
+    sole_csr_uri(&csr)
+}
+
+// Read the name only after the caller has verified proof of possession.
+// The same SAN rules apply regardless of signature algorithm.
+pub(super) fn sole_csr_uri(
+    csr: &x509_parser::certification_request::X509CertificationRequest<'_>,
+) -> Result<String> {
+    use x509_parser::extensions::{GeneralName, ParsedExtension};
 
     let mut names = Vec::new();
     for ext in csr.requested_extensions().into_iter().flatten() {

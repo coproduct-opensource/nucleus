@@ -5158,6 +5158,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "ml-dsa"
+version = "0.1.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "6f6d49c3f3f0e10e18ca975ffda66f8da0ec36521c1d911adcbc521bf0743f5c"
+dependencies = [
+ "const-oid",
+ "crypto-common 0.2.2",
+ "ctutils",
+ "hybrid-array",
+ "module-lattice",
+ "pkcs8",
+ "shake",
+ "signature 3.0.0",
+ "zeroize",
+]
+
+[[package]]
 name = "ml-kem"
 version = "0.3.4"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -6168,16 +6185,20 @@ dependencies = [
  "futures-util",
  "hex",
  "hyper-util",
+ "ml-dsa",
+ "ml-kem",
  "nucleus-node-evidence",
  "nucleus-proto",
  "nucleus-recompute",
  "nucleus-tls-provider",
+ "p521",
  "pem",
  "portcullis-core",
  "proptest",
  "prost",
  "rand 0.10.4",
  "rcgen",
+ "redb 5.0.1",
  "reqwest",
  "ring",
  "rustls",
@@ -6197,6 +6218,8 @@ dependencies = [
  "tower",
  "tracing",
  "x509-parser",
+ "yasna",
+ "zeroize",
 ]
 
 [[package]]
@@ -7509,9 +7532,11 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "8e6634cd83c1e13e476d1ffefb06c9c070ec60c3f556cd6f5191fe495759dc08"
 dependencies = [
  "base16ct",
+ "ecdsa",
  "elliptic-curve",
  "primefield",
  "primeorder",
+ "sha2 0.11.0",
 ]
 
 [[package]]

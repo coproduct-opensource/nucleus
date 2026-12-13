@@ -30,6 +30,8 @@ pub mod assurance;
 pub mod attestation;
 pub mod ca;
 pub mod certificate;
+#[cfg(feature = "experimental-composite-svid")]
+pub mod composite;
 pub mod cross_agent;
 pub mod csr;
 pub mod did;
