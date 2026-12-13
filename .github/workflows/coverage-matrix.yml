@@ -412,6 +412,10 @@ jobs:
           IN_DIFF: ${{ needs.mutants-plan.outputs.in_diff }}
           SHARD: ${{ matrix.shard }}/${{ needs.mutants-plan.outputs.shard_count }}
           MUTANTS_JOBS: "3"
+          # Each worker repeatedly rebuilds the same crate in its own scratch
+          # tree. Override setup-rust-toolchain's one-shot default only here.
+          # Incremental state stays in that worker and dies with the shard.
+          CARGO_INCREMENTAL: "1"
         # pipefail so the tool's exit status is the step's (not tee's); the run
         # is allowed to fail here so the decision can say WHY from the report.
         run: |
