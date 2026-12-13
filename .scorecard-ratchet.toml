@@ -133,7 +133,8 @@ population_floor = 211
 # lands.
 # The temporal bounds law suite and the literal delegation suite both count
 # on this tree: 128 of 278 obligations.
-floor_bp = 4604
+# Exhaustive truth-order checks cover all four Verdict values and their bounds.
+floor_bp = 5071
 floor_set = "measurement"
 population_floor = 278
 
@@ -697,7 +698,8 @@ population_floor = 23
 # Three audit constructor waivers now expire when their lint stops firing.
 # The job executor, offer constructor, and bond slashing entry point add
 # three checked expectations, raising coverage from 54/154 to 57/154.
-floor_bp = 3701
+# Three sealed effect methods now expire their lint waivers.
+floor_bp = 3896
 floor_set = "measurement"
 population_floor = 154
 
