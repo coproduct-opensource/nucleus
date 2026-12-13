@@ -3,15 +3,17 @@
 use anyhow::Result;
 use std::{path::Path, process::Command};
 
-pub fn run(root: &Path) -> Result<()> {
-    let check = |package: &str, args: &[&str], required: &[&str]| {
-        let mut cmd = Command::new("cargo");
-        cmd.current_dir(root)
-            .args(["test", "--locked", "-p", package])
-            .args(args);
-        crate::named_tests::run(cmd, required, package)
-    };
+pub(super) fn check(root: &Path, package: &str, args: &[&str], required: &[&str]) -> Result<()> {
+    let mut cmd = Command::new("cargo");
+    cmd.current_dir(root)
+        .args(["test", "--locked", "-p", package])
+        .args(args);
+    crate::named_tests::run(cmd, required, package)
+}
+
+pub(super) fn common(root: &Path) -> Result<()> {
     check(
+        root,
         "portcullis",
         &["--features", "crypto", "--test", "declassify_scope", "--"],
         &[
@@ -24,6 +26,7 @@ pub fn run(root: &Path) -> Result<()> {
         ],
     )?;
     check(
+        root,
         "portcullis",
         &["--features", "crypto", "--test", "kernel_token", "--"],
         &[
@@ -44,8 +47,13 @@ pub fn run(root: &Path) -> Result<()> {
             "verified_token_applied_with_trusted_keys",
             "wrong_key_token_rejected",
         ],
-    )?;
+    )
+}
+
+pub fn run(root: &Path) -> Result<()> {
+    common(root)?;
     check(
+        root,
         "nucleus-ifc-kernel",
         &["--lib", "--", "extracted::declassify"],
         &[
@@ -60,6 +68,7 @@ pub fn run(root: &Path) -> Result<()> {
         ],
     )?;
     check(
+        root,
         "portcullis-core",
         &["--lib", "--", "declassify::"],
         &[

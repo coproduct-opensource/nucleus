@@ -157,8 +157,8 @@ event, not an edit.
 | C1 | "learn the secrets Nucleus holds on its behalf" | PROVED | `crates/portcullis-core/lean/IdentityMaterialNoninterferenceExtracted.lean#identity_material_never_reaches_the_workload`, `crates/portcullis-core/lean/ChannelAdmissionExtracted.lean#no_channel_delivers_secret_to_the_workload`, `crates/nucleus-tool-proxy/src/workload.rs#DEFAULT_WORKLOAD_UID`, `crates/nucleus-tool-proxy/src/workload.rs#PUBLIC_RESERVED` | `crates/xtask/src/c1_inbound_fences.rs` |
 | C2 | "nor those of any other pod" | NOT-YET | `crates/portcullis-core/lean/PodCrossView.lean#cross_pod_noninterference`, `crates/nucleus-node/src/pod_api.rs#caller_may_manage_matches_the_podview_lineage_filter`, `crates/nucleus-node/src/pod_api.rs#pod_b_cannot_observe_pod_a_across_the_auth_and_filter_path`, `scripts/cross-pod-lineage-check.sh`, `scripts/cross-pod-scoped-check.sh`, `docs/cross-pod-view.md` | `.github/workflows/portcullis-core-proven-lean.yml` |
 | C3 | "nor influence which of them get released" | PROVED | `crates/portcullis-core/lean/PodMachineSpike.lean#noninterference` | `.github/workflows/portcullis-core-proven-lean.yml` |
-| C4 | "a governor deliberately released with a single-use token" | TESTED | `crates/portcullis-core/lean/DeclassifySinkScopeExtracted.lean#no_second_apply`, `crates/portcullis/src/kernel/declassify_authority.rs#apply_declassification_token_on`, `crates/portcullis/tests/declassify_rehome_egress.rs#c4_flip_back_on_one_graph`, `crates/portcullis/tests/kernel_token.rs` | `scripts/check-declassify-value-bound.sh` |
-| C5 | "cannot steer which value that is" | PROVED | `crates/portcullis-core/lean/DeclassifySinkScopeExtracted.lean#four_run_value_robustness`, `crates/portcullis/src/flow_graph.rs#value_binding_ok`, `crates/portcullis/tests/declassify_scope.rs#four_run_released_value_is_not_attacker_steerable` | `scripts/check-declassify-value-bound.sh` |
+| C4 | "a governor deliberately released with a single-use token" | TESTED | `crates/portcullis-core/lean/DeclassifySinkScopeExtracted.lean#no_second_apply`, `crates/portcullis/src/kernel/declassify_authority.rs#apply_declassification_token_on`, `crates/portcullis/tests/declassify_rehome_egress.rs#c4_flip_back_on_one_graph`, `crates/portcullis/tests/kernel_token.rs` | `crates/xtask/src/declassify_value_bound.rs` |
+| C5 | "cannot steer which value that is" | PROVED | `crates/portcullis-core/lean/DeclassifySinkScopeExtracted.lean#four_run_value_robustness`, `crates/portcullis/src/flow_graph.rs#value_binding_ok`, `crates/portcullis/tests/declassify_scope.rs#four_run_released_value_is_not_attacker_steerable` | `crates/xtask/src/declassify_value_bound.rs` |
 | C6 | "every mediated channel" | TESTED | `crates/nucleus-ifc-kernel/src/egress_channel.rs#no_channel_is_an_open_hole`, `crates/portcullis-core/lean/MediationScopeExtracted.lean#no_sink_reachable_without_discharge`, `crates/nucleus-ifc-kernel/src/egress_channel.rs#documented_inventory_equals_the_enum`, `scripts/check-egress-probe.sh`, `docs/architecture/mediated-set.md` | `scripts/check-egress-probe.sh` |
 | C7 | "a theorem about the code that ships" | TESTED | `.github/workflows/aeneas-ifc-scoped.yml`, `crates/nucleus-ifc-kernel/src/extracted/identity.rs` | `.github/workflows/aeneas-ifc-scoped.yml` |
 | C8 | "re-checked on every change" | TESTED | `.github/workflows/aeneas-ifc-scoped.yml`, `scripts/check-extracted-callsites.sh`, `scripts/extracted-callsites-manifest.txt` | `scripts/check-extracted-callsites.sh` |
@@ -598,11 +598,11 @@ What each status means, and what it deliberately does not:
   real `FlowGraph` type** (the same type and API the endpoint uses), and the endpoint
   wiring (`verify_declassification`, then `graph.apply_verified(v, now)` on
   `state.flow_graph` — the witness split of 2026-09-27) is asserted by inspection
-  in `scripts/check-declassify-value-bound.sh`. The full
+  in `crates/xtask/src/declassify_value_bound.rs`. The full
   **HTTP-`POST /v1/declassify`-against-a-running-pod e2e** — a real governor request
   flipping a real tool-proxy egress verdict — is **boot-gated** (`boot-a-real-pod`,
   requires `/dev/kvm`) and is the conformance leg, the same shape as C1's runtime
-  conformance. The falsifier `scripts/check-declassify-value-bound.sh` reds if the
+  conformance. The falsifier `crates/xtask/src/declassify_value_bound.rs` reds if the
   value-binding is neutered OR the endpoint is re-pointed at the orphan kernel graph
   (the exact #2235 regression), so the dead-mechanism inversion cannot return silently.
 - **C5 (PROVED — re-promoted 2026-08-10; had been demoted 2026-08-08).** The clause
@@ -636,7 +636,7 @@ What each status means, and what it deliberately does not:
   (equal bytes ⇔ equal tag; unequal ⇔ deny), so the relational theorem transfers to
   the byte-level runtime decision **by tested parity**, not by a proof over 32-byte
   arrays. That is the one gap between the proof and the shipped comparison, and it is
-  gated: the falsifier `scripts/check-declassify-value-bound.sh` runs both the
+  gated: the falsifier `crates/xtask/src/declassify_value_bound.rs` runs both the
   four-run test and the parity test, and reds if value-binding stops refusing a
   substituted value.
 - **C6 (TESTED — promoted from NOT-YET 2026-08-11; complete-mediation Phases 1–3).** Five
