@@ -8,7 +8,6 @@ use std::{
     fs::{File, OpenOptions},
     os::unix::fs::OpenOptionsExt,
     path::Path,
-    sync::Arc,
 };
 
 const META: TableDefinition<&str, &[u8]> = TableDefinition::new("svid-v1");
@@ -18,9 +17,17 @@ fn storage<T, E>(result: Result<T, E>) -> Result<T, Error> {
     result.map_err(|_| Error::Registry)
 }
 
-#[derive(Clone)]
+/// Ownership of one local signing history. Only the publisher can share
+/// it internally. A caller cannot fork the lineage by cloning the handle.
+///
+/// ```compile_fail,E0599
+/// use nucleus_identity::composite::chain::registry::SigningRegistry;
+/// fn fork(registry: SigningRegistry) {
+///     let _second = registry.clone();
+/// }
+/// ```
 pub struct SigningRegistry {
-    db: Arc<Database>,
+    db: Database,
     domain: String,
     id: [u8; 32],
 }
@@ -47,7 +54,9 @@ impl SigningRegistry {
                 .open(path),
         )?;
         let db = storage(
-            Database::builder().create_with_backend(redb::backends::FileBackend::new(file)),
+            Database::builder()
+                .set_concurrency_mode(redb::ConcurrencyMode::ExclusiveWriter)
+                .create_with_backend(redb::backends::FileBackend::new(file)),
         )?;
         let tx = transaction(&db)?;
         {
@@ -59,7 +68,7 @@ impl SigningRegistry {
         storage(tx.commit())?;
         storage(dir.sync_all())?;
         Ok(Self {
-            db: Arc::new(db),
+            db,
             domain: domain.to_owned(),
             id,
         })
@@ -76,7 +85,11 @@ impl SigningRegistry {
     /// Never create an empty history on recovery.
     pub fn open(path: &Path, domain: &str, id: [u8; 32]) -> Result<Self, Error> {
         Identity::node(domain).map_err(|_| Error::Profile)?;
-        let db = storage(Database::open(path))?;
+        let db = storage(
+            Database::builder()
+                .set_concurrency_mode(redb::ConcurrencyMode::ExclusiveWriter)
+                .open(path),
+        )?;
         {
             let read = storage(db.begin_read())?;
             let meta = storage(read.open_table(META))?;
@@ -88,7 +101,7 @@ impl SigningRegistry {
             storage(read.open_table(USED))?;
         }
         Ok(Self {
-            db: Arc::new(db),
+            db,
             domain: domain.to_owned(),
             id,
         })
@@ -189,7 +202,6 @@ mod tests {
     fn concurrent_reservations_serialize() -> Result<(), Error> {
         let tmp = storage(tempfile::tempdir())?;
         let r = SigningRegistry::initialize(&tmp.path().join("registry"), DOMAIN)?;
-        let peer = r.clone();
         let barrier = std::sync::Barrier::new(2);
         let (a, b) = std::thread::scope(|scope| {
             let a = scope.spawn(|| {
@@ -197,7 +209,7 @@ mod tests {
                 r.reserve([1; 64], [2; 64])
             });
             barrier.wait();
-            let b = peer.reserve([3; 64], [2; 64]);
+            let b = r.reserve([3; 64], [2; 64]);
             (a.join(), b)
         });
         let unused = match (a, b) {
@@ -206,6 +218,57 @@ mod tests {
             _ => return Err(Error::Registry),
         };
         r.reserve([unused; 64], [4; 64])
+    }
+
+    #[test]
+    fn publisher_retains_exclusive_writer_until_last_issuer_drops() -> Result<(), Error> {
+        const CHILD: &str = "SVID_WRITER_FIXTURE";
+        if let Ok(encoded) = std::env::var(CHILD) {
+            let pin = storage(storage(hex::decode(encoded))?.try_into())?;
+            let registry = SigningRegistry::open(Path::new("history"), DOMAIN, pin);
+            std::process::exit(match registry {
+                Ok(opened) => {
+                    drop(opened);
+                    71
+                }
+                Err(Error::Registry) => 72,
+                Err(_) => 73,
+            });
+        }
+        let tmp = storage(tempfile::tempdir())?;
+        let path = tmp.path().join("history");
+        let registry = SigningRegistry::initialize(&path, DOMAIN)?;
+        let pin = registry.id();
+        let probe = || -> Result<Option<i32>, Error> {
+            let mut cmd = std::process::Command::new(storage(std::env::current_exe())?);
+            cmd.args([
+                "--exact",
+                concat!(
+                    "composite::chain::registry::tests::",
+                    "publisher_retains_exclusive_writer_until_last_issuer_drops"
+                ),
+            ])
+            .env(CHILD, hex::encode(pin))
+            .current_dir(tmp.path());
+            Ok(storage(cmd.output())?.status.code())
+        };
+        let mut publisher = Publisher::with_registry(registry, Validity::new(10, 900)?)?;
+        assert!(matches!(
+            SigningRegistry::open(&path, DOMAIN, pin),
+            Err(Error::Registry)
+        ));
+        assert_eq!(probe()?, Some(72));
+        let issuer = publisher.intermediate(Validity::new(20, 800)?)?;
+        publisher.rotate(100, 110, 1000)?;
+        drop(publisher);
+        assert_eq!(probe()?, Some(72));
+        drop(issuer);
+        assert_eq!(probe()?, Some(71));
+        let recovered = SigningRegistry::open(&path, DOMAIN, pin)?;
+        assert_eq!(probe()?, Some(72));
+        drop(recovered);
+        assert_eq!(probe()?, Some(71));
+        Ok(())
     }
 
     #[test]

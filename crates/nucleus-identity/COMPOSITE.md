@@ -28,8 +28,8 @@ new requests before consuming either component, including during overlap.
 Existing chains remain verifiable until the earlier of expiry and retirement.
 Closing the publisher rejects subsequent requests. An operation admitted
 before closure can finish. Standalone roots have no publisher lifetime.
-This rule applies within one publisher. It cannot revoke exported keys,
-fence separate publishers sharing a registry, or revoke an established session.
+This rule applies within one publisher. It cannot revoke exported keys
+or terminate established sessions.
 
 Every root, intermediate and workload certificate in a publisher's lineage
 requires two fresh signing components. Issuers share a registry of SHA-512
@@ -47,7 +47,15 @@ once on a new file in a private, stable local directory. Retain its random
 `id()` independently. After restart, call `SigningRegistry::open` with that
 ID and the expected trust domain. Treat any error as a stop condition. Never
 fall back to initialization or an in-memory publisher on failure. Pass the
-registry to `Publisher::with_registry` and share clones for the same lineage.
+registry by value to `Publisher::with_registry`. The handle cannot be cloned.
+Only the private issuance history shares it across rotations and intermediates.
+Use a local filesystem with working exclusive locks and a stable file identity.
+Both initialization and recovery select redb's exclusive writer mode. A second
+publisher must wait until the first publisher and **all** its intermediates
+drop, including retired intermediates. Subscribers hold only public material.
+An attempted competing open fails. Do not initialize another file to retry.
+This excludes concurrent writers to that file. It cannot coordinate distinct
+registries for one domain or detect a copied or restored file.
 The new publisher creates a fresh root and restarts its generation counter.
 Provision its anchor independently. The registry stores no private keys.
 

@@ -192,7 +192,7 @@ fn distinct(a: &PublicKey, b: &PublicKey) -> Result<(), Error> {
 enum History {
     Memory(Arc<Mutex<HashSet<[u8; 64]>>>),
     #[cfg(all(unix, feature = "experimental-durable-svid"))]
-    Durable(registry::SigningRegistry),
+    Durable(Arc<registry::SigningRegistry>),
 }
 
 impl History {

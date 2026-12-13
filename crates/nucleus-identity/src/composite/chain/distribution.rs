@@ -93,7 +93,8 @@ impl Publisher {
         Self::from_root(Root::generate(domain, validity)?, validity)
     }
 
-    /// Start a fresh root using the signing history of this registry.
+    /// Consume the registry to start one publisher. Only its own issuing
+    /// lineage can share the writer, including during a root rotation.
     #[cfg(all(unix, feature = "experimental-durable-svid"))]
     pub fn with_registry(
         registry: super::registry::SigningRegistry,
@@ -101,7 +102,11 @@ impl Publisher {
     ) -> Result<Self, Error> {
         let domain = registry.domain().to_owned();
         Self::from_root(
-            Root::with_history(&domain, validity, super::History::Durable(registry))?,
+            Root::with_history(
+                &domain,
+                validity,
+                super::History::Durable(Arc::new(registry)),
+            )?,
             validity,
         )
     }
