@@ -510,7 +510,10 @@ pub struct SlashOutcome {
 /// `Refutation` is already self-authenticated. Slashes `penalty_bps` of the bond
 /// (capped at the remaining collateral), routes the slashed amount to the
 /// commons, and drives the bond to `Slashed`.
-#[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "Slashing requires independent bond and ownership evidence as well as the penalty policy"
+)]
 pub fn slash(
     bond: Bond,
     bond_vk: &VerifyingKey,
