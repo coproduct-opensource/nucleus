@@ -26,7 +26,7 @@ only way out.
 
 The egress-proofs badge counts the broker's egress decisions that have
 an Aeneas-extracted Lean theorem and a Rust–Lean parity test for every
-registered law. The entry-membership proof covers the first of ten decisions. `cargo xtask egress-proofs` re-derives the
+registered law. Entry membership and operation classification cover two of ten decisions. `cargo xtask egress-proofs` re-derives the
 count from the tree and refuses a proof that holds a `sorry`, is vacuous, or
 states something other than its pinned statement. It does not build the Lean;
 see [docs/egress-as-olog.md](docs/egress-as-olog.md).

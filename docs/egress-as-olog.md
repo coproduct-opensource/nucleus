@@ -57,7 +57,12 @@ The falsifiers are tests in this tree and
 | L4 | Host `fixed_headers` cannot be overridden by the guest: for every fixed name the forwarded value is the operator's. A fixed header may not be a credential, secret, framing or forwarding header. | `fixed_and_secret_headers_are_never_the_guests` (`crates/nucleus-node/src/upstreams.rs`), `a_fixed_header_reaches_the_upstream_and_a_guest_cannot_choose_it` (`crates/nucleus-node/src/broker_stream/tests/headers.rs`), `a_buffered_call_carries_the_fixed_headers_and_binds_them` (`crates/nucleus-node/src/broker_perform.rs`) | stated; enforced by Rust tests; not proved |
 | L5 | An unclassified write (a body-carrying method) to a forge upstream is refused (`Unclassified`), never decided as a fetch. | `a_forge_write_is_what_the_operator_declared_or_refused`, `forge_write_matches_extracted_lean` | `unclassified_forge_write_refused` in ForgeWrite.lean |
 
-The L5 theorem assumes a body-carrying method, absence of a push in the path and query, and absence of a declared effect. It proves that the extracted forge classifier returns `Unclassified` under those conditions. L1 remains open for the same classifier.
+The L5 theorem assumes a body-carrying method, absence of a push in the path and query, and absence of a declared effect. It proves that the extracted forge classifier returns `Unclassified` under those conditions.
+
+For L1, `operation_respects_effect_precedence` takes the push detector's results as inputs.
+A push path or a POST with a push query always yields `GitPush`, without any assumption about lookup in those cases.
+Otherwise the classifier uses the declared operation, refuses an undeclared forge POST, or defaults to a fetch.
+Correctness of the detector and the separate table lookup and overlap checks remains outside this theorem.
 
 ## The decisions, and the metric
 
@@ -77,7 +82,7 @@ Ten functions make these decisions on main. They are pinned in `ci/egress-decisi
 | `forwarded_headers` | `crates/nucleus-node/src/broker_stream.rs` | L4 |
 
 `cargo xtask egress-proofs` prints `{"decisions": N, "proved": M, "pct": P}`, with
-`P = floor(100 * M / N)`. On this tree it prints `{"decisions":10,"proved":1,"pct":10}`.
+`P = floor(100 * M / N)`. On this tree it prints `{"decisions":10,"proved":2,"pct":20}`.
 
 A decision counts as proved only when, for **every** law it cites, an obligation names all of these
 and each one holds:
