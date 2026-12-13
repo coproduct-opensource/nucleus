@@ -109,6 +109,9 @@ fn inventory(root: &Path, workers: usize) -> Result<Vec<Harness>> {
     std::thread::scope(|scope| -> Result<()> {
         let mut handles = Vec::new();
         let inputs = &inputs;
+        // Stripe large packages across workers, but consume results in sorted
+        // path order. Worker count must not decide which error is reported.
+        let mut parsed: Vec<_> = inputs.iter().map(|_| None).collect();
         for offset in 0..workers.min(inputs.len()) {
             handles.push(
                 std::thread::Builder::new()
@@ -116,34 +119,40 @@ fn inventory(root: &Path, workers: usize) -> Result<Vec<Harness>> {
                     .spawn_scoped(scope, move || {
                         inputs
                             .iter()
+                            .enumerate()
                             .skip(offset)
                             .step_by(workers)
-                            .map(|input| Ok((input, parse_source(&input.0)?)))
-                            .collect::<Result<Vec<_>>>()
+                            .map(|(i, input)| (i, parse_source(&input.0)))
+                            .collect::<Vec<_>>()
                     })?,
             );
         }
         for handle in handles {
             let batch = handle
                 .join()
-                .map_err(|_| anyhow::anyhow!("Kani source scanner panicked"))??;
-            for ((file, package, source_target), proofs) in batch {
-                if *source_target {
-                    for linked in &proofs.1 {
-                        let linked = file.parent().context("source has no parent")?.join(linked);
-                        if linked.exists() {
-                            linked_sources.insert(linked.canonicalize()?);
-                        }
+                .map_err(|_| anyhow::anyhow!("Kani source scanner panicked"))?;
+            for (i, result) in batch {
+                parsed[i] = Some(result);
+            }
+        }
+        for ((file, package, source_target), result) in inputs.iter().zip(parsed) {
+            let proofs =
+                result.with_context(|| format!("missing Kani scan for {}", file.display()))??;
+            if *source_target {
+                for linked in &proofs.1 {
+                    let linked = file.parent().context("source has no parent")?.join(linked);
+                    if linked.exists() {
+                        linked_sources.insert(linked.canonicalize()?);
                     }
                 }
-                for name in proofs.0 {
-                    harnesses.push(Harness {
-                        key: format!("{}::{name}", file.strip_prefix(root)?.display()),
-                        package: package.clone(),
-                        name,
-                        source_target: *source_target,
-                    });
-                }
+            }
+            for name in proofs.0 {
+                harnesses.push(Harness {
+                    key: format!("{}::{name}", file.strip_prefix(root)?.display()),
+                    package: package.clone(),
+                    name,
+                    source_target: *source_target,
+                });
             }
         }
         Ok(())
@@ -357,6 +366,37 @@ pub fn check(root: &Path) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn competing_parse_errors_follow_file_order_for_every_worker_count() -> Result<()> {
+        let root = tempfile::tempdir()?;
+        let package = root.path().join("crates/demo");
+        let src = package.join("src");
+        std::fs::create_dir_all(&src)?;
+        std::fs::write(package.join("Cargo.toml"), "[package]\nname = 'demo'\n")?;
+        for i in 0..11 {
+            std::fs::write(
+                src.join(format!("{i:02}.rs")),
+                format!("#[kani::proof] fn p{i}() {{}}"),
+            )?;
+        }
+        for workers in 1..=4 {
+            let rows = inventory(root.path(), workers)?;
+            assert_eq!(rows.len(), 11);
+            for (i, row) in rows.iter().enumerate() {
+                assert_eq!(row.key, format!("crates/demo/src/{i:02}.rs::p{i}"));
+            }
+        }
+        // Worker zero sees 08 before worker three's 03 is joined.
+        for broken in ["08.rs", "03.rs"] {
+            std::fs::write(src.join(broken), "fn broken(")?;
+            for workers in 1..=4 {
+                let error = inventory(root.path(), workers).unwrap_err().to_string();
+                assert!(error.ends_with(broken), "{workers} workers: {error}");
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn inventory_joins_linked_targets_and_rejects_unparseable_inputs() -> Result<()> {
