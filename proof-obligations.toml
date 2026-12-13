@@ -568,8 +568,9 @@ tracking = "#3322"
 
 [[obligation]]
 function = "nucleus_guest_init::remount_root_ro"
-kind = "missing"
-status = "allowlisted"
+kind = "typestate-fault-injection"
+artifact = "crates/nucleus-guest-init/src/seal_tests.rs::remount_failure_prevents_launch"
+status = "proved"
 tracking = "#3323"
 
 [[obligation]]
