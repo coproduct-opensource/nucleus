@@ -15,10 +15,7 @@ fn every_crate_scans_and_the_escapes_are_the_known_set() {
         .parent()
         .and_then(Path::parent)
         .expect("workspace root");
-    let Ok(ws) = closure::load(root) else {
-        eprintln!("cargo metadata unavailable; skipping");
-        return;
-    };
+    let ws = closure::load(root).expect("workspace metadata is required for the escape census");
     let tracked = nucleus_action_key::derive::tracked_files(root).expect("git ls-files");
 
     let mut escaping_crates: Vec<String> = Vec::new();
