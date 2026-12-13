@@ -97,7 +97,7 @@ Nucleus interposes a Firecracker microVM between the AI agent and tool execution
 ### Step 1: Install Nucleus
 
 Install the CLI as described in the canonical
-[install section](../../README.md#install). `nucleus setup` installs the node.
+[install section](../runtime-reference.md#install). `nucleus setup` installs the node.
 
 ```bash
 # Setup (generates secrets, configures VM)
