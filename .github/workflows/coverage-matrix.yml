@@ -37,10 +37,6 @@ env:
     --file crates/portcullis/src/certificate.rs
     --file crates/portcullis/src/delegation.rs
     --file crates/portcullis/src/trust.rs
-  # The pinned cargo-mutants: the hosted-runner fallback installs it, and the
-  # decision refuses a plan or report made by any other version. The
-  # self-hosted image bakes the same version (docker/Dockerfile.runner).
-  CARGO_MUTANTS_VERSION: "27.1.0"
 
 jobs:
   # Detects which crates changed so the heavy coverage/mutation/proof jobs
@@ -274,6 +270,9 @@ jobs:
   # MUTANTS_PER_SHARD=60 is ~17 min of mutants, ~21 min a shard; the cap of 8
   # shards holds a full 607-mutant run at ~76 a shard.
   mutants-plan:
+    # Keep the tool pin in mutation cache keys only. CARGO_* enters the Rust cache hash.
+    env: &mutation-version
+      CARGO_MUTANTS_VERSION: "27.1.0"
     name: Mutation Testing plan
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -370,6 +369,7 @@ jobs:
           retention-days: 14
 
   mutants-shard:
+    env: *mutation-version
     name: Mutation Testing shard ${{ matrix.shard }}
     # Compile-class: cargo-mutants builds and tests portcullis once per mutant.
     # On the gate pool (0.5 CPU request, 2 CPU limit) it hit the 30-minute
@@ -450,6 +450,7 @@ jobs:
           retention-days: 14
 
   mutants:
+    env: *mutation-version
     name: Mutation Testing
     runs-on: ubuntu-24.04
     timeout-minutes: 20
