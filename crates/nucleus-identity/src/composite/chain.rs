@@ -256,6 +256,7 @@ pub struct Root {
     cert: Vec<u8>,
 }
 pub struct Intermediate {
+    generation: Option<distribution::IssuingGeneration>,
     domain: String,
     root: PublicKey,
     issuer: Issuer,
@@ -303,6 +304,7 @@ impl Root {
             validity,
         )?;
         Ok(Intermediate {
+            generation: None,
             domain: self.domain.clone(),
             root: self.issuer.key.public_key(),
             issuer: Issuer {
@@ -333,8 +335,14 @@ impl Intermediate {
         }
         let key = PublicKey::verify_workload_csr(csr, authorized)?;
         distinct(&self.root, &key)?;
-        self.issuer
-            .issue(Role::Workload(authorized), &key, validity)
+        let mut issue = || {
+            self.issuer
+                .issue(Role::Workload(authorized), &key, validity)
+        };
+        match &self.generation {
+            Some(generation) => generation.while_current(issue),
+            None => issue(),
+        }
     }
 }
 
@@ -598,7 +606,14 @@ mod profile_tests {
         publisher
             .subscribe()
             .verify_chain(next.certificate(), &leaf, &id, 130)?;
-        reused(first.issue(&renewed, &id, later));
+        assert!(matches!(
+            first.issue(&renewed, &id, later),
+            Err(Error::RetiredIssuer)
+        ));
+        assert!(matches!(
+            first.issuer.history.reserve(&fresh.public_key()),
+            Err(Error::ReusedComponent)
+        ));
         Ok(())
     }
 

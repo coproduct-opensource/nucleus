@@ -20,8 +20,16 @@ The in-process publisher generates roots and owns the update channel.
 Subscribers read complete generations. Rotation replaces the signing root,
 keeps the previous public anchor until an exclusive deadline and refuses
 another overlapping transition. A zero-length overlap cuts over immediately.
-A previously issued intermediate can still sign until its key is destroyed.
-Its signatures cease to validate under the retired anchor at the deadline.
+Publisher-issued intermediates can issue only in their original generation.
+They check the publisher channel after validating the CSR and hold its read
+lock through reservation and signing. A rotation waits for admitted signing
+operations before publishing the new generation. A retired issuer rejects
+new requests before consuming either component, including during overlap.
+Existing chains remain verifiable until the earlier of expiry and retirement.
+Closing the publisher rejects subsequent requests. An operation admitted
+before closure can finish. Standalone roots have no publisher lifetime.
+This rule applies within one publisher. It cannot revoke exported keys,
+fence separate publishers sharing a registry, or revoke an established session.
 
 Every root, intermediate and workload certificate in a publisher's lineage
 requires two fresh signing components. Issuers share a registry of SHA-512

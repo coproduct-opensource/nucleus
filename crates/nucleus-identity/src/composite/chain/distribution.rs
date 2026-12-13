@@ -44,6 +44,28 @@ pub struct Subscriber {
     rx: watch::Receiver<Arc<Generation>>,
 }
 
+/// Keep the generation read lock through reservation and signing. Publication
+/// takes the matching write lock, so it cannot split those two operations.
+pub(super) struct IssuingGeneration {
+    rx: watch::Receiver<Arc<Generation>>,
+    number: u64,
+}
+
+impl IssuingGeneration {
+    pub(super) fn while_current<T>(
+        &self,
+        issue: impl FnOnce() -> Result<T, Error>,
+    ) -> Result<T, Error> {
+        let current = self.rx.borrow();
+        if current.number != self.number || self.rx.has_changed().is_err() {
+            return Err(Error::RetiredIssuer);
+        }
+        let result = issue();
+        drop(current);
+        result
+    }
+}
+
 /// Public material for the current instant. Consumers must observe the next
 /// generation or refresh at the deadline, whichever comes first.
 pub struct Bundle {
@@ -103,7 +125,12 @@ impl Publisher {
     }
 
     pub fn intermediate(&mut self, validity: Validity) -> Result<Intermediate, Error> {
-        self.root.intermediate(validity)
+        let mut ca = self.root.intermediate(validity)?;
+        ca.generation = Some(IssuingGeneration {
+            rx: self.tx.subscribe(),
+            number: self.tx.borrow().number,
+        });
+        Ok(ca)
     }
 
     /// Generate a new independent root at cutover. Keep only the previous
@@ -202,6 +229,41 @@ impl Subscriber {
 mod tests {
     use super::*;
     use crate::composite::SigningKey;
+
+    #[test]
+    fn overlap_allows_verification_but_only_the_current_issuer_can_sign() -> Result<(), Error> {
+        let id = Identity::new("example.org", "ns", "worker");
+        let window = Validity::new(100, 800)?;
+        let mut publisher = Publisher::new("example.org", Validity::new(10, 1000)?)?;
+        let mut old = publisher.intermediate(window)?;
+        let mut sibling = publisher.intermediate(window)?;
+        assert!(publisher.rotate(90, 1001, 1200).is_err());
+        let before = old.issue(&SigningKey::generate()?.workload_csr(&id)?, &id, window)?;
+        publisher.rotate(100, 200, 1200)?;
+        assert_eq!(
+            publisher
+                .subscribe()
+                .verify_chain(old.certificate(), &before, &id, 101)?
+                .by,
+            VerifiedBy::Retiring { until: 200 }
+        );
+        let fresh = SigningKey::generate()?.workload_csr(&id)?;
+        for stale in [&mut old, &mut sibling] {
+            assert!(matches!(
+                stale.issue(&fresh, &id, window),
+                Err(Error::RetiredIssuer)
+            ));
+        }
+        let mut current = publisher.intermediate(window)?;
+        current.issue(&fresh, &id, window)?;
+        drop(publisher);
+        let another = SigningKey::generate()?.workload_csr(&id)?;
+        assert!(matches!(
+            current.issue(&another, &id, window),
+            Err(Error::RetiredIssuer)
+        ));
+        Ok(())
+    }
 
     #[test]
     fn two_subscribers_and_a_bounded_rollover() -> Result<(), Error> {

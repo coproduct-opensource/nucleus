@@ -155,7 +155,12 @@ mod tests {
         let csr = original.workload_csr(&id)?;
         {
             let mut p = Publisher::with_registry(registry, Validity::new(10, 900)?)?;
+            let mut retired = p.intermediate(window)?;
             p.rotate(100, 100, 1000)?;
+            assert!(matches!(
+                retired.issue(&csr, &id, window),
+                Err(Error::RetiredIssuer)
+            ));
             p.intermediate(window)?.issue(&csr, &id, window)?;
         }
         let recovered = SigningRegistry::open(&path, DOMAIN, pin)?;
