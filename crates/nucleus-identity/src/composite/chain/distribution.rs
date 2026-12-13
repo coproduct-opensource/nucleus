@@ -158,30 +158,45 @@ impl Publisher {
         )?;
         let current = Arc::new(root.anchor());
         super::distinct(&current.key, &old.current.key)?;
-        old.observe(now)?;
-        let number = root.issuer.history.next_generation(Some(old.number))?;
-        let next = Generation {
-            clock: Arc::clone(&old.clock),
-            number,
-            start: now,
-            end: new_end,
-            current,
-            previous: (retire_at > now).then(|| (Arc::clone(&old.current), retire_at)),
-        };
-        self.root = root;
-        self.tx.send_replace(Arc::new(next));
-        Ok(())
+        // A reader must not advance time on the old generation between
+        // checking the cutover and installing its successor. As in issuance,
+        // take the channel lock before reserving in the registry.
+        let mut result = Ok(());
+        self.tx.send_if_modified(|slot| {
+            let reservation = old
+                .observe(now)
+                .and_then(|()| root.issuer.history.next_generation(Some(old.number)));
+            let number = match reservation {
+                Ok(number) => number,
+                Err(error) => {
+                    // Keep the observed time but do not announce a generation.
+                    result = Err(error);
+                    return false;
+                }
+            };
+            self.root = root;
+            *slot = Arc::new(Generation {
+                clock: Arc::clone(&old.clock),
+                number,
+                start: now,
+                end: new_end,
+                current,
+                previous: (retire_at > now).then(|| (Arc::clone(&old.current), retire_at)),
+            });
+            true
+        });
+        result
     }
 }
 
 impl Subscriber {
     fn latest(&self, now: i64) -> Result<Arc<Generation>, Error> {
-        let generation = Arc::clone(&self.rx.borrow());
+        let generation = self.rx.borrow();
         generation.observe(now)?;
         if self.rx.has_changed().is_err() || now < generation.start || now >= generation.end {
             return Err(Error::Profile);
         }
-        Ok(generation)
+        Ok(Arc::clone(&generation))
     }
 
     pub fn bundle(&self, now: i64) -> Result<Bundle, Error> {
@@ -234,6 +249,59 @@ impl Subscriber {
 mod tests {
     use super::*;
     use crate::composite::SigningKey;
+
+    #[test]
+    fn read_and_cutover_have_a_single_order() -> Result<(), Error> {
+        let mut publisher = Publisher::new("example.org", Validity::new(10, 1000)?)?;
+        let reader = publisher.subscribe();
+        let start = std::sync::Barrier::new(2);
+        let (read, cut) = std::thread::scope(|scope| {
+            let read = scope.spawn(|| {
+                start.wait();
+                reader.bundle(200)
+            });
+            start.wait();
+            let cut = publisher.rotate(100, 100, 1100);
+            (read.join().unwrap(), cut)
+        });
+        let generation = read?.generation;
+        match cut {
+            Ok(()) => assert_eq!(generation, 2),
+            Err(Error::Profile) => assert_eq!(generation, 1),
+            Err(error) => return Err(error),
+        }
+        assert_eq!(reader.bundle(200)?.generation, generation);
+        assert!(reader.bundle(199).is_err());
+        Ok(())
+    }
+
+    #[cfg(all(unix, feature = "experimental-durable-svid"))]
+    #[test]
+    fn lost_publication_cannot_reuse_the_reserved_generation() -> Result<(), Error> {
+        use super::super::registry::SigningRegistry;
+        let tmp = tempfile::tempdir().unwrap();
+        let path = tmp.path().join("history");
+        let registry = SigningRegistry::initialize(&path, "example.org")?;
+        let pin = registry.id();
+        let mut publisher = Publisher::with_registry(registry, Validity::new(10, 900)?)?;
+        let reader = publisher.subscribe();
+        // Simulate a durable commit whose acknowledgment never arrived.
+        assert_eq!(publisher.root.issuer.history.next_generation(Some(1))?, 2);
+        for now in [100, 110] {
+            assert!(matches!(
+                publisher.rotate(now, now, 1000),
+                Err(Error::Registry)
+            ));
+            assert!(!reader.rx.has_changed().unwrap());
+            assert!(reader.bundle(now - 1).is_err());
+            assert_eq!(reader.bundle(now)?.generation, 1);
+        }
+        drop(publisher);
+        let registry = SigningRegistry::open(&path, "example.org", pin)?;
+        let restarted = Publisher::with_registry(registry, Validity::new(120, 1000)?)?;
+        assert_eq!(restarted.subscribe().bundle(120)?.generation, 3);
+        Ok(())
+    }
 
     #[test]
     fn overlap_allows_verification_but_only_the_current_issuer_can_sign() -> Result<(), Error> {
