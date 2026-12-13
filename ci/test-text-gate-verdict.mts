@@ -9,7 +9,7 @@ type Step = {
   run?: string;
   env?: Record<string, string>;
 };
-type Job = { if?: string; needs?: string | string[]; steps: Step[]; outputs?: Record<string, string> };
+type Job = { name?: string; if?: string; needs?: string | string[]; steps: Step[]; outputs?: Record<string, string> };
 
 const { jobs } = JSON.parse(
   execFileSync("yq", ["-o=json", ".", ".github/workflows/ci.yml"], { encoding: "utf8" }),
@@ -120,7 +120,21 @@ function output(producer: string, id: string) {
 // Tests remains mandatory even when the workspace was intentionally skipped.
 assert.equal(jobs.test.if, "always()");
 assert.deepEqual(jobs.test.needs, ["changed-crates", "workspace-tests"]);
-assert.equal(jobs["sandbox-trusted-base-gate"].if, "always()");
+// One unconditional producer owns the sandbox context on every event.
+assert.deepEqual(Object.entries(jobs).filter(([id, j]) => (j.name ?? id) === "Sandbox trusted-base gate")
+  .map(([id]) => id), ["text-gates"]);
+assert.equal(text.if, undefined);
+assert.equal(text.needs, undefined);
+assert(!("continue-on-error" in text));
+const pins = text.steps.filter((s) => s.id === "sandbox_trusted_base");
+assert.equal(pins.length, 1);
+assert.equal(pins[0].run, "scripts/check-sandbox-trusted-base.sh");
+assert.equal(pins[0].if, undefined);
+const final = text.steps.at(-1)!;
+assert.equal(text.steps.filter((step) => step.name === "Outcomes").length, 1);
+assert.equal(final.name, "Outcomes");
+assert.equal(final.if, "always()");
+assert(!("continue-on-error" in final));
 const tests = report("test");
 for (const [key, id] of Object.entries({ TESTS: "tests", SDK: "sdk", DOCS: "doctests" })) {
   assert.equal(tests.env[key], "${{ " + output("workspace-tests", id) + " }}", key);
