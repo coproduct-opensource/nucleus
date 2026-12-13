@@ -361,20 +361,23 @@ status = "proved"
 
 [[obligation]]
 function = "portcullis::kernel::Kernel::decide"
-kind = "missing"
-status = "allowlisted"
+kind = "parity"
+status = "proved"
+artifact = "crates/portcullis/tests/decision_parity.rs::direct_decision_precedence_and_consent"
 tracking = "#3310"
 
 [[obligation]]
 function = "portcullis::kernel::Kernel::decide_term"
-kind = "missing"
-status = "allowlisted"
+kind = "parity"
+status = "proved"
+artifact = "crates/portcullis/tests/decision_parity.rs::term_preflight_precedes_runtime_checks"
 tracking = "#3310"
 
 [[obligation]]
 function = "portcullis::kernel::Kernel::decide_term_with_flow"
-kind = "missing"
-status = "allowlisted"
+kind = "parity"
+status = "proved"
+artifact = "crates/portcullis/tests/decision_parity.rs::flow_refusal_precedes_preflight_and_preserves_consent"
 tracking = "#3310"
 
 [[obligation]]
@@ -462,7 +465,7 @@ artifact = "crates/nucleus-tool-proxy/src/pod_cert.rs::only_spiffe_mtls_carries_
 status = "proved"
 tracking = "#3314"
 
-# Still open: needs an AppState fixture to drive the request path.
+# Exercise request bindings and trust anchors against the independent model.
 [[obligation]]
 function = "nucleus_tool_proxy::pod_cert::evaluate_request_cert"
 kind = "parity"
@@ -495,8 +498,9 @@ artifact = "crates/nucleus-control-plane-server/src/auth.rs::small_order_key_is_
 
 [[obligation]]
 function = "nucleus_control_plane_server::routes::require_owner"
-kind = "missing"
-status = "allowlisted"
+kind = "parity"
+status = "proved"
+artifact = "crates/nucleus-control-plane-server/src/routes.rs::every_job_state_hides_non_owners"
 tracking = "#3317"
 
 [[obligation]]
@@ -566,9 +570,7 @@ artifact = "crates/nucleus/src/tests/command.rs::spawn_checked_refuses_an_unconf
 status = "proved"
 tracking = "#3322"
 
-# Still open: the function remounts the live root, so a test that calls it either does nothing
-# (non-Linux, unprivileged) or makes the test host read-only; it needs an injectable mount seam.
-
+# Inject the remount result and check that a failure prevents launch.
 [[obligation]]
 function = "nucleus_guest_init::remount_root_ro"
 kind = "typestate-fault-injection"

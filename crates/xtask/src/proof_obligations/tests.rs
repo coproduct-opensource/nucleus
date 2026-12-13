@@ -575,17 +575,21 @@ fn the_ceiling_must_be_read_not_assumed() {
     assert!(missing_ceiling(fixture().path()).is_err());
 }
 
-/// The committed registry holds on this tree: every seeded row passes, and the missing ratchet
-/// sits exactly at its ceiling.
+/// Every tracked function now has evidence. Reopening a discharged row preserves the
+/// tracked population, so the ceiling check alone would miss that regression.
 #[test]
 fn the_committed_registry_holds() {
-    let (total, _, gaps, errors) = check(&repo()).unwrap();
+    let root = repo();
+    let (total, _, gaps, errors) = check(&root).unwrap();
     assert!(total > 0);
-    assert!(
-        gaps.missing > 0,
-        "the ratchet counted no missing row: {gaps:?}"
-    );
     assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(
+        gaps,
+        Gaps {
+            missing: 0,
+            discharged: missing_ceiling(&root).unwrap(),
+        }
+    );
 }
 
 #[test]
