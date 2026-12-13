@@ -29,10 +29,29 @@ fingerprints of the separate public keys. After profile validation and before
 signing, issuance reserves both fingerprints atomically. A collision consumes
 neither new fingerprint. A signing failure retains the reservation. Renewals
 therefore need a fresh key pair and CSR. The registry grows with issuance
-and survives rotations while any issuer retains it. Independent roots and
-restarted publishers start separate histories. This covers the signing-key
-portion of the rotation model in Nucleus #3766. Durable, cross-publisher
-allocation and key-exchange history remain outside this pilot.
+and survives rotations while any issuer retains it. By default independent
+roots and restarted publishers start separate histories.
+
+### Optional persistent signing history on Unix
+
+Enable `experimental-durable-svid` explicitly. Call `SigningRegistry::initialize`
+once on a new file in a private, stable local directory. Retain its random
+`id()` independently. After restart, call `SigningRegistry::open` with that
+ID and the expected trust domain. Treat any error as a stop condition. Never
+fall back to initialization or an in-memory publisher on failure. Pass the
+registry to `Publisher::with_registry` and share clones for the same lineage.
+The new publisher creates a fresh root and restarts its generation counter.
+Provision its anchor independently. The registry stores no private keys.
+
+One immediate, two-phase redb transaction checks and records both signing
+fingerprints before each signature. A lost response can consume keys without
+issuing a certificate. Use fresh components on retry. Competing requests
+serialize inside the database. Unlike the abstract length check in #3782,
+there is no client-side version token. This implements only the signing
+portion of #3766. Key exchange allocations, detection of a restored or cloned
+database with the same ID, and continuous trust across restarts remain open.
+The process-exit test exercises recovery after commit on a live filesystem.
+It does not simulate a power failure.
 
 All callers must supply trusted Unix seconds. A shared high-water mark rejects
 backdated observations. A clock jump forward can therefore cause an outage.

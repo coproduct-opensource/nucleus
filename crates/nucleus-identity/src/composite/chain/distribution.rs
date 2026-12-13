@@ -68,7 +68,23 @@ pub struct Verified {
 
 impl Publisher {
     pub fn new(domain: &str, validity: Validity) -> Result<Self, Error> {
-        let root = Root::generate(domain, validity)?;
+        Self::from_root(Root::generate(domain, validity)?, validity)
+    }
+
+    /// Start a fresh root using the signing history of this registry.
+    #[cfg(all(unix, feature = "experimental-durable-svid"))]
+    pub fn with_registry(
+        registry: super::registry::SigningRegistry,
+        validity: Validity,
+    ) -> Result<Self, Error> {
+        let domain = registry.domain().to_owned();
+        Self::from_root(
+            Root::with_history(&domain, validity, super::History::Durable(registry))?,
+            validity,
+        )
+    }
+
+    fn from_root(root: Root, validity: Validity) -> Result<Self, Error> {
         let (tx, _) = watch::channel(Arc::new(Generation {
             number: 1,
             clock: Arc::new(AtomicI64::new(validity.start)),

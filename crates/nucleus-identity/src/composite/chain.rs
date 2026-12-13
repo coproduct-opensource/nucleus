@@ -1,7 +1,9 @@
-//! In-memory experimental issuer and closed, three-certificate profile.
+//! Experimental issuer and closed, three-certificate profile.
 //! Only a locally generated root establishes trust. No production CA, TLS,
-//! enrollment policy, persistence or general PKIX path building is involved.
+//! enrollment policy, or general PKIX path building is involved.
 pub mod distribution;
+#[cfg(all(unix, feature = "experimental-durable-svid"))]
+pub mod registry;
 use super::{
     Error, PublicKey, SigningKey,
     enrollment::{algorithm, signed},
@@ -186,14 +188,23 @@ fn distinct(a: &PublicKey, b: &PublicKey) -> Result<(), Error> {
 
 /// Shared by one issuance lineage, including retired roots' intermediates.
 /// Hash public components separately so replacing only one cannot hide reuse.
-#[derive(Clone, Default)]
-struct History(Arc<Mutex<HashSet<[u8; 64]>>>);
+#[derive(Clone)]
+enum History {
+    Memory(Arc<Mutex<HashSet<[u8; 64]>>>),
+    #[cfg(all(unix, feature = "experimental-durable-svid"))]
+    Durable(registry::SigningRegistry),
+}
 
 impl History {
     fn reserve(&self, key: &PublicKey) -> Result<(), Error> {
         let pq: [u8; 64] = Sha512::digest(key.pq.encode()).into();
         let ec: [u8; 64] = Sha512::digest(key.ec.to_sec1_point(false).as_bytes()).into();
-        let mut used = self.0.lock().map_err(|_| Error::Profile)?;
+        let memory = match self {
+            Self::Memory(memory) => memory,
+            #[cfg(all(unix, feature = "experimental-durable-svid"))]
+            Self::Durable(registry) => return registry.reserve(pq, ec),
+        };
+        let mut used = memory.lock().map_err(|_| Error::Profile)?;
         if pq == ec || used.contains(&pq) || used.contains(&ec) {
             return Err(Error::ReusedComponent);
         }
@@ -260,7 +271,7 @@ pub struct Anchor {
 
 impl Root {
     pub fn generate(domain: &str, validity: Validity) -> Result<Self, Error> {
-        Self::with_history(domain, validity, History::default())
+        Self::with_history(domain, validity, History::Memory(Arc::default()))
     }
     fn with_history(domain: &str, validity: Validity, history: History) -> Result<Self, Error> {
         Identity::node(domain).map_err(|_| Error::Profile)?;

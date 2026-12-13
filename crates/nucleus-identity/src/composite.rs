@@ -25,6 +25,8 @@ pub enum Error {
     Key,
     #[error("composite signing component already allocated")]
     ReusedComponent,
+    #[error("signing registry unavailable or inconsistent")]
+    Registry,
     #[error("composite signature rejected")]
     Signature,
     #[error("unexpected certificate signature profile")]

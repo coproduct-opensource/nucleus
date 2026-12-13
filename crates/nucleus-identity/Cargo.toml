@@ -13,6 +13,7 @@ categories = ["cryptography", "network-programming"]
 
 [features]
 experimental-composite-svid = ["dep:ml-dsa", "dep:ml-kem", "dep:zeroize", "dep:p521", "dep:yasna"]
+experimental-durable-svid = ["experimental-composite-svid", "dep:redb"]
 default = []
 # Enable SPIRE integration for production deployments
 spire = ["dep:spiffe", "dep:futures-util"]
@@ -29,6 +30,9 @@ tpm-devid = ["dep:aes", "dep:cfb-mode"]
 test-helpers = []
 # Enable HTTP-based did:web resolution (requires network)
 resolver = ["dep:reqwest"]
+
+[target.'cfg(unix)'.dependencies]
+redb = { workspace = true, optional = true }
 
 [dependencies]
 ml-dsa = { version = "=0.1.2", optional = true, features = ["zeroize"] }
