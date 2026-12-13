@@ -11,7 +11,10 @@
 # Regenerate with `cargo xtask ci-spec inline-gates > ci/inline-gates.txt`
 # (annotations are carried forward).
 #
-# UNCOVERED_CEILING = 83
+# UNCOVERED_CEILING = 73
+#
+# 83 → 73. Ten text reports reject incomplete producer and step evidence.
+# The verdict fixture checks each binding, draft condition and outcome pair.
 #
 # 87 → 83. Each live-path report rejects a skipped or missing outcome.
 # The hosted fixture checks all four reports against 36 producer and step pairs.
@@ -116,17 +119,17 @@ ci.yml::clippy::Require the verified SDK producer | falsified by ci/verifier-sdk
 ci.yml::verifier-sdk::Verify both embedded SDK digests | falsified by ci/verifier-sdk-gates.rb in verifier-sdk
 ci.yml::workspace-tests::Require the verified SDK producer | falsified by ci/verifier-sdk-gates.rb in verifier-sdk
 ci.yml::gates-can-fail::Report | falsified by ci/test-text-gate-verdict.rb in text-gates
-ci.yml::verify-strict::Report | UNCOVERED: no falsifier yet
+ci.yml::verify-strict::Report | ci/test-text-gate-verdict.rb checks the draft condition and all producer and step outcomes
 ci.yml::sandbox-trusted-base-gate::Report | UNCOVERED: no falsifier yet
-ci.yml::failclosed-verifier-gate::Report | UNCOVERED: no falsifier yet
-ci.yml::mediation-gate::Report | UNCOVERED: no falsifier yet
-ci.yml::north-star-ledger::Report | UNCOVERED: no falsifier yet
-ci.yml::extracted-callsites::Report | UNCOVERED: no falsifier yet
-ci.yml::task-compiler-offline::Report | UNCOVERED: no falsifier yet
-ci.yml::ingest-hash-gate::Report | UNCOVERED: no falsifier yet
-ci.yml::kani-divergence-gate::Report | UNCOVERED: no falsifier yet
-ci.yml::sealed-home-gate::Report | UNCOVERED: no falsifier yet
-ci.yml::declassify-governor-keys-sealed::Report | UNCOVERED: no falsifier yet
+ci.yml::failclosed-verifier-gate::Report | ci/test-text-gate-verdict.rb checks the draft condition and all producer and step outcomes
+ci.yml::mediation-gate::Report | ci/test-text-gate-verdict.rb checks the draft condition and all producer and step outcomes
+ci.yml::north-star-ledger::Report | ci/test-text-gate-verdict.rb checks the draft condition and all producer and step outcomes
+ci.yml::extracted-callsites::Report | ci/test-text-gate-verdict.rb checks the draft condition and all producer and step outcomes
+ci.yml::task-compiler-offline::Report | ci/test-text-gate-verdict.rb checks the draft condition and all producer and step outcomes
+ci.yml::ingest-hash-gate::Report | ci/test-text-gate-verdict.rb checks the draft condition and all producer and step outcomes
+ci.yml::kani-divergence-gate::Report | ci/test-text-gate-verdict.rb checks the draft condition and all producer and step outcomes
+ci.yml::sealed-home-gate::Report | ci/test-text-gate-verdict.rb checks the draft condition and all producer and step outcomes
+ci.yml::declassify-governor-keys-sealed::Report | ci/test-text-gate-verdict.rb checks the draft condition and all producer and step outcomes
 ck-policy-aeneas.yml::ck-policy-aeneas::Verify generated Lean matches committed (drift gate) | UNCOVERED: no falsifier yet
 ck-policy-aeneas.yml::ck-policy-aeneas::Ban sorry / admit / native_decide in our proof file | UNCOVERED: no falsifier yet
 ck-policy-lean.yml::ck-policy-lean::Ban sorry / admit / native_decide / sorryAx in ck-policy Lean | UNCOVERED: no falsifier yet

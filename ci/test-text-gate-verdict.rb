@@ -79,7 +79,7 @@ check.call(skip.merge("JOB"=>"failure"), false)
 check.call(skip.merge("JOB"=>"cancelled"), false)
 puts "30 combined Tests verdict cases passed"
 
-# Only an intentionally skipped producer on a draft can suppress a report.
+# Every non-draft event must dispatch the reports, even after producer failure.
 abort "Tests must report scope failures on drafts" unless jobs.fetch("test").fetch("if") == "always()"
 live = {
   "declassify-sink-scope-enforced" => "declassify",
@@ -87,22 +87,49 @@ live = {
   "c1-inbound-fences-enforced" => "c1",
   "gates-can-fail" => "gates"
 }
-(live.keys + %w[owasp-gauntlet policy-kernel-parity]).each do |name|
+# Exercise the literal reports even when a successful draft will omit them.
+# Keep the sandbox pin report unconditional while its producer is migrating.
+text = {
+  "verify-strict" => "verify_strict",
+  "failclosed-verifier-gate" => "failclosed",
+  "mediation-gate" => "mediation",
+  "north-star-ledger" => "north_star",
+  "extracted-callsites" => "extracted_callsites",
+  "task-compiler-offline" => "task_compiler",
+  "ingest-hash-gate" => "ingest_hash",
+  "kani-divergence-gate" => "kani_divergence",
+  "sealed-home-gate" => "sealed_home",
+  "declassify-governor-keys-sealed" => "governor_keys",
+}
+results = %w[success failure cancelled skipped unknown] + [""]
+workspace = %w[owasp-gauntlet policy-kernel-parity]
+(live.keys + text.keys + workspace).each do |name|
   job = jobs.fetch(name)
-  producer = live.key?(name) ? "live-path-gates" : "workspace-tests"
-  abort "wrong producer for #{name}" unless job.fetch("needs") == producer
+  producer = case name
+             when *workspace then "workspace-tests"
+             when *live.keys then "live-path-gates"
+             else "text-gates"
+             end
+  abort "wrong dependency for #{name}" unless job.fetch("needs") == producer
+  id = live[name] || text[name]
+  output = "needs.#{producer}.outputs.#{id}"
+  dispatch = if text.key?(name)
+               "needs.#{producer}.result != 'success' || #{output} != 'success'"
+             else
+               "needs.#{producer}.result != 'skipped'"
+             end
   abort "unsafe report condition for #{name}" unless job.fetch("if") ==
-    "always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.#{producer}.result != 'skipped')"
-  next unless live.key?(name)
+    "always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || #{dispatch})"
+  next if workspace.include?(name)
 
-  step = job.fetch("steps").find { |candidate| candidate["name"] == "Report" }
-  env = step.fetch("env")
-  abort "wrong job binding for #{name}" unless env.fetch("JOB") == "${{ needs.live-path-gates.result }}"
-  abort "wrong output for #{name}" unless env.fetch("STEP") == "${{ needs.live-path-gates.outputs.#{live.fetch(name)} }}"
-  results = ["success", "failure", "skipped", "cancelled", "", "unknown"]
-  results.product(results).each do |result, output|
-    _, status = Open3.capture2e({"JOB"=>result, "STEP"=>output}, "bash", "-eo", "pipefail", "-c", step.fetch("run"))
-    abort "bad report #{name}/#{result}/#{output}" unless status.success? == (result == "success" && output == "success")
+  report = job.fetch("steps").find { |step| step["name"] == "Report" }
+  env = report.fetch("env")
+  abort "wrong producer for #{name}" unless env.fetch("JOB") == "${{ needs.#{producer}.result }}"
+  abort "wrong step for #{name}" unless env.fetch("STEP") == "${{ #{output} }}"
+  abort "wrong output for #{name}" unless jobs.fetch(producer).fetch("outputs").fetch(id) == "${{ steps.#{id}.outcome }}"
+  results.product(results).each do |result, step|
+    _, status = Open3.capture2e({"JOB"=>result, "STEP"=>step}, "bash", "-eo", "pipefail", "-c", report.fetch("run"))
+    abort "bad report #{name}/#{result}/#{step}" unless status.success? == (result == "success" && step == "success")
   end
 end
-puts "6 draft conditions and 144 live-path verdict cases passed"
+puts "#{workspace.size + live.size + text.size} draft conditions, #{live.size * results.size**2} live-path and #{text.size * results.size**2} text report cases passed"
