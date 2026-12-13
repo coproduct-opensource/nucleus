@@ -1,6 +1,7 @@
 //! In-memory experimental issuer and closed, three-certificate profile.
 //! Only a locally generated root establishes trust. No production CA, TLS,
 //! enrollment policy, persistence or general PKIX path building is involved.
+pub mod distribution;
 use super::{
     Error, PublicKey, SigningKey,
     enrollment::{algorithm, signed},

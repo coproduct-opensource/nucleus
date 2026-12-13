@@ -1,0 +1,249 @@
+//! One in-process publisher distributes pinned public roots to experimental
+//! verifiers. Only the publisher can change the current root. Subscribers read
+//! the latest complete generation on every verification, even after a long idle
+//! period. The caller supplies trusted Unix seconds. There is no remote import.
+use super::{Anchor, Error, Identity, Intermediate, PublicKey, Root, Validity};
+use std::sync::{
+    Arc,
+    atomic::{AtomicI64, Ordering},
+};
+use tokio::sync::watch;
+
+struct Generation {
+    clock: Arc<AtomicI64>,
+    number: u64,
+    start: i64,
+    end: i64,
+    current: Arc<Anchor>,
+    previous: Option<(Arc<Anchor>, i64)>,
+}
+
+impl Generation {
+    // Readers share a high-water mark across rotations. Clock rollback must
+    // never make a retired anchor usable again. Only trusted callers supply time.
+    fn observe(&self, now: i64) -> Result<(), Error> {
+        if self.clock.fetch_max(now, Ordering::SeqCst) > now {
+            return Err(Error::Profile);
+        }
+        Ok(())
+    }
+    fn retiring(&self, now: i64) -> Option<(&Anchor, i64)> {
+        self.previous
+            .as_ref()
+            .and_then(|(old, end)| (now < *end).then_some((old.as_ref(), *end)))
+    }
+}
+
+pub struct Publisher {
+    root: Root,
+    tx: watch::Sender<Arc<Generation>>,
+}
+
+#[derive(Clone)]
+pub struct Subscriber {
+    rx: watch::Receiver<Arc<Generation>>,
+}
+
+/// Public material for the current instant. Consumers must observe the next
+/// generation or refresh at the deadline, whichever comes first.
+pub struct Bundle {
+    pub generation: u64,
+    pub trust_domain: String,
+    pub refresh_by: i64,
+    /// Current DER root, followed by the retiring DER root during overlap.
+    pub der: Vec<u8>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+pub enum VerifiedBy {
+    Current,
+    Retiring { until: i64 },
+}
+
+pub struct Verified {
+    pub generation: u64,
+    pub by: VerifiedBy,
+    pub key: PublicKey,
+}
+
+impl Publisher {
+    pub fn new(domain: &str, validity: Validity) -> Result<Self, Error> {
+        let root = Root::generate(domain, validity)?;
+        let (tx, _) = watch::channel(Arc::new(Generation {
+            number: 1,
+            clock: Arc::new(AtomicI64::new(validity.start)),
+            start: validity.start,
+            end: validity.end,
+            current: Arc::new(root.anchor()),
+            previous: None,
+        }));
+        Ok(Self { root, tx })
+    }
+
+    pub fn subscribe(&self) -> Subscriber {
+        Subscriber {
+            rx: self.tx.subscribe(),
+        }
+    }
+
+    pub fn intermediate(&mut self, validity: Validity) -> Result<Intermediate, Error> {
+        self.root.intermediate(validity)
+    }
+
+    /// Generate a new independent root at cutover. Keep only the previous
+    /// public anchor until the explicit deadline. Never extend its lifetime.
+    pub fn rotate(&mut self, now: i64, retire_at: i64, new_end: i64) -> Result<(), Error> {
+        let old = Arc::clone(&self.tx.borrow());
+        if now < old.start
+            || now >= old.end
+            || old.retiring(now).is_some()
+            || retire_at < now
+            || retire_at > old.end
+            || retire_at >= new_end
+        {
+            return Err(Error::Profile);
+        }
+        let number = old.number.checked_add(1).ok_or(Error::Profile)?;
+        let root = Root::generate(&self.root.domain, Validity::new(now, new_end)?)?;
+        let current = Arc::new(root.anchor());
+        super::distinct(&current.key, &old.current.key)?;
+        old.observe(now)?;
+        let next = Generation {
+            clock: Arc::clone(&old.clock),
+            number,
+            start: now,
+            end: new_end,
+            current,
+            previous: (retire_at > now).then(|| (Arc::clone(&old.current), retire_at)),
+        };
+        self.root = root;
+        self.tx.send_replace(Arc::new(next));
+        Ok(())
+    }
+}
+
+impl Subscriber {
+    fn latest(&self, now: i64) -> Result<Arc<Generation>, Error> {
+        let generation = Arc::clone(&self.rx.borrow());
+        generation.observe(now)?;
+        if self.rx.has_changed().is_err() || now < generation.start || now >= generation.end {
+            return Err(Error::Profile);
+        }
+        Ok(generation)
+    }
+
+    pub fn bundle(&self, now: i64) -> Result<Bundle, Error> {
+        let g = self.latest(now)?;
+        let mut der = g.current.certificate().to_vec();
+        let mut refresh_by = g.end;
+        if let Some((old, end)) = g.retiring(now) {
+            der.extend_from_slice(old.certificate());
+            refresh_by = end;
+        }
+        Ok(Bundle {
+            generation: g.number,
+            trust_domain: g.current.domain.clone(),
+            refresh_by,
+            der,
+        })
+    }
+
+    pub fn verify_chain(
+        &self,
+        ca: &[u8],
+        leaf: &[u8],
+        expected: &Identity,
+        now: i64,
+    ) -> Result<Verified, Error> {
+        let g = self.latest(now)?;
+        let (by, key) = match g.current.verify_chain(ca, leaf, expected, now) {
+            Ok(key) => (VerifiedBy::Current, key),
+            Err(err) => {
+                let (old, until) = g.retiring(now).ok_or(err)?;
+                (
+                    VerifiedBy::Retiring { until },
+                    old.verify_chain(ca, leaf, expected, now)?,
+                )
+            }
+        };
+        // Reject a verification that raced with publication.
+        if !Arc::ptr_eq(&g, &self.latest(now)?) {
+            return Err(Error::Profile);
+        }
+        Ok(Verified {
+            generation: g.number,
+            by,
+            key,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::composite::SigningKey;
+
+    #[test]
+    fn two_subscribers_and_a_bounded_rollover() -> Result<(), Error> {
+        let id = Identity::new("example.org", "ns", "worker");
+        let mut publisher = Publisher::new("example.org", Validity::new(10, 1000)?)?;
+        let live = publisher.subscribe();
+        let idle = live.clone();
+        let mut ca = publisher.intermediate(Validity::new(10, 900)?)?;
+        let old = ca.issue(
+            &SigningKey::generate()?.workload_csr(&id)?,
+            &id,
+            Validity::new(20, 800)?,
+        )?;
+        let first = live.bundle(50)?;
+        assert_eq!(
+            idle.verify_chain(ca.certificate(), &old, &id, 50)?
+                .generation,
+            1
+        );
+        assert!(publisher.rotate(60, 1001, 2000).is_err());
+        assert_eq!(live.bundle(60)?.der, first.der);
+        publisher.rotate(100, 200, 2000)?;
+        let overlap = live.bundle(100)?;
+        assert_eq!(overlap.generation, 2);
+        assert_eq!(overlap.refresh_by, 200);
+        assert!(overlap.der.ends_with(&first.der));
+        assert!(publisher.rotate(150, 180, 2100).is_err());
+        let mut next = publisher.intermediate(Validity::new(100, 1000)?)?;
+        let new = next.issue(
+            &SigningKey::generate()?.workload_csr(&id)?,
+            &id,
+            Validity::new(110, 900)?,
+        )?;
+        assert_eq!(
+            live.verify_chain(ca.certificate(), &old, &id, 199)?.by,
+            VerifiedBy::Retiring { until: 200 }
+        );
+        assert_eq!(
+            live.verify_chain(next.certificate(), &new, &id, 199)?.by,
+            VerifiedBy::Current
+        );
+        assert!(live.verify_chain(ca.certificate(), &old, &id, 200).is_err());
+        assert!(idle.verify_chain(ca.certificate(), &old, &id, 200).is_err());
+        assert!(idle.verify_chain(ca.certificate(), &old, &id, 199).is_err());
+        assert!(publisher.subscribe().bundle(199).is_err());
+        assert_eq!(
+            idle.verify_chain(next.certificate(), &new, &id, 200)?
+                .generation,
+            2
+        );
+        assert_eq!(
+            idle.bundle(200)?.der.len() + first.der.len(),
+            overlap.der.len()
+        );
+        publisher.rotate(220, 220, 3000)?;
+        assert!(
+            idle.verify_chain(next.certificate(), &new, &id, 220)
+                .is_err()
+        );
+        assert_eq!(idle.bundle(220)?.generation, 3);
+        drop(publisher);
+        assert!(live.bundle(221).is_err());
+        Ok(())
+    }
+}

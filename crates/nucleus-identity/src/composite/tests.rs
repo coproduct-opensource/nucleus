@@ -71,3 +71,32 @@ fn component_substitution_and_stripping() {
     assert!(a.sign(m, &[0; 256]).is_err());
     assert!(PublicKey::decode(&key.encode()[..PQ_KEY]).is_err());
 }
+
+// Public-only reverse interop fixture. BC generated a fresh composite pair,
+// requested a critical URI SAN (empty subject), and signed the ASCII message
+// using its native composite Signature provider with the default empty context.
+#[test]
+fn bouncy_castle_csr_and_signature() {
+    let fixture: serde_json::Value = serde_json::from_str(include_str!("bc187.json")).unwrap();
+    let decode = |field: &str| STANDARD.decode(fixture[field].as_str().unwrap()).unwrap();
+    let id = crate::Identity::new("example.org", "ns", "worker");
+    let csr = decode("csr");
+    let key = PublicKey::verify_workload_csr(&csr, &id).unwrap();
+    let sig = decode("signature");
+    key.verify_strict(b"interop", b"", &sig).unwrap();
+    assert!(key.verify_strict(b"interop!", b"", &sig).is_err());
+    assert!(key.verify_strict(b"interop", b"other", &sig).is_err());
+    let mut issuer =
+        chain::Root::generate("example.org", chain::Validity::new(10, 1000).unwrap()).unwrap();
+    let mut ca = issuer
+        .intermediate(chain::Validity::new(20, 900).unwrap())
+        .unwrap();
+    let leaf = ca
+        .issue(&csr, &id, chain::Validity::new(30, 600).unwrap())
+        .unwrap();
+    let accepted = issuer
+        .anchor()
+        .verify_chain(ca.certificate(), &leaf, &id, 31)
+        .unwrap();
+    assert_eq!(accepted.encode(), key.encode());
+}
