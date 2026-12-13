@@ -200,7 +200,7 @@ jobs:
       - name: Every pin names a real test; the unpinned set may only shrink
         id: sandbox_trusted_base
         continue-on-error: true
-        run: scripts/check-sandbox-trusted-base.sh
+        run: cargo run -q -p xtask -- sandbox-trusted-base
       - name: Forbid a verifier that reports success where it cannot check
         id: failclosed
         continue-on-error: true

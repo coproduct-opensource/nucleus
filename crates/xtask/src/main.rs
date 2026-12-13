@@ -338,6 +338,8 @@ enum Command {
     /// open gate. Ratcheted, not driven to zero: whether a given check should be required is a
     /// judgement about cost, and this only makes the gap visible and un-growable.
     AssuranceRequired,
+    /// Check the sandbox manifest pins and exact unpinned ceiling.
+    SandboxTrustedBase,
     /// The scan-vs-allowlist family, decided once instead of by five copies of the same
     /// `#[cfg(test)]`-stripping awk program. Adds what the copies cannot say: a pattern that
     /// matches nothing has stopped watching, and an allowlist may only shrink.
@@ -702,6 +704,7 @@ mod proof_obligations;
 mod push_auth;
 mod release_reference;
 mod rerun_plan;
+mod sandbox_trusted_base;
 mod schedule_liveness;
 mod scoreboard;
 mod scorecard;
@@ -916,6 +919,7 @@ fn main() -> Result<()> {
             code => std::process::exit(code),
         },
         Command::AssuranceRequired => assurance_required::check(&std::env::current_dir()?),
+        Command::SandboxTrustedBase => sandbox_trusted_base::check(&repo_root()?),
         Command::AllowlistGates { parity } => {
             let root = std::env::current_dir()?;
             if parity {
