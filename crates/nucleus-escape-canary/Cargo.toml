@@ -18,4 +18,5 @@ serde_json = { workspace = true }
 tempfile = { workspace = true }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+tempfile = { workspace = true }
 nix = { version = "0.32", default-features = false, features = ["mount", "fs", "ptrace", "socket", "time", "net"] }
