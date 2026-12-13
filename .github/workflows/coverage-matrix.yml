@@ -513,15 +513,11 @@ jobs:
       - name: Count Kani proofs
         if: ${{ needs.changed-crates.outputs.all == 'true' || needs.changed-crates.outputs.crates != '' }}
         id: kani-count
-        run: |
-          # One census, counted by scripts/check-kani-proof-count.sh (#2561): the
-          # inlined grep -rc on a DIRECTORY printed per-file lines, the arithmetic
-          # errored, PROOF_COUNT was never set, and the gate passed on "".
-          PROOF_COUNT=$(scripts/check-kani-proof-count.sh --count)
-          MINIMUM=$(tr -d '[:space:]' < .kani-minimum-proofs)
-          echo "count=$PROOF_COUNT" >> "$GITHUB_OUTPUT"
-          echo "minimum=$MINIMUM" >> "$GITHUB_OUTPUT"
-          scripts/check-kani-proof-count.sh --strict
+        env:
+          KANI_EMIT_COUNTS: "true"
+          CARGO_PROFILE_DEV_DEBUG: "0"
+          CARGO_INCREMENTAL: "0"
+        run: cargo run -q --locked -p xtask -- kani-coverage
       - name: Count verification artifacts
         if: ${{ needs.changed-crates.outputs.all == 'true' || needs.changed-crates.outputs.crates != '' }}
         id: counts
@@ -540,7 +536,7 @@ jobs:
 
           KANI="${{ steps.kani-count.outputs.count }}"
           KANI_MIN="${{ steps.kani-count.outputs.minimum }}"
-          if [ -n "$KANI" ] && [ "$KANI" -ge "$KANI_MIN" ]; then
+          if [ "${{ steps.kani-count.outcome }}" = success ] && [ -n "$KANI" ] && [ "$KANI" -eq "$KANI_MIN" ]; then
             echo "| Kani BMC harnesses | $KANI | $KANI_MIN | pass |" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "| Kani BMC harnesses | ${KANI:-?} | ${KANI_MIN:-?} | FAIL |" >> "$GITHUB_STEP_SUMMARY"

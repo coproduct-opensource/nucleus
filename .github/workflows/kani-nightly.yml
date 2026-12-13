@@ -106,11 +106,7 @@ jobs:
             --harness proof_budget_ledger_release_conserves
             --harness proof_seccomp_policy_monotone
       - name: Proof count regression gate
-        run: |
-          # One census, counted by scripts/check-kani-proof-count.sh (#2561): the
-          # inlined grep -rc on a DIRECTORY printed per-file lines, the arithmetic
-          # errored, PROOF_COUNT was never set, and the gate passed on "".
-          scripts/check-kani-proof-count.sh --strict
+        run: cargo run -q --locked -p xtask -- kani-coverage
       - name: Save the verified Kani toolchain on main
         if: github.ref == 'refs/heads/main' && steps.kani_cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
@@ -374,11 +370,7 @@ jobs:
           kani-version: "0.67.0"
           args: "-p portcullis --solver cadical"
       - name: Proof count regression gate
-        run: |
-          # One census, counted by scripts/check-kani-proof-count.sh (#2561): the
-          # inlined grep -rc on a DIRECTORY printed per-file lines, the arithmetic
-          # errored, PROOF_COUNT was never set, and the gate passed on "".
-          scripts/check-kani-proof-count.sh --strict
+        run: cargo run -q --locked -p xtask -- kani-coverage
       - name: Summary
         if: always()
         env:

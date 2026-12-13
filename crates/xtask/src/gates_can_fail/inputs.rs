@@ -299,6 +299,19 @@ impl Index {
             return hit.clone();
         }
         let mut out: BTreeSet<String> = CARGO_COMMON.iter().map(|s| (*s).to_string()).collect();
+        // Directory walks include newly added crates and workflow files that
+        // cannot be recovered from individual Rust path literals.
+        if sub == "kani-coverage" {
+            out.extend(
+                [
+                    ".kani-minimum-proofs",
+                    "crates/",
+                    ".github/workflows/",
+                    "KANI-STATUS.md",
+                ]
+                .map(str::to_owned),
+            );
+        }
         out.extend(self.pkg_dirs("xtask").into_iter().map(|d| format!("{d}/")));
         let src = "crates/xtask/src";
         let mut name = sub.replace('-', "_");

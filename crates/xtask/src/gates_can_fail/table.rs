@@ -414,7 +414,7 @@ pub fn probes() -> Vec<Probe> {
             perturb: pert!(perturb_default_target_unbuilt),
         },
         Probe {
-            family: script("check-kani-proof-count.sh", "--strict"),
+            family: xtask("kani-coverage"),
             target: "crates/portcullis/src/kani.rs",
             desc: "a deleted Kani harness",
             perturb: pert!(perturb_kani_harness_deleted),
@@ -552,7 +552,6 @@ pub const SELF_FALSIFIED: &[&str] = &[
 pub const SHIM_COVERED: &[&str] = &[
     "inert-authority scripts/check-inert-authority.sh",
     "law-mechanisms  scripts/check-law-mechanisms.sh",
-    "kani-coverage   scripts/check-kani-proof-count.sh",
     // A READER for `check-lean-libs-built.sh`, which decides on what it reads and is probed
     // twice; its old exemption named a different program's needs.
     "lean-action-builds scripts/check-lean-libs-built.sh",

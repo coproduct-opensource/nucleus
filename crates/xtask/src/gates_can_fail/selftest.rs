@@ -293,5 +293,19 @@ pub fn run(root: &Path, idx: &Index) -> bool {
             );
         }
     }
+    let kani = idx.xtask_inputs("kani-coverage");
+    for input in [
+        ".kani-minimum-proofs",
+        "crates/",
+        ".github/workflows/",
+        "KANI-STATUS.md",
+    ] {
+        if !kani.contains(input) {
+            say(
+                false,
+                format!("  FAIL  self-test: missing Kani input {input}"),
+            );
+        }
+    }
     fails == 0
 }

@@ -348,7 +348,7 @@ enum Command {
         parity: bool,
     },
     /// Every source Kani harness must have a CI lane or a named documented exception.
-    KaniCoverage,
+    KaniCoverage(kani_coverage::Census),
     /// Every row of `proof-obligations.toml` (#2585) still holds: the function exists, its
     /// artifact exists and is run (a Kani lane; a Lean-action tier), and the artifact is not
     /// vacuous (a harness names the function and ends in `kani::cover!`; a theorem's
@@ -705,6 +705,7 @@ mod proof_obligations;
 mod push_auth;
 mod release_reference;
 mod rerun_plan;
+mod runner_file;
 mod schedule_liveness;
 mod scoreboard;
 mod scorecard;
@@ -932,7 +933,7 @@ fn main() -> Result<()> {
                 allowlist_gates::check(&root)
             }
         }
-        Command::KaniCoverage => kani_coverage::check(&std::env::current_dir()?),
+        Command::KaniCoverage(args) => args.run(&std::env::current_dir()?),
         Command::ProofObligations { derive } => proof_obligations::run(&repo_root()?, derive),
         // Exit code mapped here rather than inside the check, so a unit test
         // calling `run()` survives — the SelfPin arm's reasoning.
