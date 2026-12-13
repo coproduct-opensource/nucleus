@@ -10,8 +10,7 @@ name: Constitutional Gate (in-repo)
 # (monotonicity + may_not_modify, signatures skipped) runs unconditionally;
 # Admit mode (signed witness + trust roots) is a roadmap follow-up.
 #
-# A no-op twin (ck-admit-noop.yml) reports the SAME context on PRs that do NOT
-# touch these paths, so this job can be a REQUIRED status check.
+# The gate runs for matching pull requests, merge groups, and manual dispatch.
 
 on:
   pull_request:

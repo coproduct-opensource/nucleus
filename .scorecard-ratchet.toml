@@ -131,7 +131,9 @@ population_floor = 211
 # CommandLattice, BudgetLattice and TimeLattice have never had associativity or
 # absorption checked -- so it is its own commit. This number rises when that
 # lands.
-floor_bp = 4280
+# The temporal bounds law suite and the literal delegation suite both count
+# on this tree: 128 of 278 obligations.
+floor_bp = 4604
 floor_set = "measurement"
 population_floor = 278
 
@@ -283,7 +285,9 @@ population_floor = 278
 # all seven from its first commit. 46 of 103 = 44.66%.
 # 2026-11-20: nucleus-release-server, which decides what a request is answered from, denies
 # all seven from its first commit, in its library and its binary. 47 of 104 = 45.19%.
-floor_bp = 4666
+# Rubric grade migration reuses checked target positions and declares totality.
+# Together with bundle CAS, 50 of 105 production crates enforce all seven lints.
+floor_bp = 4761
 floor_set = "measurement"
 population_floor = 105
 
@@ -493,7 +497,8 @@ population_floor = 30
 #
 # 2026-12-06: bounded artifact reads lift ToolResponse as Untrusted/Internal,
 # matching its intrinsic label. Three of 23 non-custom kinds are now lifted.
-floor_bp = 1304
+# Proposed measurement: typed node HTTP responses raise coverage to 4 of 23.
+floor_bp = 1739
 floor_set = "measurement"
 population_floor = 23
 
@@ -690,7 +695,9 @@ population_floor = 23
 # denominator shrank, not because anything was discharged; pinned at the measurement.
 # 50/153 = 32.67%.
 # Three audit constructor waivers now expire when their lint stops firing.
-floor_bp = 3506
+# The job executor, offer constructor, and bond slashing entry point add
+# three checked expectations, raising coverage from 54/154 to 57/154.
+floor_bp = 3701
 floor_set = "measurement"
 population_floor = 154
 
