@@ -157,6 +157,28 @@ theorem deadline_final (s : State) (c : Cutover) (changed : (cut s c).current �
     exact Nat.le_trans expired (Nat.le_max_right _ _)
   · simp [observe, publish, overlap] at eq
 
+/-- Once a read observes the current certificate's exclusive expiry, even a
+    backdated rotation cannot extend this publisher's lifetime. -/
+theorem expiry_final (s : State) (expired : s.expiry ≤ s.high)
+    (events : List Event) (root now : Nat) :
+    (events.foldl step s).current = s.current ∧
+    (events.foldl step s).committed = s.committed ∧
+    ¬ accepts (events.foldl step s) root now := by
+  induction events generalizing s with
+  | nil =>
+    refine ⟨rfl, rfl, ?_⟩
+    intro accepted
+    exact Nat.not_lt_of_ge (Nat.le_trans expired accepted.1) accepted.2.2.1
+  | cons e rest ih =>
+    rw [List.foldl_cons]
+    cases e with
+    | read t => exact ih (observe s t) (Nat.le_trans expired (Nat.le_max_left _ _))
+    | rotate c =>
+      have invalid : ¬ valid s c := fun ok =>
+        Nat.not_lt_of_ge (Nat.le_trans expired ok.1) ok.2.2.1
+      simp only [step, cut, if_neg invalid]
+      exact ih s expired
+
 /-- Reads and retries cannot repair a stale channel. Reopening a registry
     is outside this lifetime and requires a new publisher. -/
 theorem stale_channel (s : State) (stale : s.current < s.committed) (events : List Event) :
@@ -203,5 +225,7 @@ private def nextState := cut initial change
 #guard (cut nextState ⟨150, 160, 600, .acknowledged⟩).current == 3
 #guard (cut initial {change with delivery := .lost}).committed == 2
 #guard (cut initial {change with delivery := .interrupted}).committed == 1
+#guard (cut initial ⟨299, 300, 500, .acknowledged⟩).current == 2
+#guard (cut (observe initial 300) ⟨299, 300, 500, .acknowledged⟩).current == 1
 
 end CiSpec.SvidMigration.Registry.Rollover
