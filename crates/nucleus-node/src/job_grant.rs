@@ -323,9 +323,9 @@ impl JobGate {
             .map_err(|_| JobRefusal::Unavailable)?;
         // `ProofGate::open` has refused anything but a bare https origin ending in `/`.
         let origin = origin.trim_end_matches('/').to_owned();
-        let mut mac_key = [0u8; 32];
-        ring::rand::SecureRandom::fill(&ring::rand::SystemRandom::new(), &mut mac_key)
-            .map_err(|_| JobRefusal::Unavailable)?;
+        let mac_key = ring::rand::generate::<[u8; 32]>(&ring::rand::SystemRandom::new())
+            .map_err(|_| JobRefusal::Unavailable)?
+            .expose();
         Ok(Self {
             registry,
             proofs,

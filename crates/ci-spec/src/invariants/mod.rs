@@ -5,6 +5,7 @@
 
 pub mod concurrency;
 pub mod gates;
+pub mod hosted_runners;
 pub mod merge_group;
 pub mod producers;
 pub mod replacement;
