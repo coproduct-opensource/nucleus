@@ -127,24 +127,34 @@ for (const [key, id] of Object.entries({ TESTS: "tests", SDK: "sdk", DOCS: "doct
 }
 assert.equal(tests.env.JOB, "${{ needs.workspace-tests.result }}");
 assert.equal(tests.env.SCOPE, "${{ needs.changed-crates.result }}");
-assert.equal(
-  tests.env.ALLOW_SKIP,
-  "${{ github.event_name == 'pull_request' && (github.event.pull_request.draft == true || (needs.changed-crates.outputs.all == 'false' && needs.changed-crates.outputs.crates == '')) }}",
-);
+assert.equal(tests.env.EVENT, "${{ github.event_name }}");
+assert.equal(tests.env.DRAFT, "${{ github.event.pull_request.draft }}");
+assert.equal(tests.env.EMPTY_SCOPE, "${{ needs.changed-crates.outputs.empty_workspace }}");
+assert.equal(jobs["changed-crates"].outputs?.empty_workspace, "${{ steps.detect.outputs.empty_workspace }}");
 const green = { TESTS: "success", SDK: "success", DOCS: "success", JOB: "success", SCOPE: "success" };
 function checkTests(changes: Record<string, string>, pass: boolean) {
-  replay(tests.run, pass, "Tests " + JSON.stringify(changes), { ALLOW_SKIP: "false", ...green, ...changes });
+  replay(tests.run, pass, "Tests " + JSON.stringify(changes), {
+    EVENT: "pull_request", DRAFT: "false", EMPTY_SCOPE: "false", ...green, ...changes,
+  });
 }
 checkTests({}, true);
 for (const key of Object.keys(green)) {
   for (const failure of failures) checkTests({ [key]: failure }, false);
 }
-const skip = { JOB: "skipped", ALLOW_SKIP: "true", TESTS: "", SDK: "", DOCS: "" };
+const skip = { JOB: "skipped", DRAFT: "true", TESTS: "", SDK: "", DOCS: "" };
 checkTests(skip, true);
 checkTests({ ...skip, SCOPE: "failure" }, false);
 checkTests({ ...skip, JOB: "failure" }, false);
 checkTests({ ...skip, JOB: "cancelled" }, false);
-console.log("30 combined Tests verdict cases passed");
+for (const EVENT of ["pull_request", "merge_group", "push", ""]) {
+  for (const EMPTY_SCOPE of ["true", "false", ""]) {
+    const empty = { ...skip, DRAFT: "false", EVENT, EMPTY_SCOPE };
+    checkTests(empty, EMPTY_SCOPE === "true" && ["pull_request", "merge_group"].includes(EVENT));
+    checkTests({ ...empty, SCOPE: "failure" }, false);
+  }
+}
+checkTests({ ...skip, EVENT: "merge_group" }, false);
+console.log("55 combined Tests verdict cases passed");
 
 const reports = {
   "workspace-tests": { "owasp-gauntlet": "owasp", "policy-kernel-parity": "k4" },

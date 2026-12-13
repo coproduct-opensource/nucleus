@@ -26,6 +26,7 @@ jobs:
     outputs:
       all: ${{ steps.detect.outputs.all }}
       crates: ${{ steps.detect.outputs.crates }}
+      empty_workspace: ${{ steps.detect.outputs.empty_workspace }}
       a2a: ${{ steps.detect.outputs.a2a }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -90,6 +91,10 @@ jobs:
 
           echo "all=$all" >> "$GITHUB_OUTPUT"
           echo "crates=$crates" >> "$GITHUB_OUTPUT"
+          # Missing outputs must never look like a positive empty-scope decision.
+          empty_workspace=false
+          if [[ "$all" == false && -z "$crates" ]]; then empty_workspace=true; fi
+          echo "empty_workspace=$empty_workspace" >> "$GITHUB_OUTPUT"
           echo "a2a=$a2a" >> "$GITHUB_OUTPUT"
 
           {
@@ -743,12 +748,16 @@ jobs:
         env:
           JOB: ${{ needs.workspace-tests.result }}
           SCOPE: ${{ needs.changed-crates.result }}
-          ALLOW_SKIP: ${{ github.event_name == 'pull_request' && (github.event.pull_request.draft == true || (needs.changed-crates.outputs.all == 'false' && needs.changed-crates.outputs.crates == '')) }}
+          EVENT: ${{ github.event_name }}
+          DRAFT: ${{ github.event.pull_request.draft }}
+          EMPTY_SCOPE: ${{ needs.changed-crates.outputs.empty_workspace }}
           TESTS: ${{ needs.workspace-tests.outputs.tests }}
           SDK: ${{ needs.workspace-tests.outputs.sdk }}
           DOCS: ${{ needs.workspace-tests.outputs.doctests }}
         run: |
-          if [[ "$SCOPE" == success && "$JOB" == skipped && "$ALLOW_SKIP" == true ]]; then
+          if [[ "$SCOPE" == success && "$JOB" == skipped ]] &&
+             [[ ( "$EVENT" == pull_request && ( "$DRAFT" == true || "$EMPTY_SCOPE" == true ) ) ||
+                ( "$EVENT" == merge_group && "$EMPTY_SCOPE" == true ) ]]; then
             exit 0
           fi
           echo "scope=$SCOPE workspace=$JOB tests=$TESTS sdk=$SDK doctests=$DOCS"
