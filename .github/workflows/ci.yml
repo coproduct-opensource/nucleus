@@ -176,10 +176,9 @@ jobs:
   # read them — that is why `check-gates-can-fail.sh` runs last inside
   # `live-path-gates` and not here.
   #
-  # Each step is `continue-on-error`, so the job is green even when a gate
-  # reds; the relays below turn each outcome back into its own required
-  # context. No context name changes, so `ci/required-checks.txt` and branch
-  # protection are untouched.
+  # Each gate can finish independently. Outcomes checks every result and
+  # fails the producer if any gate did not succeed. The reports below
+  # expose individual contexts for branch protection.
   text-gates:
     name: Text gates (one pod)
     runs-on: ubuntu-slim
@@ -767,15 +766,16 @@ jobs:
             exit 1
           fi
 
-  # Only suppress reports for intentionally absent draft work. Tests still
-  # evaluates change detection on drafts. Every ready PR and merge group
-  # runs the reports, even when the upstream job failed or was cancelled.
+  # On main pushes, the producer already checks and summarizes each step.
+  # Omit a second runner only for a successful job AND successful step.
+  # Keep the draft scope rules and always report on ready PRs and merge
+  # groups. Tests and Sandbox trusted-base remain unconditional.
   owasp-gauntlet:
     name: OWASP LLM Security Gauntlet
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: workspace-tests
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.workspace-tests.result != 'skipped')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.workspace-tests.result != 'skipped') && (github.event_name != 'push' || needs.workspace-tests.result != 'success' || needs.workspace-tests.outputs.owasp != 'success')
     steps:
       - name: Report
         env:
@@ -790,7 +790,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: workspace-tests
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.workspace-tests.result != 'skipped')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.workspace-tests.result != 'skipped') && (github.event_name != 'push' || needs.workspace-tests.result != 'success' || needs.workspace-tests.outputs.k4 != 'success')
     steps:
       - name: Report
         env:
@@ -807,7 +807,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: live-path-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.live-path-gates.result != 'skipped')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.live-path-gates.result != 'skipped') && (github.event_name != 'push' || needs.live-path-gates.result != 'success' || needs.live-path-gates.outputs.declassify != 'success')
     steps:
       - name: Report
         env:
@@ -826,7 +826,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: live-path-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.live-path-gates.result != 'skipped')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.live-path-gates.result != 'skipped') && (github.event_name != 'push' || needs.live-path-gates.result != 'success' || needs.live-path-gates.outputs.lineage != 'success')
     steps:
       - name: Report
         env:
@@ -845,7 +845,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: live-path-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.live-path-gates.result != 'skipped')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.live-path-gates.result != 'skipped') && (github.event_name != 'push' || needs.live-path-gates.result != 'success' || needs.live-path-gates.outputs.c1 != 'success')
     steps:
       - name: Report
         env:
@@ -864,7 +864,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: live-path-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.live-path-gates.result != 'skipped')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.live-path-gates.result != 'skipped') && (github.event_name != 'push' || needs.live-path-gates.result != 'success' || needs.live-path-gates.outputs.gates != 'success')
     steps:
       - name: Report
         env:
@@ -1133,8 +1133,7 @@ jobs:
         working-directory: crates/nucleus-decision-protocol/fuzz
         run: cargo +nightly fuzz run decision_frame -- -max_total_time=30
 
-  # Only a draft with both success signals can omit its redundant report.
-  # A ready PR, merge group or push always reports each required context.
+  # Only drafts and main pushes with both success signals omit text reports.
   verify-strict:
     name: Ed25519 verify_strict gate (M-3)
     # GitHub-hosted on purpose: see `text-gates`. A relay on the pool costs a
@@ -1142,7 +1141,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.verify_strict != 'success')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.verify_strict != 'success') && (github.event_name != 'push' || needs.text-gates.result != 'success' || needs.text-gates.outputs.verify_strict != 'success')
     steps:
       - name: Report
         env:
@@ -1176,7 +1175,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.failclosed != 'success')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.failclosed != 'success') && (github.event_name != 'push' || needs.text-gates.result != 'success' || needs.text-gates.outputs.failclosed != 'success')
     steps:
       - name: Report
         env:
@@ -1193,7 +1192,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.mediation != 'success')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.mediation != 'success') && (github.event_name != 'push' || needs.text-gates.result != 'success' || needs.text-gates.outputs.mediation != 'success')
     steps:
       - name: Report
         env:
@@ -1210,7 +1209,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.north_star != 'success')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.north_star != 'success') && (github.event_name != 'push' || needs.text-gates.result != 'success' || needs.text-gates.outputs.north_star != 'success')
     steps:
       - name: Report
         env:
@@ -1227,7 +1226,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.extracted_callsites != 'success')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.extracted_callsites != 'success') && (github.event_name != 'push' || needs.text-gates.result != 'success' || needs.text-gates.outputs.extracted_callsites != 'success')
     steps:
       - name: Report
         env:
@@ -1244,7 +1243,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.task_compiler != 'success')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.task_compiler != 'success') && (github.event_name != 'push' || needs.text-gates.result != 'success' || needs.text-gates.outputs.task_compiler != 'success')
     steps:
       - name: Report
         env:
@@ -1261,7 +1260,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.ingest_hash != 'success')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.ingest_hash != 'success') && (github.event_name != 'push' || needs.text-gates.result != 'success' || needs.text-gates.outputs.ingest_hash != 'success')
     steps:
       - name: Report
         env:
@@ -1278,7 +1277,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.kani_divergence != 'success')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.kani_divergence != 'success') && (github.event_name != 'push' || needs.text-gates.result != 'success' || needs.text-gates.outputs.kani_divergence != 'success')
     steps:
       - name: Report
         env:
@@ -1295,7 +1294,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.sealed_home != 'success')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.sealed_home != 'success') && (github.event_name != 'push' || needs.text-gates.result != 'success' || needs.text-gates.outputs.sealed_home != 'success')
     steps:
       - name: Report
         env:
@@ -1312,7 +1311,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.governor_keys != 'success')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.governor_keys != 'success') && (github.event_name != 'push' || needs.text-gates.result != 'success' || needs.text-gates.outputs.governor_keys != 'success')
     steps:
       - name: Report
         env:

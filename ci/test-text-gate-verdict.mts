@@ -184,12 +184,12 @@ for (const [producer, labels] of Object.entries(reports)) {
     assert.equal(jobs[name].needs, producer, name);
     const value = output(producer, id);
     const result = "needs." + producer + ".result";
-    const dispatch = producer === "text-gates"
-      ? result + " != 'success' || " + value + " != 'success'"
-      : result + " != 'skipped'";
+    const incomplete = result + " != 'success' || " + value + " != 'success'";
+    const dispatch = producer === "text-gates" ? incomplete : result + " != 'skipped'";
     assert.equal(
       jobs[name].if,
-      "always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || " + dispatch + ")",
+      "always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || " + dispatch + ")" +
+        " && (github.event_name != 'push' || " + incomplete + ")",
       name,
     );
     const { run, env } = report(name);
