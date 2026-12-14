@@ -43,8 +43,14 @@ Any change of base, head or resulting tree requires a fresh decision.
 ## Verification boundary
 
 The proposed-code job tests disposable keys on an isolated GitHub runner.
-The observer builds from the base and fetches Git objects without running
-PR code. It checks the current main tip, same-repository PR and matching
+It also runs `replay-event` against the event commit without a token. This
+compares Git parents, the trial tree and the patch digest. The unsigned
+trial has no policy and cannot produce a signing statement. Its job summary
+reports a match or an unresolved trial. The proposed code controls this
+diagnostic, so it carries no authority.
+
+The separate observer builds from the base and fetches Git objects without
+running PR code. It checks the current main tip, same-repository PR and matching
 two-parent PR candidate or single-parent squash group. The public key is
 read only from `ci/owner-review/p256.pem` in the base. No comment can supply
 a trusted key. Missing enrollment, ambiguous ancestry, unsupported batch

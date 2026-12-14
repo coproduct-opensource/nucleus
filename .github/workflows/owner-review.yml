@@ -9,6 +9,11 @@ on:
 permissions:
   contents: read
 
+env:
+  OWNER_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+  OWNER_PR: ${{ github.event.pull_request.number }}
+  OWNER_HEAD: ${{ github.event.pull_request.head.sha }}
+
 jobs:
   fixtures:
     name: Owner receipt replay controls
@@ -17,11 +22,22 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
+          fetch-depth: 0
           persist-credentials: false
       - name: Test the proposed verifier with disposable keys
         run: |
           rustc --edition 2021 -D warnings --test ci/owner-review/main.rs -o "$RUNNER_TEMP/owner-tests"
           "$RUNNER_TEMP/owner-tests"
+
+      - name: Replay unsigned event tree without credentials
+        id: replay
+        continue-on-error: true
+        run: |
+          rustc --edition 2021 -D warnings ci/owner-review/main.rs -o "$RUNNER_TEMP/owner-trial"
+          "$RUNNER_TEMP/owner-trial" replay-event >> "$GITHUB_STEP_SUMMARY"
+      - name: Report unresolved trial
+        if: steps.replay.outcome != 'success'
+        run: echo 'Candidate replay unresolved. Manual review needed.' >> "$GITHUB_STEP_SUMMARY"
 
   evidence:
     name: Owner receipt observation
@@ -31,13 +47,10 @@ jobs:
       contents: read
       pull-requests: read
       issues: read
-    env:
-      OWNER_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           ref: ${{ env.OWNER_BASE }}
-          fetch-depth: 0
           persist-credentials: false
       - name: Report unenrolled base
         if: hashFiles('ci/owner-review/p256.pem') == ''
@@ -46,10 +59,12 @@ jobs:
         if: hashFiles('ci/owner-review/p256.pem') != ''
         run: rustc --edition 2021 -D warnings ci/owner-review/main.rs -o "$RUNNER_TEMP/owner-review"
       - name: Observe the exact candidate
+        id: receipt
         if: hashFiles('ci/owner-review/p256.pem') != ''
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
-          OWNER_PR: ${{ github.event.pull_request.number }}
-          OWNER_HEAD: ${{ github.event.pull_request.head.sha }}
-        run: '"$RUNNER_TEMP/owner-review" hosted'
+        run: '"$RUNNER_TEMP/owner-review" hosted >> "$GITHUB_STEP_SUMMARY"'
+      - name: Report unverified receipt
+        if: steps.receipt.outcome == 'failure'
+        run: echo 'No valid receipt verified. No approval issued.' >> "$GITHUB_STEP_SUMMARY"

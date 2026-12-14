@@ -105,17 +105,17 @@ impl Drop for Scratch {
     }
 }
 
-struct Review {
+struct Review<P = String> {
     pr: u64,
     base: String,
     head: String,
     tree: String,
     diff: String,
-    policy: String,
+    policy: P,
     effects: String,
 }
-impl Review {
-    fn build(pr: u64, base: &str, head: &str) -> R<Self> {
+impl Review<()> {
+    fn trial(pr: u64, base: &str, head: &str) -> R<Self> {
         for id in [base, head] {
             oid(id)?;
             check(git(&["cat-file", "-t", id])? == "commit", "invalid commit")?;
@@ -167,18 +167,18 @@ impl Review {
             &[],
         )?;
         let effects = effects(&paths)?;
-        let policy = git(&["rev-parse", &format!("{base}:{POLICY}")])?;
-        oid(&policy)?;
         Ok(Self {
             pr,
             base: base.into(),
             head: head.into(),
             tree,
             diff: sha(&change)?,
-            policy,
+            policy: (),
             effects,
         })
     }
+}
+impl<P> Review<P> {
     fn candidate(&self, commit: &str, group: bool) -> R<()> {
         oid(commit)?;
         let mut expected = format!("{} {}", commit, self.base);
@@ -192,8 +192,33 @@ impl Review {
         )?;
         check(
             git(&["rev-parse", &format!("{commit}^{{tree}}")])? == self.tree,
-            "candidate differs from signed tree",
+            "candidate differs from trial tree",
         )
+    }
+}
+impl Review {
+    fn build(pr: u64, base: &str, head: &str) -> R<Self> {
+        oid(base)?;
+        let policy = git(&["rev-parse", &format!("{base}:{POLICY}")])?;
+        oid(&policy)?;
+        let Review {
+            pr,
+            base,
+            head,
+            tree,
+            diff,
+            effects,
+            ..
+        } = Review::trial(pr, base, head)?;
+        Ok(Self {
+            pr,
+            base,
+            head,
+            tree,
+            diff,
+            effects,
+            policy,
+        })
     }
     fn statement(&self, pin: &str, issued: u64) -> R<String> {
         let expires = issued.checked_add(TTL).ok_or("expiry overflow")?;
@@ -485,6 +510,7 @@ fn run(args: &[String]) -> R<()> {
     let a = args.iter().map(String::as_str).collect::<Vec<_>>();
     match a.as_slice(){
  ["hosted"]=>hosted(),
+ ["replay-event"]=>replay_event(),
  ["refresh",pr,base,head]=>{let r=Review::build(number(pr)?,base,head)?;check_receipts(&r)?; refresh(&r)}
  ["prepare",pr,base,head]=>{
  let r=Review::build(number(pr)?,base,head)?;
@@ -510,17 +536,38 @@ fn group_number(reference: &str, base: &str) -> R<u64> {
         .ok_or("unsupported merge group")?;
     number(s)
 }
-fn hosted() -> R<()> {
+// This runs on proposed code without credentials. It has no policy or signer.
+fn replay_event() -> R<()> {
+    let (pr, base, candidate, group) = event()?;
+    check(
+        git(&["rev-parse", "HEAD"])? == candidate,
+        "unexpected checkout",
+    )?;
+    let head = if group {
+        git(&[
+            "fetch",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "https://github.com/coproduct-opensource/nucleus.git",
+            &format!("refs/pull/{pr}/head"),
+        ])?;
+        git(&["rev-parse", "FETCH_HEAD"])?
+    } else {
+        env::var("OWNER_HEAD").map_err(|_| "missing PR head")?
+    };
+    let trial = Review::trial(pr, &base, &head)?;
+    trial.candidate(&candidate, group)?;
+    println!("Unsigned candidate matches PR {pr}, base {base}, head {head}, tree {}, patch SHA-256 {}. No approval.",trial.tree,trial.diff);
+    Ok(())
+}
+fn event() -> R<(u64, String, String, bool)> {
     let var = |k: &str| env::var(k).map_err(|_| format!("missing {k}"));
     check(var("GITHUB_REPOSITORY")? == REPO, "wrong repository")?;
     let base = var("OWNER_BASE")?;
     let candidate = var("GITHUB_SHA")?;
     oid(&base)?;
     oid(&candidate)?;
-    check(
-        git(&["rev-parse", "HEAD"])? == base,
-        "expected trusted base checkout",
-    )?;
+
     let group = match var("GITHUB_EVENT_NAME")?.as_str() {
         "pull_request" => false,
         "merge_group" => true,
@@ -532,10 +579,31 @@ fn hosted() -> R<()> {
         check(var("GITHUB_BASE_REF")? == "main", "unexpected target")?;
         number(&var("OWNER_PR")?)?
     };
+    Ok((pr, base, candidate, group))
+}
+fn hosted() -> R<()> {
+    let (pr, base, candidate, group) = event()?;
+    check(
+        git(&["rev-parse", "HEAD"])? == base,
+        "expected trusted base checkout",
+    )?;
     let (tip, head) = live(pr)?;
     check(tip == base, "base changed")?;
     if !group {
-        check(var("OWNER_HEAD")? == head, "head changed")?;
+        check(
+            env::var("OWNER_HEAD").map_err(|_| "missing PR head")? == head,
+            "head changed",
+        )?;
+    }
+    if git(&["rev-parse", "--is-shallow-repository"])? == "true" {
+        git(&[
+            "fetch",
+            "--no-tags",
+            "--no-recurse-submodules",
+            "--unshallow",
+            "https://github.com/coproduct-opensource/nucleus.git",
+            &base,
+        ])?;
     }
     // Use the fixed public remote. Fetch objects only, never check out PR files.
     git(&[
