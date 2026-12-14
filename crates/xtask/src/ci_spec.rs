@@ -16,6 +16,9 @@ pub fn check(repo: Option<String>, json: bool) -> Result<()> {
     report
         .findings
         .extend(ci_spec::invariants::hosted_runners::check(&model));
+    report
+        .findings
+        .extend(ci_spec::invariants::darwin::check(&model));
     if json {
         println!("{}", serde_json::to_string_pretty(&report)?);
     } else {
