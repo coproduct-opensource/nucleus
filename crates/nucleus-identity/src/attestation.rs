@@ -1164,6 +1164,56 @@ pub fn admit_peer_launch(
     trust_bundle: &crate::TrustBundle,
 ) -> Result<PeerLaunch> {
     let issued = issued_launch_through(leaf_der, intermediates, trust_bundle)?;
+    decide_peer_launch(leaf_der, issued)
+}
+
+// The experimental certificate profile cannot represent a pod launch. Never
+// accept a claim under that profile, even if an issuer later starts emitting one.
+#[cfg(feature = "experimental-composite-svid")]
+pub(crate) fn admit_composite_peer_launch(
+    trust: &crate::composite::chain::distribution::Subscriber,
+    issuer: &[u8],
+    leaf: &[u8],
+    peer: &crate::Identity,
+    now: i64,
+) -> Result<()> {
+    trust
+        .verify_chain(issuer, leaf, peer, now)
+        .map_err(|e| Error::VerificationFailed(format!("composite peer chain refused: {e}")))?;
+    require_unstated_launch(leaf)
+}
+
+#[cfg(feature = "experimental-composite-svid")]
+fn require_unstated_launch(leaf: &[u8]) -> Result<()> {
+    use crate::oid::*;
+    use x509_parser::prelude::{FromDer, X509Certificate};
+    let (rest, cert) = X509Certificate::from_der(leaf)
+        .map_err(|e| Error::Certificate(format!("composite leaf does not parse: {e}")))?;
+    let claims = [
+        OID_NUCLEUS_ATTESTATION_BYTES,
+        OID_NUCLEUS_UNMEASURED_LAUNCH_BYTES,
+        OID_NUCLEUS_LAUNCH_QUOTE_BYTES,
+        OID_NUCLEUS_ISOLATION_PROFILE_BYTES,
+    ];
+    if !rest.is_empty()
+        || cert
+            .extensions()
+            .iter()
+            .any(|ext| claims.contains(&ext.oid.as_bytes()))
+    {
+        return Err(Error::VerificationFailed(
+            "composite profile requires a leaf without launch claims".into(),
+        ));
+    }
+    match decide_peer_launch(leaf, IssuedLaunch::Unstated)? {
+        PeerLaunch::NoLaunch => Ok(()),
+        PeerLaunch::Standard(_) | PeerLaunch::EvalCell(_) | PeerLaunch::Unmeasured(_) => Err(
+            Error::VerificationFailed("unsupported composite launch".into()),
+        ),
+    }
+}
+
+fn decide_peer_launch(leaf_der: &[u8], issued: IssuedLaunch) -> Result<PeerLaunch> {
     let profile = extract_isolation_profile(leaf_der)?;
     // Read for its refusal only: an unreadable `.1.7` is not an absent one.
     crate::launch_quote::extract_launch_quote_digest(leaf_der)?;
@@ -1518,6 +1568,29 @@ mod issuer_tests {
     use crate::{CaClient, CsrOptions, Identity, SelfSignedCa};
     use std::time::Duration;
     use x509_parser::prelude::{FromDer, X509Certificate};
+
+    #[cfg(feature = "experimental-composite-svid")]
+    #[tokio::test]
+    async fn experimental_profile_refuses_launch_claims_even_on_parseable_leaves() {
+        use crate::oid::*;
+        let ca = SelfSignedCa::new("test.local").unwrap();
+        let (real, _, _) = attested(&ca).await;
+        assert!(require_unstated_launch(pem::parse(real).unwrap().contents()).is_err());
+        let key = rcgen::KeyPair::generate().unwrap();
+        for oid in [
+            OID_NUCLEUS_ATTESTATION_TUPLE,
+            OID_NUCLEUS_UNMEASURED_LAUNCH_TUPLE,
+            OID_NUCLEUS_LAUNCH_QUOTE_TUPLE,
+            OID_NUCLEUS_ISOLATION_PROFILE_TUPLE,
+        ] {
+            let mut params = rcgen::CertificateParams::new(Vec::<String>::new()).unwrap();
+            params
+                .custom_extensions
+                .push(rcgen::CustomExtension::from_oid_content(oid, vec![0xff]));
+            assert!(require_unstated_launch(params.self_signed(&key).unwrap().der()).is_err());
+        }
+        assert!(require_unstated_launch(&[]).is_err());
+    }
 
     async fn attested(ca: &SelfSignedCa) -> (String, Identity, LaunchAttestation) {
         let identity = Identity::for_pod("test.local", "pod-1");

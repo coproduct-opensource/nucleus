@@ -108,15 +108,14 @@ impl Peer {
         if issuer.as_ref() != self.issuer {
             return Err(INVALID);
         }
-        self.trust
-            .verify_chain(
-                issuer,
-                leaf,
-                &self.expected,
-                now.as_secs().try_into().map_err(|_| INVALID)?,
-            )
-            .map(|_| ())
-            .map_err(|_| INVALID)
+        crate::attestation::admit_composite_peer_launch(
+            &self.trust,
+            issuer,
+            leaf,
+            &self.expected,
+            now.as_secs().try_into().map_err(|_| INVALID)?,
+        )
+        .map_err(|_| INVALID)
     }
 }
 macro_rules! signatures {

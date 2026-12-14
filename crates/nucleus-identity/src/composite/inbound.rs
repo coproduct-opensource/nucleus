@@ -153,8 +153,8 @@ impl Inbound {
         let Some([leaf, issuer]) = connection.peer_certificates() else {
             return Err(Error::Profile);
         };
-        trust.verify_chain(issuer, leaf, peer, now)?;
-        Ok(())
+        crate::attestation::admit_composite_peer_launch(trust, issuer, leaf, peer, now)
+            .map_err(|_| Error::Profile)
     }
 
     /// Feed encrypted records. No plaintext is returned here.
