@@ -4,13 +4,21 @@ use super::*;
 use anyhow::ensure;
 use std::fs;
 
-fn source_counts(pkg: &Path, roots: &BTreeSet<String>) -> Result<(usize, usize)> {
+#[derive(Default)]
+struct SourceCounts {
+    // Preserve the original package-wide line check, including comment matches.
+    legacy_lines: usize,
+    theorems: BTreeMap<String, usize>,
+    axioms: usize,
+}
+
+fn source_counts(pkg: &Path, roots: &BTreeSet<String>) -> Result<SourceCounts> {
     let theorem = regex::Regex::new(r"^\s*(private |protected |noncomputable )*(theorem|lemma)\s")?;
     let axiom = regex::Regex::new(
         r"^\s*(private |protected )?axiom\s+[A-Za-z_]([A-Za-z0-9_.']*[A-Za-z0-9_'])?\s*([:(]|$)",
     )?;
     let mut dirs = vec![pkg.to_owned()];
-    let (mut floor, mut axioms) = (0, 0);
+    let mut counts = SourceCounts::default();
     while let Some(dir) = dirs.pop() {
         for entry in fs::read_dir(dir)? {
             let entry = entry?;
@@ -39,14 +47,15 @@ fn source_counts(pkg: &Path, roots: &BTreeSet<String>) -> Result<(usize, usize)>
                 first
             };
             if roots.contains(owner.as_ref()) {
-                floor += src.lines().filter(|line| theorem.is_match(line)).count();
+                counts.legacy_lines += src.lines().filter(|line| theorem.is_match(line)).count();
+                *counts.theorems.entry(owner.into_owned()).or_default() += declared(&src).theorems;
             }
             if !path.to_string_lossy().ends_with("_Template.lean") {
-                axioms += src.lines().filter(|line| axiom.is_match(line)).count();
+                counts.axioms += src.lines().filter(|line| axiom.is_match(line)).count();
             }
         }
     }
-    Ok((floor, axioms))
+    Ok(counts)
 }
 
 fn lint(pkg: &Path, file: &Path, args: &[&str]) -> Result<()> {
@@ -81,6 +90,7 @@ pub fn run(repo: &Path, pkg: &Path, mode: &str) -> Result<()> {
         "missing or duplicate library"
     );
     let libs = lean_tier::library_roots(&pkg)?;
+    let counts = source_counts(&pkg, &names)?;
     let mut expected = BTreeSet::new();
     let mut work = Vec::new();
     for name in &names {
@@ -97,13 +107,14 @@ pub fn run(repo: &Path, pkg: &Path, mode: &str) -> Result<()> {
                 members,
             },
             Floor {
-                theorems: 0,
+                theorems: counts.theorems.get(name).copied().unwrap_or_default(),
                 constants: 1,
             },
         ));
     }
     lint(&pkg, &external, &[".", mode])?;
-    let (floor, axioms) = source_counts(&pkg, &names)?;
+    let floor = counts.legacy_lines;
+    let axioms = counts.axioms;
     let ceiling = match fs::read_to_string(pkg.join(".axiom-ratchet")) {
         Ok(s) => s.trim().parse::<usize>()?,
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => 0,
@@ -135,7 +146,10 @@ pub fn run(repo: &Path, pkg: &Path, mode: &str) -> Result<()> {
     );
     let verdict = judge(&expected, &runs, &exceptions);
     ensure!(verdict == Outcome::Clean, "root audit failed: {verdict:?}");
-    println!("audited {total} declarations, source floor {floor}, axioms {axioms}/{ceiling}");
+    let theorems = counts.theorems.values().sum::<usize>();
+    println!(
+        "audited {total} declarations, theorem estimate {theorems}, legacy line floor {floor}, axioms {axioms}/{ceiling}"
+    );
     Ok(())
 }
 
@@ -165,7 +179,29 @@ mod tests {
             fs::create_dir_all(path.parent().unwrap())?;
             fs::write(path, contents)?;
         }
-        assert_eq!(source_counts(pkg, &["Root".into()].into())?, (3, 2));
+        let counts = source_counts(pkg, &["Root".into()].into())?;
+        assert_eq!((counts.legacy_lines, counts.axioms), (3, 2));
+        assert_eq!(counts.theorems, BTreeMap::from([("Root".into(), 3)]));
+        Ok(())
+    }
+
+    #[test]
+    fn distinguish_legacy_lines_from_each_librarys_theorems() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        fs::write(
+            dir.path().join("A.lean"),
+            "/- prose /- nested -/\ntheorem in prose\ntheorem in prose\n-/\nlemma a : True := trivial\n",
+        )?;
+        fs::write(
+            dir.path().join("B.lean"),
+            "@[simp] theorem b : True := trivial\nprivate theorem c : True := trivial\n",
+        )?;
+        let counts = source_counts(dir.path(), &["A".into(), "B".into()].into())?;
+        assert_eq!(counts.legacy_lines, 4);
+        assert_eq!(
+            counts.theorems,
+            BTreeMap::from([("A".into(), 1), ("B".into(), 2)])
+        );
         Ok(())
     }
 

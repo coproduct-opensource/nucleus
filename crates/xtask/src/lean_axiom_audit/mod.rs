@@ -247,17 +247,22 @@ impl std::ops::Add for Floor {
 }
 
 fn declared(src: &str) -> Floor {
+    use std::sync::LazyLock;
     const MODS: &str =
         r"^\s*(@\[[^\]]*\]\s*)?((private|protected|noncomputable|nonrec|partial|unsafe)\s+)*";
-    let theorem = regex::Regex::new(&format!(r"{MODS}(theorem|lemma)\s")).expect("static regex");
-    let constant = regex::Regex::new(&format!(
-        r"{MODS}(theorem|lemma|def|abbrev|instance|structure|inductive|class|axiom|opaque)\s"
-    ))
-    .expect("static regex");
+    static THEOREM: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(&format!(r"{MODS}(theorem|lemma)\s")).expect("static regex")
+    });
+    static CONSTANT: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(&format!(
+            r"{MODS}(theorem|lemma|def|abbrev|instance|structure|inductive|class|axiom|opaque)\s"
+        ))
+        .expect("static regex")
+    });
     let text = lean_tier::strip_comments(src);
     Floor {
-        theorems: text.lines().filter(|l| theorem.is_match(l)).count(),
-        constants: text.lines().filter(|l| constant.is_match(l)).count(),
+        theorems: text.lines().filter(|l| THEOREM.is_match(l)).count(),
+        constants: text.lines().filter(|l| CONSTANT.is_match(l)).count(),
     }
 }
 
