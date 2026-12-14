@@ -122,7 +122,7 @@ fn test_three_hop_chain() {
         .unwrap();
 
     // Coder → TestRunner
-    let (cert, _test_key) = cert
+    let (cert, holder_key) = cert
         .delegate(
             &PermissionLattice::read_only(),
             "spiffe://test/agent/test-007".into(),
@@ -135,22 +135,23 @@ fn test_three_hop_chain() {
     assert_eq!(cert.chain_depth(), 3);
 
     // A round trip can hide a shared mistake in the issuer and verifier.
-    // Reconstruct the links and holder message without either hash helper.
-    let blocks = cert.delegation_blocks();
-    for (index, block) in blocks.iter().enumerate() {
+    // Reconstruct every link and the holder message independently.
+    let signed_hash = |payload: &[u8], signature: &[u8]| {
         let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
-        digest.update(&block.signing_payload());
-        digest.update(&block.signature);
-        let hash = digest.finish();
-        if let Some(next) = blocks.get(index + 1) {
-            assert_eq!(next.prev_block_hash, hash.as_ref());
-        } else {
-            let message = [b"lattice-cert-pop-v1:".as_slice(), hash.as_ref()].concat();
-            ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, &block.next_key)
-                .verify(&message, &cert.final_signature)
-                .expect("holder signature must bind the last signed delegation");
-        }
+        digest.update(payload);
+        digest.update(signature);
+        digest.finish()
+    };
+    let root = cert.authority();
+    let mut hash = signed_hash(&root.signing_payload(), &root.signature);
+    for block in cert.delegation_blocks() {
+        assert_eq!(block.prev_block_hash, hash.as_ref());
+        hash = signed_hash(&block.signing_payload(), &block.signature);
     }
+    let message = [b"lattice-cert-pop-v1:".as_slice(), hash.as_ref()].concat();
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, holder_key.public_key())
+        .verify(&message, &cert.final_signature)
+        .expect("holder signature must bind the last signed delegation");
 
     let verified = verify_certificate(&cert, &root_pub, Utc::now(), 10).unwrap();
     assert_eq!(verified.chain_depth, 3);
@@ -1077,19 +1078,11 @@ fn mint_child_rejects_depth_exceeded() {
         matches!(
             result,
             Err(CertificateMintChildError::Chain(
-                CertificateDelegationError::ChainTooDeep { .. }
-            ))
+                CertificateDelegationError::ChainTooDeep { depth, max }
+            )) if depth == DEFAULT_MAX_CHAIN_DEPTH + 1 && max == DEFAULT_MAX_CHAIN_DEPTH
         ),
         "expected ChainTooDeep, got {result:?}"
     );
-    if let Err(CertificateMintChildError::Chain(CertificateDelegationError::ChainTooDeep {
-        depth,
-        max,
-    })) = result
-    {
-        assert_eq!(depth, DEFAULT_MAX_CHAIN_DEPTH + 1);
-        assert_eq!(max, DEFAULT_MAX_CHAIN_DEPTH);
-    }
 }
 
 /// #2451 parity: the Aeneas-extracted walk (`portcullis_core::certchain::
