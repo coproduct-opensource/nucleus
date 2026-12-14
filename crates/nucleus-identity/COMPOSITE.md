@@ -257,8 +257,8 @@ and both configurations in every sample. F is a setup stress case.
 
 | Case | p50 (ms) | p95 (ms) | Connections/s | Peak process RSS (bytes) |
 | --- | ---: | ---: | ---: | ---: |
-| R | 6.986 | 8.017 | 140.918 | 11,976,704 |
-| F | 12.395 | 14.523 | 80.040 | 12,124,160 |
+| R | 6.964 | 7.984 | 141.411 | 11,911,168 |
+| F | 12.522 | 14.316 | 79.432 | 12,107,776 |
 
 Run the release test executable printed by Cargo as `$TEST`. Use a new
 process each time in order R, F, F, R, R, F.
