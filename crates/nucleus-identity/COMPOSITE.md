@@ -316,8 +316,11 @@ ClientHello1 with the synthetic message_hash and checks that neither
 signature verifies over the unmodified message sequence. Resumption is
 disabled.
 
-Independent TLS negotiation, transcript computation by another TLS stack
-and cryptographic review remain open.
+In a separate [offline replay](../../docs/composite-transcript-replay.md),
+Bouncy Castle TLS computed both peers' CertificateVerify inputs from
+the captured handshake messages. All four signatures verified and
+34 negative controls failed as expected. Live negotiation with another
+TLS implementation and independent cryptographic review remain open.
 
 ## Independent hybrid key exchange
 
