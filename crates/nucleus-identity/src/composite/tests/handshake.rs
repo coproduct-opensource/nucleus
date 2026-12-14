@@ -430,6 +430,58 @@ mod session {
     }
 
     #[test]
+    fn each_buffered_chunk_requires_fresh_admission() -> ResultOf<()> {
+        let (mut roots, client, server) = connect(Case::Valid)?;
+        let (mut tx, rx) = establish(client, server)?;
+        let peer = Identity::new("example.org", "ns", "client");
+        let at = now()?;
+        let mut rx = Session::bind(rx, roots.subscribe(), peer.clone(), at)?;
+        let first = [42; 16 * 1024];
+        feed(&mut tx, &mut rx, &first)?;
+        feed(&mut tx, &mut rx, b"already buffered")?;
+        let data = rx.receive(|id| (id == &peer).then_some(at))?;
+        assert_eq!(data.as_slice(), first);
+        roots.rotate(at, at, at + 3600)?;
+        assert_eq!(
+            rx.receive(|_| Some(at)).unwrap_err().kind(),
+            ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            rx.receive(|_| panic!("session was closed"))
+                .unwrap_err()
+                .kind(),
+            ErrorKind::NotConnected
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn failed_record_authentication_discards_unreleased_plaintext() -> ResultOf<()> {
+        let (roots, client, server) = connect(Case::Valid)?;
+        let (rx, mut tx) = establish(client, server)?;
+        let peer = Identity::new("example.org", "ns", "server");
+        let mut rx = Session::bind(rx, roots.subscribe(), peer, now()?)?;
+        feed(&mut tx, &mut rx, b"valid but unreleased")?;
+        tx.writer().write_all(b"next record")?;
+        let mut record = Vec::new();
+        while tx.wants_write() {
+            tx.write_tls(&mut record)?;
+        }
+        *record.last_mut().unwrap() ^= 1;
+        let (mut prefix, mut tag_end) = record.split_at(record.len() - 1);
+        assert_eq!(rx.read_tls(&mut prefix)?, record.len() - 1);
+        assert_eq!(
+            rx.read_tls(&mut tag_end).unwrap_err().kind(),
+            ErrorKind::InvalidData
+        );
+        assert_eq!(
+            rx.receive(|_| panic!("invalid stream")).unwrap_err().kind(),
+            ErrorKind::NotConnected
+        );
+        Ok(())
+    }
+
+    #[test]
     fn outbound_denial_and_partial_write_are_terminal() -> ResultOf<()> {
         let (roots, configs) = configure(Case::Valid)?;
         let sender = || -> ResultOf<Session> {
