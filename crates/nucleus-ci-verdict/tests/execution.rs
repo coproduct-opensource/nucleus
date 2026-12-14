@@ -286,6 +286,29 @@ fn expected(key: &[u8; 32]) -> ExpectedExecution<'_> {
 }
 
 #[test]
+fn subordinate_identity_is_local_even_when_both_sides_agree() {
+    use nucleus_ci_verdict::execution::NamespaceSetup;
+    let key = SigningKey::from_bytes(&[9; 32]);
+    let public = key.verifying_key().to_bytes();
+    let mut wanted = expected(&public);
+    let mut c = claim();
+    let local = NamespaceSetup::SubordinateUser {
+        uid: 100001,
+        gid: 100002,
+    };
+    assert_eq!(local.canonical(), "subordinate_user:100001:100002");
+    let runtime = NamespaceSetup::Runtime {};
+    for (signed, expected) in [(local, local), (local, runtime), (runtime, local)] {
+        c.namespace = signed;
+        wanted.namespace = expected;
+        assert_eq!(
+            verify_execution(&sign(&c, &key), &wanted).unwrap_err(),
+            ExecutionError::Binding("namespace")
+        );
+    }
+}
+
+#[test]
 fn signed_namespace_setup_must_match_independent_expectation() {
     use nucleus_ci_verdict::execution::NamespaceSetup;
     let key = SigningKey::from_bytes(&[7; 32]);
