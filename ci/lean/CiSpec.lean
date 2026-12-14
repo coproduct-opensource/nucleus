@@ -9,3 +9,4 @@ import CiSpec.Golden
 import CiSpec.SvidMigration
 import CiSpec.SvidRegistry
 import CiSpec.SvidRollover
+import CiSpec.SvidChannel
