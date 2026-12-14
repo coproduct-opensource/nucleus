@@ -1,4 +1,5 @@
 import CiSpec.Pipeline
+import CiSpec.SvidBundle
 import CiSpec.Verdict
 import CiSpec.Liveness
 import CiSpec.Scope
