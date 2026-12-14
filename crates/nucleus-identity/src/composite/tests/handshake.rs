@@ -17,6 +17,7 @@ use rustls::{
     sign::{CertifiedKey, Signer, SingleCertAndKey},
 };
 use std::{fmt, sync::Arc};
+mod transcript;
 
 // Private use only. draft-ietf-tls-composite-mldsa-00 does not assign this value.
 const SCHEME: SignatureScheme = SignatureScheme::Unknown(0xfe54);
@@ -202,13 +203,19 @@ fn credentials(
 #[derive(PartialEq, Eq)]
 enum Case {
     Valid,
+    Transcript,
+    RetryTranscript,
     WrongClient,
     WrongServer,
     ClientProof(Fault),
     ServerProof(Fault),
     ClassicalOnly,
 }
-fn connect(case: Case) -> ResultOf<(Publisher, Connection, Connection)> {
+struct Configs {
+    client: Arc<ClientConfig>,
+    server: Arc<ServerConfig>,
+}
+fn configure(case: Case) -> ResultOf<(Publisher, Configs)> {
     let now = i64::try_from(UnixTime::now().as_secs())?;
     let mut roots = Publisher::new("example.org", Validity::new(now - 5, now + 3600)?)?;
     let mut ca = roots.intermediate(Validity::new(now - 5, now + 1800)?)?;
@@ -230,9 +237,19 @@ fn connect(case: Case) -> ResultOf<(Publisher, Connection, Connection)> {
     };
     let mut provider = nucleus_tls_provider::ring_provider();
     provider.cipher_suites = vec![rustls::crypto::ring::cipher_suite::TLS13_AES_256_GCM_SHA384];
+    if matches!(case, Case::Transcript | Case::RetryTranscript) {
+        provider.cipher_suites = vec![transcript::suite()];
+    }
     provider.kx_groups = vec![&Hybrid];
     let versions = &[&rustls::version::TLS13];
-    let mut cc = ClientConfig::builder_with_provider(Arc::new(provider.clone()))
+    let mut client_provider = provider.clone();
+    if case == Case::RetryTranscript {
+        // Trigger a retry with a first share the hybrid-only server cannot select.
+        client_provider
+            .kx_groups
+            .insert(0, rustls::crypto::ring::kx_group::X25519);
+    }
+    let mut cc = ClientConfig::builder_with_provider(Arc::new(client_provider))
         .with_protocol_versions(versions)?
         .dangerous()
         .with_custom_certificate_verifier(peer(if case == Case::WrongServer {
@@ -254,11 +271,30 @@ fn connect(case: Case) -> ResultOf<(Publisher, Connection, Connection)> {
         }))
         .with_cert_resolver(server);
     sc.send_tls13_tickets = 0;
+    if matches!(case, Case::Transcript | Case::RetryTranscript) {
+        cc.max_fragment_size = Some(1024);
+        sc.max_fragment_size = Some(1024);
+    }
     Ok((
         roots,
-        ClientConnection::new(Arc::new(cc), "server.example.org".try_into()?)?.into(),
-        ServerConnection::new(Arc::new(sc))?.into(),
+        Configs {
+            client: Arc::new(cc),
+            server: Arc::new(sc),
+        },
     ))
+}
+impl Configs {
+    fn connections(&self) -> ResultOf<(Connection, Connection)> {
+        Ok((
+            ClientConnection::new(self.client.clone(), "server.example.org".try_into()?)?.into(),
+            ServerConnection::new(self.server.clone())?.into(),
+        ))
+    }
+}
+fn connect(case: Case) -> ResultOf<(Publisher, Connection, Connection)> {
+    let (roots, configs) = configure(case)?;
+    let (client, server) = configs.connections()?;
+    Ok((roots, client, server))
 }
 fn pump(sender: &mut Connection, receiver: &mut Connection) -> ResultOf<()> {
     let mut wire = Vec::new();
@@ -274,7 +310,11 @@ fn pump(sender: &mut Connection, receiver: &mut Connection) -> ResultOf<()> {
     }
     Ok(())
 }
-fn handshake(mut client: Connection, mut server: Connection) -> ResultOf<()> {
+fn handshake(client: Connection, server: Connection) -> ResultOf<()> {
+    establish(client, server).map(|_| ())
+}
+
+fn establish(mut client: Connection, mut server: Connection) -> ResultOf<(Connection, Connection)> {
     for _ in 0..8 {
         pump(&mut client, &mut server)?;
         pump(&mut server, &mut client)?;
@@ -294,7 +334,7 @@ fn handshake(mut client: Connection, mut server: Connection) -> ResultOf<()> {
                 );
                 assert_eq!(side.peer_certificates().unwrap().len(), 2);
             }
-            return Ok(());
+            return Ok((client, server));
         }
     }
     Err("stalled handshake".into())
@@ -352,6 +392,72 @@ fn both_peers_require_both_certificate_verify_components() -> ResultOf<()> {
 }
 
 #[test]
+fn root_cutover_during_mutual_authentication() -> ResultOf<()> {
+    for verify_client in [false, true] {
+        for overlap in [0, 300] {
+            let (mut roots, mut client, mut server) = connect(Case::Valid)?;
+            pump(&mut client, &mut server)?;
+            assert!(server.wants_write());
+            assert!(client.peer_certificates().is_none());
+            // The server flight is buffered. Optionally let the client accept it
+            // and buffer its own proof before retiring their common anchor.
+            if verify_client {
+                pump(&mut server, &mut client)?;
+                assert!(client.wants_write());
+                assert!(client.peer_certificates().is_some());
+                assert!(server.peer_certificates().is_none());
+            }
+            let now = i64::try_from(UnixTime::now().as_secs())?;
+            roots.rotate(now, now + overlap, now + 3600)?;
+            if overlap > 0 {
+                handshake(client, server)?;
+            } else {
+                let result = if verify_client {
+                    pump(&mut client, &mut server)
+                } else {
+                    pump(&mut server, &mut client)
+                };
+                let err = result.expect_err("accepted a peer after immediate root retirement");
+                assert_eq!(err.downcast_ref::<Error>(), Some(&INVALID));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn root_retirement_does_not_reauthenticate_an_established_session() -> ResultOf<()> {
+    fn deliver(from: &mut Connection, to: &mut Connection, data: &[u8]) -> ResultOf<()> {
+        use std::io::{Read, Write};
+        from.writer().write_all(data)?;
+        pump(from, to)?;
+        let mut received = vec![0; data.len()];
+        to.reader().read_exact(&mut received)?;
+        assert_eq!(received, data);
+        Ok(())
+    }
+
+    let (mut roots, configs) = configure(Case::Valid)?;
+    let (client, server) = configs.connections()?;
+    let (mut client, mut server) = establish(client, server)?;
+    deliver(&mut client, &mut server, b"before retirement")?;
+
+    let now = i64::try_from(UnixTime::now().as_secs())?;
+    roots.rotate(now, now, now + 3600)?;
+    let (fresh_client, fresh_server) = configs.connections()?;
+    let err = handshake(fresh_client, fresh_server)
+        .expect_err("new handshake accepted credentials under the retired root");
+    assert_eq!(err.downcast_ref::<Error>(), Some(&INVALID));
+
+    // A TLS KeyUpdate changes traffic secrets without checking the certificate
+    // chain again. This documents the need for a separate session policy.
+    client.refresh_traffic_keys()?;
+    deliver(&mut client, &mut server, b"after retirement")?;
+    deliver(&mut server, &mut client, b"reply after retirement")?;
+    Ok(())
+}
+
+#[test]
 fn disconnected_publisher_fails_closed() -> ResultOf<()> {
     let (roots, client, server) = connect(Case::Valid)?;
     drop(roots);
@@ -375,6 +481,50 @@ fn measure_handshake() -> ResultOf<()> {
     times.sort_unstable();
     eprintln!("n={} p50={:?} p95={:?}", times.len(), times[24], times[47]);
     Ok(())
+}
+
+// Include the initial hybrid key share. Neither case permits session resumption.
+fn measure_connections(mut sample: impl FnMut() -> ResultOf<()>) -> ResultOf<()> {
+    use std::time::Instant;
+    for _ in 0..5 {
+        sample()?;
+    }
+    let mut times = Vec::with_capacity(250);
+    let begin = Instant::now();
+    for _ in 0..250 {
+        let start = Instant::now();
+        sample()?;
+        times.push(start.elapsed());
+    }
+    let rate = times.len() as f64 / begin.elapsed().as_secs_f64();
+    times.sort_unstable();
+    let percentile = |p: usize| times[(times.len() * p).div_ceil(100) - 1];
+    eprintln!(
+        "n={} p50={:?} p95={:?} connections/s={rate:.3}",
+        times.len(),
+        percentile(50),
+        percentile(95)
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "release benchmark with existing credentials and fresh connections"]
+fn measure_reused_credentials() -> ResultOf<()> {
+    let (_roots, configs) = configure(Case::Valid)?;
+    measure_connections(|| {
+        let (client, server) = configs.connections()?;
+        handshake(client, server)
+    })
+}
+
+#[test]
+#[ignore = "release benchmark including a new issuer hierarchy for each connection"]
+fn measure_fresh_credentials() -> ResultOf<()> {
+    measure_connections(|| {
+        let (_roots, client, server) = connect(Case::Valid)?;
+        handshake(client, server)
+    })
 }
 
 // Separate mixed-signer handshakes, with a fresh BC key for each role.
