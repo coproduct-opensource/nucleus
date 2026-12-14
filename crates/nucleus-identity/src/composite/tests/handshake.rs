@@ -559,3 +559,142 @@ fn bouncy_castle_certificate_verify_inputs() -> ResultOf<()> {
     }
     Ok(())
 }
+
+mod inbound {
+    use super::*;
+    use crate::composite::inbound::Inbound;
+    use std::io::{ErrorKind, Write};
+
+    fn feed(sender: &mut Connection, receiver: &mut Inbound, data: &[u8]) -> ResultOf<()> {
+        sender.writer().write_all(data)?;
+        let mut wire = Vec::new();
+        while sender.wants_write() {
+            sender.write_tls(&mut wire)?;
+        }
+        let mut input = wire.as_slice();
+        while !input.is_empty() {
+            if receiver.read_tls(&mut input)? == 0 {
+                return Err("stalled input".into());
+            }
+        }
+        Ok(())
+    }
+
+    fn now() -> ResultOf<i64> {
+        Ok(i64::try_from(UnixTime::now().as_secs())?)
+    }
+
+    #[test]
+    fn bind_requires_a_complete_handshake_and_no_queued_writes() -> ResultOf<()> {
+        let (roots, configs) = configure(Case::Valid)?;
+        let peer = Identity::new("example.org", "ns", "client");
+        let (_, pending) = configs.connections()?;
+        assert!(Inbound::bind(pending, roots.subscribe(), peer.clone(), now()?).is_err());
+        let (client, server) = configs.connections()?;
+        let (_, mut ready) = establish(client, server)?;
+        ready.writer().write_all(b"queued before binding")?;
+        assert!(Inbound::bind(ready, roots.subscribe(), peer, now()?).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn buffered_records_obey_retirement_in_both_directions() -> ResultOf<()> {
+        for receiving_client in [true, false] {
+            let (mut roots, client, server) = connect(Case::Valid)?;
+            let (client, server) = establish(client, server)?;
+            let (mut tx, rx, name) = if receiving_client {
+                (server, client, "server")
+            } else {
+                (client, server, "client")
+            };
+            let peer = Identity::new("example.org", "ns", name);
+            let at = now()?;
+            let mut rx = Inbound::bind(rx, roots.subscribe(), peer.clone(), at)?;
+            assert_eq!(
+                rx.receive(|_| None).unwrap_err().kind(),
+                ErrorKind::WouldBlock
+            );
+            tx.refresh_traffic_keys()?;
+            feed(&mut tx, &mut rx, b"overlap")?;
+            roots.rotate(at, at + 30, at + 3600)?;
+            let data = rx.receive(|id| (id == &peer).then_some(at + 29))?;
+            assert_eq!(data.as_slice(), b"overlap");
+            feed(&mut tx, &mut rx, b"at deadline")?;
+            assert_eq!(
+                rx.receive(|_| Some(at + 30)).unwrap_err().kind(),
+                ErrorKind::PermissionDenied
+            );
+            assert_eq!(
+                rx.receive(|_| Some(at + 29)).unwrap_err().kind(),
+                ErrorKind::NotConnected
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn rotation_during_authorization_blocks_buffered_data() -> ResultOf<()> {
+        let (mut roots, client, server) = connect(Case::Valid)?;
+        let (mut tx, rx) = establish(client, server)?;
+        let peer = Identity::new("example.org", "ns", "client");
+        let at = now()?;
+        let mut rx = Inbound::bind(rx, roots.subscribe(), peer, at)?;
+        feed(&mut tx, &mut rx, b"buffered")?;
+        let result = rx.receive(|_| {
+            roots
+                .rotate(at, at, at + 3600)
+                .expect("immediate retirement");
+            Some(at)
+        });
+        assert_eq!(result.unwrap_err().kind(), ErrorKind::PermissionDenied);
+        Ok(())
+    }
+
+    #[test]
+    fn require_peer_live_issuer_time_and_fresh_authorization() -> ResultOf<()> {
+        let (roots, configs) = configure(Case::Valid)?;
+        let pair = || {
+            let (client, server) = configs.connections()?;
+            establish(client, server)
+        };
+        let (_, rx) = pair()?;
+        let wrong = Identity::new("example.org", "ns", "other");
+        assert!(Inbound::bind(rx, roots.subscribe(), wrong, now()?).is_err());
+        let peer = Identity::new("example.org", "ns", "client");
+        let buffered = || -> ResultOf<Inbound> {
+            let (mut tx, rx) = pair()?;
+            let mut rx = Inbound::bind(rx, roots.subscribe(), peer.clone(), now()?)?;
+            feed(&mut tx, &mut rx, b"pending")?;
+            Ok(rx)
+        };
+        let mut denied = buffered()?;
+        let mut stale = buffered()?;
+        let mut expired = buffered()?;
+        let at = now()?;
+        assert_eq!(
+            denied.receive(|_| None).unwrap_err().kind(),
+            ErrorKind::PermissionDenied
+        );
+        roots.subscribe().bundle(at + 1)?;
+        assert_eq!(
+            stale.receive(|_| Some(at)).unwrap_err().kind(),
+            ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            expired.receive(|_| Some(at + 600)).unwrap_err().kind(),
+            ErrorKind::PermissionDenied
+        );
+
+        let (publisher, client, server) = connect(Case::Valid)?;
+        let (mut tx, rx) = establish(client, server)?;
+        let mut rx = Inbound::bind(rx, publisher.subscribe(), peer, now()?)?;
+        feed(&mut tx, &mut rx, b"pending")?;
+        drop(publisher);
+        let at = now()?;
+        assert_eq!(
+            rx.receive(|_| Some(at)).unwrap_err().kind(),
+            ErrorKind::PermissionDenied
+        );
+        Ok(())
+    }
+}
