@@ -392,12 +392,12 @@ fn bouncy_castle_certificate_verify_inputs() -> ResultOf<()> {
     Ok(())
 }
 
-mod inbound {
+mod session {
     use super::*;
-    use crate::composite::inbound::Inbound;
+    use crate::composite::session::Session;
     use std::io::{ErrorKind, Write};
 
-    fn feed(sender: &mut Connection, receiver: &mut Inbound, data: &[u8]) -> ResultOf<()> {
+    fn feed(sender: &mut Connection, receiver: &mut Session, data: &[u8]) -> ResultOf<()> {
         sender.writer().write_all(data)?;
         let mut wire = Vec::new();
         while sender.wants_write() {
@@ -421,11 +421,64 @@ mod inbound {
         let (roots, configs) = configure(Case::Valid)?;
         let peer = Identity::new("example.org", "ns", "client");
         let (_, pending) = configs.connections()?;
-        assert!(Inbound::bind(pending, roots.subscribe(), peer.clone(), now()?).is_err());
+        assert!(Session::bind(pending, roots.subscribe(), peer.clone(), now()?).is_err());
         let (client, server) = configs.connections()?;
         let (_, mut ready) = establish(client, server)?;
         ready.writer().write_all(b"queued before binding")?;
-        assert!(Inbound::bind(ready, roots.subscribe(), peer, now()?).is_err());
+        assert!(Session::bind(ready, roots.subscribe(), peer, now()?).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn outbound_denial_and_partial_write_are_terminal() -> ResultOf<()> {
+        let (roots, configs) = configure(Case::Valid)?;
+        let sender = || -> ResultOf<Session> {
+            let (client, server) = configs.connections()?;
+            let (_, tx) = establish(client, server)?;
+            Ok(Session::bind(
+                tx,
+                roots.subscribe(),
+                Identity::new("example.org", "ns", "client"),
+                now()?,
+            )?)
+        };
+        let mut tx = sender()?;
+        let mut wire = Vec::new();
+        for invalid in [&[][..], &[0; 16385][..]] {
+            assert_eq!(
+                tx.send(invalid, &mut wire, |_| panic!())
+                    .unwrap_err()
+                    .kind(),
+                ErrorKind::InvalidInput
+            );
+        }
+        assert_eq!(
+            tx.send(b"denied", &mut wire, |_| None).unwrap_err().kind(),
+            ErrorKind::PermissionDenied
+        );
+        assert_eq!(
+            tx.write_tls(&mut wire).unwrap_err().kind(),
+            ErrorKind::NotConnected
+        );
+        assert!(wire.is_empty());
+
+        let mut tx = sender()?;
+        let mut prefix = [0; 3];
+        let mut sink = prefix.as_mut_slice();
+        assert_eq!(
+            tx.send(&[1; 16384], &mut sink, |_| now().ok())
+                .unwrap_err()
+                .kind(),
+            ErrorKind::WriteZero
+        );
+        assert!(sink.is_empty());
+        assert_eq!(
+            tx.send(b"retry", &mut wire, |_| now().ok())
+                .unwrap_err()
+                .kind(),
+            ErrorKind::NotConnected
+        );
+        assert!(wire.is_empty());
         Ok(())
     }
 
@@ -441,7 +494,7 @@ mod inbound {
             };
             let peer = Identity::new("example.org", "ns", name);
             let at = now()?;
-            let mut rx = Inbound::bind(rx, roots.subscribe(), peer.clone(), at)?;
+            let mut rx = Session::bind(rx, roots.subscribe(), peer.clone(), at)?;
             assert_eq!(
                 rx.receive(|_| None).unwrap_err().kind(),
                 ErrorKind::WouldBlock
@@ -470,7 +523,7 @@ mod inbound {
         let (mut tx, rx) = establish(client, server)?;
         let peer = Identity::new("example.org", "ns", "client");
         let at = now()?;
-        let mut rx = Inbound::bind(rx, roots.subscribe(), peer, at)?;
+        let mut rx = Session::bind(rx, roots.subscribe(), peer, at)?;
         feed(&mut tx, &mut rx, b"buffered")?;
         let result = rx.receive(|_| {
             roots
@@ -491,11 +544,11 @@ mod inbound {
         };
         let (_, rx) = pair()?;
         let wrong = Identity::new("example.org", "ns", "other");
-        assert!(Inbound::bind(rx, roots.subscribe(), wrong, now()?).is_err());
+        assert!(Session::bind(rx, roots.subscribe(), wrong, now()?).is_err());
         let peer = Identity::new("example.org", "ns", "client");
-        let buffered = || -> ResultOf<Inbound> {
+        let buffered = || -> ResultOf<Session> {
             let (mut tx, rx) = pair()?;
-            let mut rx = Inbound::bind(rx, roots.subscribe(), peer.clone(), now()?)?;
+            let mut rx = Session::bind(rx, roots.subscribe(), peer.clone(), now()?)?;
             feed(&mut tx, &mut rx, b"pending")?;
             Ok(rx)
         };
@@ -519,7 +572,7 @@ mod inbound {
 
         let (publisher, client, server) = connect(Case::Valid)?;
         let (mut tx, rx) = establish(client, server)?;
-        let mut rx = Inbound::bind(rx, publisher.subscribe(), peer, now()?)?;
+        let mut rx = Session::bind(rx, publisher.subscribe(), peer, now()?)?;
         feed(&mut tx, &mut rx, b"pending")?;
         drop(publisher);
         let at = now()?;

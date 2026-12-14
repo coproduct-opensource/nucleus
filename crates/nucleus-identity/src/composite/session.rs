@@ -1,4 +1,4 @@
-//! Opt-in inbound half of experimental mutual TLS. This profile uses a private
+//! Opt-in sessions for experimental mutual TLS. This profile uses a private
 //! signature scheme and a shared, explicitly supplied intermediate. No production
 //! registration. The caller supplies trusted identities and a bounded transport.
 use super::{
@@ -39,17 +39,19 @@ fn now() -> io::Result<i64> {
         .map_err(|_| io::ErrorKind::InvalidData.into())
 }
 
-/// Own the connection so application reads cannot bypass a fresh decision.
+/// Own the connection so application data cannot bypass a fresh decision.
 /// On denial or a protocol error the connection is discarded. Use one
 /// instance per authenticated stream. Callers must serialize any subsequent
 /// application effects with their own policy and revocation mechanism.
-pub struct Inbound {
+pub struct Session {
     connection: Option<Connection>,
     trust: Subscriber,
     peer: Identity,
 }
 
-impl Inbound {
+const MAX_CHUNK: usize = 16 * 1024;
+
+impl Session {
     /// Run a full TLS 1.3 handshake on a blocking stream. Set transport timeouts
     /// before calling. On error discard the transport. Only SPIFFE authenticates
     /// the peer. The fixed rustls placeholder name is never sent as SNI.
@@ -179,6 +181,48 @@ impl Inbound {
             .write_tls(output)
     }
 
+    fn admit(
+        &self,
+        connection: &Connection,
+        authorize: impl FnOnce(&Identity) -> Option<i64>,
+    ) -> io::Result<()> {
+        let now = authorize(&self.peer).ok_or(io::ErrorKind::PermissionDenied)?;
+        Self::check(connection, &self.trust, &self.peer, now)
+            .map_err(|_| io::ErrorKind::PermissionDenied.into())
+    }
+
+    /// Send one nonempty chunk of at most 16 KiB to the same bounded blocking
+    /// transport. Stage all records privately before the final policy and trust
+    /// checks. A denial drops the session, leaving no queued data for write_tls.
+    /// Admission covers this chunk only. A subsequent rotation cannot recall
+    /// admitted bytes. On an output error discard the transport, since a prefix
+    /// may have been written. The caller owns framing and transport flushing.
+    pub fn send(
+        &mut self,
+        bytes: &[u8],
+        output: &mut impl Write,
+        authorize: impl FnOnce(&Identity) -> Option<i64>,
+    ) -> io::Result<()> {
+        if bytes.is_empty() || bytes.len() > MAX_CHUNK {
+            return Err(io::ErrorKind::InvalidInput.into());
+        }
+        let mut connection = self.connection.take().ok_or(io::ErrorKind::NotConnected)?;
+        connection.writer().write_all(bytes)?;
+        let mut records = Vec::new();
+        while connection.wants_write() {
+            if connection.write_tls(&mut records)? == 0 {
+                return Err(io::ErrorKind::WriteZero.into());
+            }
+        }
+        if records.is_empty() {
+            return Err(io::ErrorKind::InvalidData.into());
+        }
+        self.admit(&connection, authorize)?;
+        output.write_all(&records)?;
+        self.connection = Some(connection);
+        Ok(())
+    }
+
     /// Release at most 16 KiB per call. The policy callback supplies a fresh
     /// authorization decision and trusted Unix seconds, even for data buffered
     /// before a rotation. The final generation check in verify_chain is the
@@ -189,7 +233,7 @@ impl Inbound {
         authorize: impl FnOnce(&Identity) -> Option<i64>,
     ) -> io::Result<Zeroizing<Vec<u8>>> {
         let mut connection = self.connection.take().ok_or(io::ErrorKind::NotConnected)?;
-        let mut bytes = Zeroizing::new(vec![0; 16 * 1024]);
+        let mut bytes = Zeroizing::new(vec![0; MAX_CHUNK]);
         let n = match connection.reader().read(&mut bytes) {
             Ok(n) => n,
             Err(err) => {
@@ -201,9 +245,7 @@ impl Inbound {
         };
         bytes.truncate(n);
         if n > 0 {
-            let now = authorize(&self.peer).ok_or(io::ErrorKind::PermissionDenied)?;
-            Self::check(&connection, &self.trust, &self.peer, now)
-                .map_err(|_| io::ErrorKind::PermissionDenied)?;
+            self.admit(&connection, authorize)?;
             self.connection = Some(connection);
         }
         Ok(bytes)
@@ -242,7 +284,7 @@ mod tests {
         wrong.key = Arc::new(SigningKey::generate()?);
         let mut untouched = io::Cursor::new(Vec::new());
         assert!(
-            matches!(Inbound::authenticate(&mut untouched,Role::Client,wrong,roots.subscribe(),id("server")),Err(e) if e.kind()==io::ErrorKind::InvalidData)
+            matches!(Session::authenticate(&mut untouched,Role::Client,wrong,roots.subscribe(),id("server")),Err(e) if e.kind()==io::ErrorKind::InvalidData)
         );
         assert!(untouched.into_inner().is_empty());
 
@@ -261,10 +303,10 @@ mod tests {
             let trust = roots.subscribe();
             let server = std::thread::spawn(move || {
                 let result =
-                    Inbound::authenticate(&mut b, Role::Server, local, trust, id(server_peer));
+                    Session::authenticate(&mut b, Role::Server, local, trust, id(server_peer));
                 result.map(|stream| (stream, b))
             });
-            let client = Inbound::authenticate(
+            let client = Session::authenticate(
                 &mut a,
                 Role::Client,
                 client,
@@ -284,22 +326,31 @@ mod tests {
             }
             let mut client = client?;
             let (mut server, mut b) = server?;
-            // Only this white-box test accesses the sending half.
-            let tx = client.connection.as_mut().unwrap();
-            tx.writer().write_all(b"first")?;
-            while tx.wants_write() {
-                tx.write_tls(&mut a)?;
-            }
+            client.send(b"first", &mut a, |peer| {
+                (peer == &id("server")).then(|| now().unwrap())
+            })?;
             server.read_tls(&mut b)?;
             let bytes = server.receive(|peer| (peer == &id("client")).then(|| now().unwrap()))?;
             assert_eq!(bytes.as_slice(), b"first");
-            tx.writer().write_all(b"buffered")?;
-            while tx.wants_write() {
-                tx.write_tls(&mut a)?;
-            }
+            server.send(b"response", &mut b, |peer| {
+                (peer == &id("client")).then(|| now().unwrap())
+            })?;
+            client.read_tls(&mut a)?;
+            assert_eq!(client.receive(|_| now().ok())?.as_slice(), b"response");
+            client.send(b"buffered", &mut a, |_| now().ok())?;
             server.read_tls(&mut b)?;
             let retired = now()?;
-            roots.rotate(retired, retired, retired + 3600)?;
+            let mut wire = Vec::new();
+            let denied = client.send(b"late", &mut wire, |_| {
+                roots.rotate(retired, retired, retired + 3600).unwrap();
+                Some(retired)
+            });
+            assert_eq!(denied.unwrap_err().kind(), io::ErrorKind::PermissionDenied);
+            assert_eq!(
+                client.write_tls(&mut wire).unwrap_err().kind(),
+                io::ErrorKind::NotConnected
+            );
+            assert!(wire.is_empty());
             assert_eq!(
                 server.receive(|_| Some(retired)).unwrap_err().kind(),
                 io::ErrorKind::PermissionDenied

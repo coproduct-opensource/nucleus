@@ -79,18 +79,18 @@ struct Site {
 
 const SITES: &[Site] = &[
     Site {
-        file: "crates/nucleus-identity/src/composite/inbound.rs",
+        file: "crates/nucleus-identity/src/composite/session.rs",
         needle: "ServerConfig::builder",
         count: 1,
         gate: Gate::CompositeHandshake,
         why: "the experimental server installs the pinned composite Peer verifier",
     },
     Site {
-        file: "crates/nucleus-identity/src/composite/inbound.rs",
+        file: "crates/nucleus-identity/src/composite/session.rs",
         needle: "with_client_cert_verifier",
         count: 1,
         gate: Gate::CompositeHandshake,
-        why: "Peer checks the launch decision and Inbound repeats it on each release",
+        why: "Peer checks the launch decision and Session repeats it on each release",
     },
     Site {
         file: "crates/nucleus-identity/src/composite/mutual.rs",
