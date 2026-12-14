@@ -17,6 +17,7 @@ use rustls::{
     sign::{CertifiedKey, Signer, SingleCertAndKey},
 };
 use std::{fmt, sync::Arc};
+mod transcript;
 
 // Private use only. draft-ietf-tls-composite-mldsa-00 does not assign this value.
 const SCHEME: SignatureScheme = SignatureScheme::Unknown(0xfe54);
@@ -202,6 +203,8 @@ fn credentials(
 #[derive(PartialEq, Eq)]
 enum Case {
     Valid,
+    Transcript,
+    RetryTranscript,
     WrongClient,
     WrongServer,
     ClientProof(Fault),
@@ -230,9 +233,19 @@ fn connect(case: Case) -> ResultOf<(Publisher, Connection, Connection)> {
     };
     let mut provider = nucleus_tls_provider::ring_provider();
     provider.cipher_suites = vec![rustls::crypto::ring::cipher_suite::TLS13_AES_256_GCM_SHA384];
+    if matches!(case, Case::Transcript | Case::RetryTranscript) {
+        provider.cipher_suites = vec![transcript::suite()];
+    }
     provider.kx_groups = vec![&Hybrid];
     let versions = &[&rustls::version::TLS13];
-    let mut cc = ClientConfig::builder_with_provider(Arc::new(provider.clone()))
+    let mut client_provider = provider.clone();
+    if case == Case::RetryTranscript {
+        // Trigger a retry with a first share the hybrid-only server cannot select.
+        client_provider
+            .kx_groups
+            .insert(0, rustls::crypto::ring::kx_group::X25519);
+    }
+    let mut cc = ClientConfig::builder_with_provider(Arc::new(client_provider))
         .with_protocol_versions(versions)?
         .dangerous()
         .with_custom_certificate_verifier(peer(if case == Case::WrongServer {
@@ -254,6 +267,10 @@ fn connect(case: Case) -> ResultOf<(Publisher, Connection, Connection)> {
         }))
         .with_cert_resolver(server);
     sc.send_tls13_tickets = 0;
+    if matches!(case, Case::Transcript | Case::RetryTranscript) {
+        cc.max_fragment_size = Some(1024);
+        sc.max_fragment_size = Some(1024);
+    }
     Ok((
         roots,
         ClientConnection::new(Arc::new(cc), "server.example.org".try_into()?)?.into(),

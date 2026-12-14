@@ -270,6 +270,21 @@ to replay the two BC signatures, public CSRs and signed messages from
 reflection, transcript modification and corruption of either component.
 It requires no Java installation. The external signer was temporary.
 Replay does not repeat the live BC verification of Rust signatures.
+
+Run `cargo test --locked -p nucleus-identity --features experimental-composite-svid --lib reconstruct_mutual_certificate_verify`
+to check a fresh mutual handshake with 1 KiB record limits. A test observer
+collects the plaintext hellos and authenticated handshake fragments in memory.
+The test reconstructs the [RFC 8446 transcript](https://www.rfc-editor.org/rfc/rfc8446#section-4.4.1)
+with SHA-384 and verifies both composite signatures without using rustls's
+transcript calculation. It also checks rejection of a swapped role and a
+changed hash. Both peers use rustls and the experimental private scheme.
+The test covers full handshakes with and without HelloRetryRequest. In the
+retry case only, the client sends an initial X25519 share to a hybrid-only
+server. Both peers must negotiate SecP384r1MLKEM1024. The observer replaces
+ClientHello1 with the synthetic message_hash and checks that neither
+signature verifies over the unmodified message sequence. Resumption is
+disabled.
+
 Independent TLS negotiation, transcript computation by another TLS stack
 and cryptographic review remain open.
 
