@@ -103,11 +103,26 @@ recovery if this check fails.
 
 The caller must serialize shutdown and restart, durably record the latest
 checkpoint, and consume it before permitting new writes. A missing, stale
-or uncertain handoff requires independent recovery review. The library
-does not implement that external protocol. A byte-identical copy can
+or uncertain handoff requires independent recovery review. A byte-identical copy can
 still satisfy the check. This cannot ensure single-writer ownership across
 machines, detect rollback of the external pin or recover a crash between
 checkpoints. The ID-only opener retains its existing semantics.
+
+For a single-host handoff, use `Publisher::shutdown_to` with a fresh path in
+a private, independently protected directory outside the registry restore
+set. It holds the registry lock until the pending digest and directory entry
+are synced. Keep the expected ID, domain and selected pin path independently.
+Call `Publisher::resume_from` with those inputs. Under an exclusive pin
+writer, the transaction removes the pending digest, validates the locked
+registry and commits before allocating a new root. Validation failure rolls
+back removal. Losing the reply after commit burns the pin. Each subsequent
+shutdown needs a new path. Never delete and recreate a pin to retry.
+
+The single-use guarantee assumes a stable file identity and working exclusive
+locks. Copying or restoring the pin file, using another opener or choosing an
+older handoff is outside the model. This experimental adapter provides no
+hardware rollback protection or distributed coordination. Treat any failure
+as a stop condition. Never fall back to an unchecked opener.
 
 All callers must supply trusted Unix seconds. A shared high-water mark rejects
 backdated observations. A clock jump forward can therefore cause an outage.

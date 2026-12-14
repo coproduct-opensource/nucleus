@@ -94,12 +94,15 @@ impl Publisher {
     /// Failure consumes the publisher too and yields no recovery evidence.
     #[cfg(all(unix, feature = "experimental-durable-svid"))]
     pub fn shutdown_checkpoint(self) -> Result<[u8; 64], Error> {
+        self.into_registry()?.checkpoint()
+    }
+
+    #[cfg(all(unix, feature = "experimental-durable-svid"))]
+    pub(super) fn into_registry(self) -> Result<super::registry::SigningRegistry, Error> {
         let super::History::Durable(registry) = self.root.issuer.history else {
             return Err(Error::Registry);
         };
-        Arc::try_unwrap(registry)
-            .map_err(|_| Error::Registry)?
-            .checkpoint()
+        Arc::try_unwrap(registry).map_err(|_| Error::Registry)
     }
 
     pub fn new(domain: &str, validity: Validity) -> Result<Self, Error> {
