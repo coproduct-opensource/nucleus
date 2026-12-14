@@ -1,0 +1,55 @@
+name: Owner review evidence
+on:
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+
+jobs:
+  fixtures:
+    name: Owner receipt replay controls
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - name: Test the proposed verifier with disposable keys
+        run: |
+          rustc --edition 2021 -D warnings --test ci/owner-review/main.rs -o "$RUNNER_TEMP/owner-tests"
+          "$RUNNER_TEMP/owner-tests"
+
+  evidence:
+    name: Owner receipt observation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    env:
+      OWNER_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ env.OWNER_BASE }}
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Report unenrolled base
+        if: hashFiles('ci/owner-review/p256.pem') == ''
+        run: echo 'Owner key absent from trusted base. No approval issued.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Compile only the base verifier
+        if: hashFiles('ci/owner-review/p256.pem') != ''
+        run: rustc --edition 2021 -D warnings ci/owner-review/main.rs -o "$RUNNER_TEMP/owner-review"
+      - name: Observe the exact candidate
+        if: hashFiles('ci/owner-review/p256.pem') != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OWNER_PR: ${{ github.event.pull_request.number }}
+          OWNER_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: '"$RUNNER_TEMP/owner-review" hosted'

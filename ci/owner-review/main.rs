@@ -1,0 +1,675 @@
+//! Native owner receipts. Build from a trusted checkout with rustc --edition 2021.
+//! No PR workspace code, configuration or artifacts are executed by this program.
+use std::{
+    env, fs,
+    io::Write,
+    path::PathBuf,
+    process::{Command, Stdio},
+    time::{SystemTime, UNIX_EPOCH},
+};
+const REPO: &str = "coproduct-opensource/nucleus";
+const MARK: &str = "nucleus-owner-v1";
+const TTL: u64 = 3600;
+const POLICY: &str = "ci/owner-review";
+type R<T> = Result<T, String>;
+
+fn output(tool: &str, args: &[&str], input: &[u8]) -> R<Vec<u8>> {
+    let mut child = Command::new(tool)
+        .args(args)
+        .stdin(Stdio::piped())
+        .stdout(Stdio::piped())
+        .spawn()
+        .map_err(|e| e.to_string())?;
+    child
+        .stdin
+        .take()
+        .unwrap()
+        .write_all(input)
+        .map_err(|e| e.to_string())?;
+    let result = child.wait_with_output().map_err(|e| e.to_string())?;
+    if !result.status.success() {
+        return Err(format!("{tool} failed"));
+    }
+    Ok(result.stdout)
+}
+fn text(tool: &str, args: &[&str]) -> R<String> {
+    String::from_utf8(output(tool, args, &[])?)
+        .map(|s| s.trim_end().to_owned())
+        .map_err(|_| "invalid text".into())
+}
+fn git(args: &[&str]) -> R<String> {
+    text("git", &[&["--no-replace-objects"][..], args].concat())
+}
+fn check(ok: bool, why: &str) -> R<()> {
+    if ok {
+        Ok(())
+    } else {
+        Err(why.into())
+    }
+}
+fn hex(b: &[u8]) -> String {
+    b.iter().map(|n| format!("{n:02x}")).collect()
+}
+fn sha(data: &[u8]) -> R<String> {
+    Ok(hex(&output(
+        "openssl",
+        &["dgst", "-sha256", "-binary"],
+        data,
+    )?))
+}
+fn oid(s: &str) -> R<()> {
+    check(
+        s.len() == 40
+            && s.bytes()
+                .all(|b| b.is_ascii_hexdigit() && !b.is_ascii_uppercase()),
+        "expected full lowercase Git ID",
+    )
+}
+fn number(s: &str) -> R<u64> {
+    let n = s.parse::<u64>().map_err(|_| "invalid number")?;
+    check(n > 0 && n.to_string() == s, "invalid number")?;
+    Ok(n)
+}
+fn now() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap()
+        .as_secs()
+}
+
+struct Scratch(PathBuf);
+impl Scratch {
+    fn new() -> R<Self> {
+        let p = env::temp_dir().join(format!(
+            "owner-{}",
+            text("openssl", &["rand", "-hex", "16"])?
+        ));
+        use std::os::unix::fs::DirBuilderExt;
+        fs::DirBuilder::new()
+            .mode(0o700)
+            .create(&p)
+            .map_err(|e| e.to_string())?;
+        Ok(Self(p))
+    }
+    fn put(&self, name: &str, data: &[u8]) -> R<String> {
+        let p = self.0.join(name);
+        fs::write(&p, data).map_err(|e| e.to_string())?;
+        p.into_os_string()
+            .into_string()
+            .map_err(|_| "invalid temporary path".into())
+    }
+}
+impl Drop for Scratch {
+    fn drop(&mut self) {
+        let _ = fs::remove_dir_all(&self.0);
+    }
+}
+
+struct Review {
+    pr: u64,
+    base: String,
+    head: String,
+    tree: String,
+    diff: String,
+    policy: String,
+    effects: String,
+}
+impl Review {
+    fn build(pr: u64, base: &str, head: &str) -> R<Self> {
+        for id in [base, head] {
+            oid(id)?;
+            check(git(&["cat-file", "-t", id])? == "commit", "invalid commit")?;
+        }
+        let fork = git(&["merge-base", "--all", base, head])?;
+        oid(&fork)?;
+        let tree = git(&["merge-tree", "--write-tree", base, head])?;
+        oid(&tree)?;
+        let patch = |a: &str, b: &str| {
+            output(
+                "git",
+                &[
+                    "--no-replace-objects",
+                    "diff",
+                    "--binary",
+                    "--full-index",
+                    "--no-color",
+                    "--no-renames",
+                    "--no-ext-diff",
+                    "--no-textconv",
+                    "--ignore-submodules=none",
+                    "--src-prefix=a/",
+                    "--dst-prefix=b/",
+                    a,
+                    b,
+                    "--",
+                ],
+                &[],
+            )
+        };
+        let change = patch(&fork, head)?;
+        check(
+            !change.is_empty() && change == patch(base, &tree)?,
+            "empty or changed integration patch",
+        )?;
+        let paths = output(
+            "git",
+            &[
+                "--no-replace-objects",
+                "diff",
+                "--no-renames",
+                "--ignore-submodules=none",
+                "--name-only",
+                "-z",
+                &fork,
+                head,
+                "--",
+            ],
+            &[],
+        )?;
+        let effects = effects(&paths)?;
+        let policy = git(&["rev-parse", &format!("{base}:{POLICY}")])?;
+        oid(&policy)?;
+        Ok(Self {
+            pr,
+            base: base.into(),
+            head: head.into(),
+            tree,
+            diff: sha(&change)?,
+            policy,
+            effects,
+        })
+    }
+    fn candidate(&self, commit: &str, group: bool) -> R<()> {
+        oid(commit)?;
+        let mut expected = format!("{} {}", commit, self.base);
+        if !group {
+            expected.push(' ');
+            expected.push_str(&self.head);
+        }
+        check(
+            git(&["rev-list", "--parents", "-1", commit])? == expected,
+            "unexpected candidate parents",
+        )?;
+        check(
+            git(&["rev-parse", &format!("{commit}^{{tree}}")])? == self.tree,
+            "candidate differs from signed tree",
+        )
+    }
+    fn statement(&self, pin: &str, issued: u64) -> R<String> {
+        let expires = issued.checked_add(TTL).ok_or("expiry overflow")?;
+        Ok(format!("nucleus/github/owner-review/v1\nrepository={REPO}\ntarget=refs/heads/main\npr={}\nbase={}\nhead={}\ntrialTree={}\npatchSha256={}\neffects={}\npolicyTree={}\nsignerSpkiSha256={pin}\nissued={issued}\nexpires={expires}\n",self.pr,self.base,self.head,self.tree,self.diff,self.effects,self.policy))
+    }
+}
+// Conservative owner review only. No path can cause an unsigned admission.
+fn effects(paths: &[u8]) -> R<String> {
+    let paths = std::str::from_utf8(paths).map_err(|_| "invalid path encoding")?;
+    let mut tags = std::collections::BTreeSet::new();
+    for path in paths
+        .strip_suffix('\0')
+        .ok_or("incomplete paths")?
+        .split('\0')
+    {
+        check(!path.is_empty(), "missing path")?;
+        let p = path.to_ascii_lowercase();
+        let mut known = false;
+        for (tag, terms) in [
+            (
+                "assurance",
+                &[
+                    ".github/",
+                    "ci/",
+                    ".gatehouse/",
+                    "xtask/",
+                    "scripts/",
+                    "tools/",
+                    "ratchet",
+                    "proof",
+                ][..],
+            ),
+            (
+                "cryptography",
+                &[
+                    "identity", "crypto", "cert", "spiffe", "tls", "sign", "trust",
+                ][..],
+            ),
+            (
+                "authority",
+                &[
+                    "capability",
+                    "policy",
+                    "sandbox",
+                    "proxy",
+                    "authority",
+                    "portcullis",
+                    "ifc",
+                ][..],
+            ),
+            (
+                "build",
+                &[
+                    "cargo.",
+                    "build.rs",
+                    "toolchain",
+                    "lakefile",
+                    "dockerfile",
+                    "lock",
+                ][..],
+            ),
+            (
+                "review-policy",
+                &["ci/owner-review/", ".github/workflows/owner-review.yml"][..],
+            ),
+        ] {
+            if terms.iter().any(|t| p.contains(t)) {
+                tags.insert(tag);
+                known = true;
+            }
+        }
+        if !known {
+            tags.insert("unclassified");
+        }
+    }
+    Ok(tags.into_iter().collect::<Vec<_>>().join(","))
+}
+
+fn pinned_key(tmp: &Scratch, base: &str) -> R<(String, String)> {
+    let pem = output(
+        "git",
+        &[
+            "--no-replace-objects",
+            "show",
+            &format!("{base}:{POLICY}/p256.pem"),
+        ],
+        &[],
+    )?;
+    parse_key(tmp, &pem)
+}
+fn parse_key(tmp: &Scratch, pem: &[u8]) -> R<(String, String)> {
+    output("openssl", &["pkey", "-pubin", "-pubcheck", "-noout"], pem)?;
+    let der = output("openssl", &["pkey", "-pubin", "-outform", "DER"], pem)?;
+    check(
+        der.len() == 91
+            && hex(&der[..27]) == "3059301306072a8648ce3d020106082a8648ce3d03010703420004",
+        "expected P-256 SPKI",
+    )?;
+    Ok((tmp.put("owner.der", &der)?, sha(&der)?))
+}
+fn verify(r: &Review, key: &str, pin: &str, receipt: &str, clock: u64, tmp: &Scratch) -> R<()> {
+    let fields = receipt.split(' ').collect::<Vec<_>>();
+    let [mark, t, sig] = fields.as_slice() else {
+        return Err("malformed receipt".into());
+    };
+    check(*mark == MARK, "wrong receipt domain")?;
+    let issued = number(t)?;
+    check(
+        issued <= clock && clock - issued < TTL,
+        "stale or future approval",
+    )?;
+    check(
+        (12..=96).contains(&sig.len())
+            && sig
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"+/=".contains(&b)),
+        "malformed signature",
+    )?;
+    let bytes = output("openssl", &["base64", "-d", "-A"], sig.as_bytes())?;
+    check(
+        output("openssl", &["base64", "-A"], &bytes)? == sig.as_bytes(),
+        "noncanonical encoding",
+    )?;
+    let file = tmp.put("signature", &bytes)?;
+    let out = output(
+        "openssl",
+        &[
+            "dgst",
+            "-sha256",
+            "-keyform",
+            "DER",
+            "-verify",
+            key,
+            "-signature",
+            &file,
+        ],
+        r.statement(pin, issued)?.as_bytes(),
+    )?;
+    check(out == b"Verified OK\n", "invalid signature")
+}
+
+fn api(endpoint: &str, filter: &str) -> R<String> {
+    text(
+        "gh",
+        &["api", &format!("repos/{REPO}/{endpoint}"), "--jq", filter],
+    )
+}
+fn live(pr: u64) -> R<(String, String)> {
+    let head = api(
+        &format!("pulls/{pr}"),
+        r#"select(.state=="open" and .base.ref=="main" and .draft==false and .head.repo.full_name=="coproduct-opensource/nucleus")|.head.sha"#,
+    )?;
+    let base = api("git/ref/heads/main", ".object.sha")?;
+    oid(&head)?;
+    oid(&base)?;
+    Ok((base, head))
+}
+fn current(r: &Review) -> R<()> {
+    let (b, h) = live(r.pr)?;
+    check(b == r.base && h == r.head, "PR or main changed")
+}
+fn sign(pr: u64, base: &str, head: &str, digest: &str, wrapped: &str) -> R<()> {
+    let review = Review::build(pr, base, head)?;
+    check(review.diff == digest, "review the exact patch digest first")?;
+    current(&review)?;
+    let tmp = Scratch::new()?;
+    let (key, pin) = pinned_key(&tmp, base)?;
+    let issued = now();
+    let msg = review.statement(&pin, issued)?;
+    eprintln!("Signing this exact owner review for publication on GitHub\n{msg}");
+    let file = tmp.put("request", msg.as_bytes())?;
+    let helper = format!(
+        "{}/bin/gate-approve-se",
+        env::var("HOME").map_err(|_| "HOME missing")?
+    );
+    let sig = text(&helper, &["sign", wrapped, &file])?;
+    let receipt = format!("{MARK} {issued} {sig}");
+    verify(&review, &key, &pin, &receipt, now(), &tmp)?;
+    current(&review)?;
+    let url = text(
+        "gh",
+        &[
+            "api",
+            "--method",
+            "POST",
+            &format!("repos/{REPO}/issues/{pr}/comments"),
+            "-f",
+            &format!("body={receipt}"),
+            "--jq",
+            ".html_url",
+        ],
+    )?;
+    println!("Published owner evidence {url}. CI and independent reviews still apply.");
+    Ok(())
+}
+
+fn inspect(pr: u64, base: &str, head: &str, candidate: &str, group: bool) -> R<()> {
+    let review = Review::build(pr, base, head)?;
+    review.candidate(candidate, group)?;
+    current(&review)?;
+    let tmp = Scratch::new()?;
+    let (key, pin) = pinned_key(&tmp, base)?;
+    // Match entire comment bodies. A comment is a transport, never a source of authority.
+    let receipts = text(
+        "gh",
+        &[
+            "api",
+            "--paginate",
+            &format!("repos/{REPO}/issues/{pr}/comments?per_page=100"),
+            "--jq",
+            r#".[]|.body|select(startswith("nucleus-owner-v1 ") and length<150 and (contains("\n")|not) and (contains("\r")|not))"#,
+        ],
+    )?;
+    for receipt in receipts.lines().rev() {
+        if verify(&review, &key, &pin, receipt, now(), &tmp).is_ok() {
+            current(&review)?;
+            verify(&review, &key, &pin, receipt, now(), &tmp)?;
+            println!(
+                "Signature verified for PR {pr} at {head}, tree {}, effects {}. Evidence only.",
+                review.tree, review.effects
+            );
+            return Ok(());
+        }
+    }
+    Err("no current matching owner receipt".into())
+}
+fn run(args: &[String]) -> R<()> {
+    let a = args.iter().map(String::as_str).collect::<Vec<_>>();
+    match a.as_slice(){
+ ["hosted"]=>hosted(),
+ ["prepare",pr,base,head]=>{
+ let r=Review::build(number(pr)?,base,head)?;
+ println!("PR {pr} base {base} head {head}\ntree {}\neffects {}\npatch SHA-256 {}",r.tree,r.effects,r.diff);
+ Ok(())
+ }
+ ["sign",pr,base,head,digest,wrapped]=>sign(number(pr)?,base,head,digest,wrapped),
+ ["verify",kind,pr,base,head,candidate] if ["pr","group"].contains(kind)=>inspect(number(pr)?,base,head,candidate,*kind=="group"),
+ _=>Err("expected prepare PR BASE HEAD | sign PR BASE HEAD PATCH_SHA256 WRAPPED_KEY | verify pr|group PR BASE HEAD CANDIDATE".into())
+ }
+}
+fn main() {
+    if let Err(err) = run(&env::args().skip(1).collect::<Vec<_>>()) {
+        eprintln!("Owner review failed: {err}");
+        std::process::exit(1)
+    }
+}
+
+fn group_number(reference: &str, base: &str) -> R<u64> {
+    let s = reference
+        .strip_prefix("refs/heads/gh-readonly-queue/main/pr-")
+        .and_then(|s| s.strip_suffix(&format!("-{base}")))
+        .ok_or("unsupported merge group")?;
+    number(s)
+}
+fn hosted() -> R<()> {
+    let var = |k: &str| env::var(k).map_err(|_| format!("missing {k}"));
+    check(var("GITHUB_REPOSITORY")? == REPO, "wrong repository")?;
+    let base = var("OWNER_BASE")?;
+    let candidate = var("GITHUB_SHA")?;
+    oid(&base)?;
+    oid(&candidate)?;
+    check(
+        git(&["rev-parse", "HEAD"])? == base,
+        "expected trusted base checkout",
+    )?;
+    let group = match var("GITHUB_EVENT_NAME")?.as_str() {
+        "pull_request" => false,
+        "merge_group" => true,
+        _ => return Err("unsupported event".into()),
+    };
+    let pr = if group {
+        group_number(&var("GITHUB_REF")?, &base)?
+    } else {
+        check(var("GITHUB_BASE_REF")? == "main", "unexpected target")?;
+        number(&var("OWNER_PR")?)?
+    };
+    let (tip, head) = live(pr)?;
+    check(tip == base, "base changed")?;
+    if !group {
+        check(var("OWNER_HEAD")? == head, "head changed")?;
+    }
+    // Use the fixed public remote. Fetch objects only, never check out PR files.
+    git(&[
+        "fetch",
+        "--no-tags",
+        "--no-recurse-submodules",
+        "https://github.com/coproduct-opensource/nucleus.git",
+        &format!("refs/pull/{pr}/head"),
+        &candidate,
+    ])?;
+    inspect(pr, &base, &head, &candidate, group)
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn mixed_changes_and_malformed_paths() {
+        assert_eq!(
+            effects(b".github/workflows/owner-review.yml\0src/identity.rs\0notes.md\0").unwrap(),
+            "assurance,cryptography,review-policy,unclassified"
+        );
+        for p in [b"" as &[u8], b"a", b"a\0\0", b"\xff\0"] {
+            assert!(effects(p).is_err());
+        }
+    }
+    #[test]
+    fn receipt_scopes() {
+        let tmp = Scratch::new().unwrap();
+        let private = output(
+            "openssl",
+            &[
+                "genpkey",
+                "-algorithm",
+                "EC",
+                "-pkeyopt",
+                "ec_paramgen_curve:prime256v1",
+            ],
+            &[],
+        )
+        .unwrap();
+        let private = tmp.put("fixture.key", &private).unwrap();
+        let pem = output("openssl", &["pkey", "-in", &private, "-pubout"], &[]).unwrap();
+        let (key, pin) = parse_key(&tmp, &pem).unwrap();
+        let mut r = Review {
+            pr: 3810,
+            base: "1".repeat(40),
+            head: "2".repeat(40),
+            tree: "3".repeat(40),
+            diff: "4".repeat(64),
+            policy: "5".repeat(40),
+            effects: "assurance".into(),
+        };
+        let issue = |msg: &str| {
+            let sig = output(
+                "openssl",
+                &["dgst", "-sha256", "-sign", &private],
+                msg.as_bytes(),
+            )
+            .unwrap();
+            format!(
+                "{MARK} 100 {}",
+                String::from_utf8(output("openssl", &["base64", "-A"], &sig).unwrap()).unwrap()
+            )
+        };
+        let statement = r.statement(&pin, 100).unwrap();
+        let proof = issue(&statement);
+        let test = |r: &Review, receipt: &str, clock| verify(r, &key, &pin, receipt, clock, &tmp);
+        test(&r, &proof, 100).unwrap();
+        test(&r, &proof, 100 + TTL - 1).unwrap();
+        assert!(test(&r, &proof, 99).is_err());
+        assert!(test(&r, &proof, 100 + TTL).is_err());
+        assert!(test(&r, &proof.replace(" 100 ", " 101 "), 101).is_err());
+        assert!(test(&r, &format!("{proof} extra"), 100).is_err());
+        for (before, after) in [
+            ("owner-review", "observation"),
+            ("target=refs/heads/main", "target=refs/heads/test"),
+            (REPO, "other/repo"),
+            ("pr=3810", "pr=3811"),
+            ("base=", "base=a"),
+            ("head=", "head=a"),
+            ("trialTree=", "trialTree=a"),
+            ("patchSha256=", "patchSha256=a"),
+            ("effects=", "effects=a"),
+            ("policyTree=", "policyTree=a"),
+            ("signerSpkiSha256=", "signerSpkiSha256=a"),
+            ("expires=", "expires=1"),
+        ] {
+            assert!(statement.contains(before));
+            assert!(
+                test(&r, &issue(&statement.replace(before, after)), 100).is_err(),
+                "{before}"
+            );
+        }
+        r.pr += 1;
+        assert!(test(&r, &proof, 100).is_err());
+    }
+
+    #[test]
+    fn queue_ref() {
+        let base = "a".repeat(40);
+        let name = format!("refs/heads/gh-readonly-queue/main/pr-3824-{base}");
+        assert_eq!(group_number(&name, &base).unwrap(), 3824);
+        assert!(group_number(&name, "def").is_err());
+        assert!(group_number(&name.replace("3824", "3824-3825"), &base).is_err());
+    }
+    #[test]
+    fn candidate_replay() {
+        const FLAG: &str = "NUCLEUS_ISOLATED_OWNER_TEST";
+        if env::var_os(FLAG).is_none() {
+            let tmp = Scratch::new().unwrap();
+            let result = Command::new(env::current_exe().unwrap())
+                .current_dir(&tmp.0)
+                .env(FLAG, "1")
+                .env("GIT_CONFIG_NOSYSTEM", "1")
+                .env("GIT_CONFIG_GLOBAL", "/dev/null")
+                .env_remove("GIT_DIR")
+                .env_remove("GIT_WORK_TREE")
+                .env_remove("GIT_INDEX_FILE")
+                .args(["--exact", "tests::candidate_replay"])
+                .output()
+                .unwrap();
+            assert!(
+                result.status.success(),
+                "{}",
+                String::from_utf8_lossy(&result.stdout)
+            );
+            return;
+        }
+        // Never write into an existing repository, even if the test flag was inherited.
+        assert!(fs::read_dir(".").unwrap().next().is_none());
+        git(&["init", "-q", "-b", "main"]).unwrap();
+        git(&["config", "user.name", "Fixture"]).unwrap();
+        git(&["config", "user.email", "fixture@example.invalid"]).unwrap();
+        fs::create_dir_all(POLICY).unwrap();
+        let private = output(
+            "openssl",
+            &[
+                "genpkey",
+                "-algorithm",
+                "EC",
+                "-pkeyopt",
+                "ec_paramgen_curve:prime256v1",
+            ],
+            &[],
+        )
+        .unwrap();
+        let pem = output("openssl", &["pkey", "-pubout"], &private).unwrap();
+        fs::write("ci/owner-review/p256.pem", pem).unwrap();
+        git(&["add", "ci"]).unwrap();
+        git(&["commit", "-qm", "base"]).unwrap();
+        let base = git(&["rev-parse", "HEAD"]).unwrap();
+        fs::write("policy.rs", "change").unwrap();
+        git(&["add", "policy.rs"]).unwrap();
+        git(&["commit", "-qm", "head"]).unwrap();
+        let head = git(&["rev-parse", "HEAD"]).unwrap();
+        let r = Review::build(1, &base, &head).unwrap();
+        let tmp = Scratch::new().unwrap();
+        let private = tmp.put("fixture.key", &private).unwrap();
+        let (key, pin) = pinned_key(&tmp, &base).unwrap();
+        let msg = r.statement(&pin, 100).unwrap();
+        let sig = output(
+            "openssl",
+            &["dgst", "-sha256", "-sign", &private],
+            msg.as_bytes(),
+        )
+        .unwrap();
+        let receipt = format!(
+            "{MARK} 100 {}",
+            String::from_utf8(output("openssl", &["base64", "-A"], &sig).unwrap()).unwrap()
+        );
+        let merge = git(&["commit-tree", &r.tree, "-p", &base, "-p", &head, "-m", "pr"]).unwrap();
+        let squash = git(&["commit-tree", &r.tree, "-p", &base, "-m", "group"]).unwrap();
+        for (id, group) in [(&merge, false), (&squash, true)] {
+            r.candidate(id, group).unwrap();
+            verify(&r, &key, &pin, &receipt, 101, &tmp).unwrap();
+            assert!(r.candidate(id, !group).is_err());
+        }
+        let wrong = git(&[
+            "commit-tree",
+            "HEAD^{tree}",
+            "-p",
+            &head,
+            "-m",
+            "wrong parent",
+        ])
+        .unwrap();
+        assert!(r.candidate(&wrong, true).is_err());
+        let altered = git(&[
+            "commit-tree",
+            "HEAD~1^{tree}",
+            "-p",
+            &base,
+            "-m",
+            "wrong tree",
+        ])
+        .unwrap();
+        assert!(r.candidate(&altered, true).is_err());
+    }
+}
