@@ -6,8 +6,8 @@ The BC provider verified all four Rust composite signatures.
 
 | Exchange | Valid signatures | Rejected controls |
 | --- | ---: | ---: |
-| Direct | 2 | 8 |
-| HelloRetryRequest | 2 | 10 |
+| Direct | 2 | 16 |
+| HelloRetryRequest | 2 | 18 |
 
 Both live peers used the [experimental profile](../crates/nucleus-identity/COMPOSITE.md)
 and private signature scheme `0xfe54`. This was an offline replay. BC
@@ -18,11 +18,10 @@ about trust anchors, production key custody or rollout readiness.
 
 ## Repeat the experiment
 
-Use the transcript test from [#3822](https://github.com/coproduct-opensource/nucleus/pull/3822)
-at `7c0a572e6` with the connection harness from
-[#3833](https://github.com/coproduct-opensource/nucleus/pull/3833) at `c0c5d3958`.
-The combined `crates/nucleus-identity` Git tree before observation was
-`92e2f317158d37561010c4d1ed18c5e69192609d`.
+Use main commit `6b3d79b1c52a10718fa03037a3cfa37e831298d9`
+([#3822](https://github.com/coproduct-opensource/nucleus/pull/3822)).
+The `crates/nucleus-identity` Git tree before observation was
+`c69cce188541a9ada288a851619403a052c0556a`.
 
 1. In an isolated test build, capture the byte vector returned by
    `MESSAGES.take()` after each completed handshake in
@@ -48,11 +47,17 @@ The combined `crates/nucleus-identity` Git tree before observation was
    a flipped first ML-DSA byte and a flipped final ECDSA byte, separately.
    For each retry signature also reject the unadjusted transcript.
    Include each CertificateVerify in the running hash for later messages.
+5. Keep both verified signatures for each exchange. For each signer,
+   substitute the other peer's first 4,627 bytes (ML-DSA), then separately
+   substitute the other peer's remaining DER signature (ECDSA). Keep
+   the original public key and input. All eight substitutions returned
+   false. Presenting either component alone raised `SignatureException`
+   in all eight cases. Reverify the intact signatures afterward.
 
-The original direct and retry captures had the following SHA-256 digests.
+The direct and retry captures had the following SHA-256 digests.
 Fresh handshakes generate different bytes. Reproduce the verdicts above.
 
 ```text
-103844c3f01a0568cbf084fa085533cbef7cdf544301fdb9026d5224f1bbb964  direct
-0411bc35d877e260590e4c843f3b9727dfd36a75be77e5570bff8b422174c987  retry
+9ac7a5a1e32300bbe37e021ce02f20646a409cd60da7b982c54c38d6626f9ee0  direct
+000a6d2f70174b0c7101ce46c616035bb63c93dc1413d3c1a9e22bdf15db256c  retry
 ```
