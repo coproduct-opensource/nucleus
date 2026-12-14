@@ -208,7 +208,11 @@ enum Case {
     ServerProof(Fault),
     ClassicalOnly,
 }
-fn configure(case: Case) -> ResultOf<(Publisher, ClientConfig, ServerConfig)> {
+struct Configs {
+    client: Arc<ClientConfig>,
+    server: Arc<ServerConfig>,
+}
+fn configure(case: Case) -> ResultOf<(Publisher, Configs)> {
     let now = i64::try_from(UnixTime::now().as_secs())?;
     let mut roots = Publisher::new("example.org", Validity::new(now - 5, now + 3600)?)?;
     let mut ca = roots.intermediate(Validity::new(now - 5, now + 1800)?)?;
@@ -254,17 +258,25 @@ fn configure(case: Case) -> ResultOf<(Publisher, ClientConfig, ServerConfig)> {
         }))
         .with_cert_resolver(server);
     sc.send_tls13_tickets = 0;
-    Ok((roots, cc, sc))
-}
-fn connections(cc: Arc<ClientConfig>, sc: Arc<ServerConfig>) -> ResultOf<(Connection, Connection)> {
     Ok((
-        ClientConnection::new(cc, "server.example.org".try_into()?)?.into(),
-        ServerConnection::new(sc)?.into(),
+        roots,
+        Configs {
+            client: Arc::new(cc),
+            server: Arc::new(sc),
+        },
     ))
 }
+impl Configs {
+    fn connections(&self) -> ResultOf<(Connection, Connection)> {
+        Ok((
+            ClientConnection::new(self.client.clone(), "server.example.org".try_into()?)?.into(),
+            ServerConnection::new(self.server.clone())?.into(),
+        ))
+    }
+}
 fn connect(case: Case) -> ResultOf<(Publisher, Connection, Connection)> {
-    let (roots, cc, sc) = configure(case)?;
-    let (client, server) = connections(Arc::new(cc), Arc::new(sc))?;
+    let (roots, configs) = configure(case)?;
+    let (client, server) = configs.connections()?;
     Ok((roots, client, server))
 }
 fn pump(sender: &mut Connection, receiver: &mut Connection) -> ResultOf<()> {
@@ -412,10 +424,9 @@ fn measure_connections(mut sample: impl FnMut() -> ResultOf<()>) -> ResultOf<()>
 #[test]
 #[ignore = "release benchmark with existing credentials and fresh connections"]
 fn measure_reused_credentials() -> ResultOf<()> {
-    let (_roots, cc, sc) = configure(Case::Valid)?;
-    let (cc, sc) = (Arc::new(cc), Arc::new(sc));
+    let (_roots, configs) = configure(Case::Valid)?;
     measure_connections(|| {
-        let (client, server) = connections(cc.clone(), sc.clone())?;
+        let (client, server) = configs.connections()?;
         handshake(client, server)
     })
 }
