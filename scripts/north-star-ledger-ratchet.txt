@@ -73,7 +73,7 @@
 #     and denies substituted/unsigned-sink/replay/poison. The single-use theorem
 #     (no_second_apply / single_use over the extracted core + the shared burn
 #     ledger) is unchanged and now fires live. Evidence handle: the new falsifier
-#     scripts/check-declassify-value-bound.sh, which also reds if the endpoint is
+#     crates/xtask/src/declassify_value_bound.rs, which also reds if the endpoint is
 #     re-pointed at the orphan kernel graph. Honest caveat (in the C4 note): the
 #     proven mechanism + apply-on-live-graph flip is TESTED at the unit level over
 #     the real FlowGraph type and verified-by-inspection at the endpoint; the full
@@ -88,7 +88,7 @@
 #     u64-tag identity-equality decision in the extracted core; the runtime 32-byte
 #     ContentHash comparison is bound to it by the parity test
 #     authorize_release_value_binding_matches_the_extracted_decision (equal bytes
-#     <=> equal tag). Evidence handle: scripts/check-declassify-value-bound.sh.
+#     <=> equal tag). Evidence handle: crates/xtask/src/declassify_value_bound.rs.
 #   C7 stays TESTED: the declassify model<->code gap narrowed (the proofs now bind
 #   to the graph egress actually reads via value_authorized in EXTRACT_ROOTS + the
 #   parity sweep), but C7 is the broader whole-slice<->shipped-code correspondence,

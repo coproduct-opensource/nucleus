@@ -50,6 +50,8 @@ enum Command {
     C1InboundFences,
     /// Check live and extracted declassification scope and one-shot consumption.
     DeclassifySinkScope,
+    /// Require the live spend statement and the value-binding, replay and egress suites.
+    DeclassifyValueBound,
     /// Verify host broker journals after a real guest transaction on Linux/KVM.
     HostEvidenceLive {
         #[arg(long)]
@@ -671,6 +673,7 @@ mod command_grammar;
 mod convergence;
 mod coverage_floor;
 mod declassify_sink_scope;
+mod declassify_value_bound;
 mod econ_boundary;
 mod egress_census;
 mod escape_lane;
@@ -727,6 +730,7 @@ fn main() -> Result<()> {
         Command::ReleaseReferenceManifest(args) => release_reference::run(&args),
         Command::GuestKernelMirror(args) => guest_kernel_mirror::run(&args),
         Command::DeclassifySinkScope => declassify_sink_scope::run(&repo_root()?),
+        Command::DeclassifyValueBound => declassify_value_bound::run(&repo_root()?),
         Command::C1InboundFences => c1_inbound_fences::run(&repo_root()?),
         Command::HostEvidenceLive { bin_dir, sudo } => {
             host_evidence_live::run(&repo_root()?, &bin_dir, sudo)

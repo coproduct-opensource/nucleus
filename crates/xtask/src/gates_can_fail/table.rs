@@ -451,7 +451,7 @@ pub fn probes() -> Vec<Probe> {
             perturb: pert!(perturb_c1_inbound_fence),
         },
         Probe {
-            family: script("check-declassify-value-bound.sh", ""),
+            family: xtask("declassify-value-bound"),
             target: "crates/portcullis/src/flow_graph.rs",
             desc: "value_binding_ok neutered to accept a substituted value",
             perturb: pert!(perturb_declassify_value_unbind),

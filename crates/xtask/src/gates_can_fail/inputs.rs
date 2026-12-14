@@ -609,6 +609,17 @@ mod tests {
     #[test]
     fn declassification_tracks_all_test_packages() -> Result<()> {
         let index = Index::new(&crate::repo_root()?)?;
+        let value = index.xtask_inputs("declassify-value-bound");
+        assert!(
+            first_hit(
+                &value,
+                &["crates/nucleus-tool-proxy/src/declassify.rs".into()]
+            )
+            .is_some()
+        );
+        for dir in index.pkg_dirs("portcullis") {
+            assert!(value.contains(&format!("{dir}/")), "{dir}");
+        }
         let inputs = index.xtask_inputs("declassify-sink-scope");
         for pkg in ["portcullis", "portcullis-core", "nucleus-ifc-kernel"] {
             assert!(inputs.contains(&format!("crates/{pkg}/")));
