@@ -33,8 +33,10 @@ hasn't drifted from the committed code.
 
 **Note:** The generated Lean code now has all 13 `CapabilityLattice` fields (the
 `spawn_agent` re-extraction has landed; committed `generated/Types.lean` and
-`generated/PortcullisCore/Types.lean` match the 13-field Rust source). The aeneas.yml
-"Verify generated Lean matches committed" step gates against any future drift.
+`generated/PortcullisCore/Types.lean` match the 13-field Rust source). The [whole-crate workflow](../.github/workflows/aeneas.yml)
+requires four nonempty outputs and checks the ordered lattice fields against
+the Rust source and both Lean copies. Other differences produce warnings.
+A successful run can include a partial translation.
 
 ### 2. Exposure Tracker (Lean 4 — unbounded, kernel-checked, hand-written model)
 
@@ -295,13 +297,12 @@ The `nucleus-claude-hook` binary is the user-facing product. Here's what's verif
 4. **No proof of the full `decide()` function.** The kernel calls verified lattice
    and exposure logic, but also checks time, budget, paths, commands (not verified).
 
-5. **Aeneas-generated Lean ⊋ the safety-critical surface (extraction coverage).** The
-   committed `CapabilityLattice` extraction is current — all 13 fields incl. `spawn_agent`,
-   gated fresh by aeneas.yml's "Verify generated Lean matches committed" step. The real
-   residual is *coverage*: `CapabilityLevel`/`CapabilityLattice` are extraction-bound, but
-   `ExposureSet`/`Operation`/`IFCLabel` remain hand-written Lean models (Aeneas can't yet
-   translate their bool-field / large-enum shapes), so ~half the safety surface is
-   model-level, not machine-extracted. Closing that is the open extraction work.
+5. **Extraction coverage.** The [layout check](../crates/portcullis-core/lean/ExtractionShape.lean)
+   compares the 13 field names and types, including `spawn_agent`. It does not
+   verify function bodies. Whole-crate equivalence remains open. The scoped
+   extraction jobs check their own subsets. Hand-written models for
+   `ExposureSet`, `Operation` and `IFCLabel` still need independent correspondence
+   evidence.
    The certificate chain is now on the extracted side of that line (#2451):
    `portcullis_core::certchain::chain_attenuates` — the monotone-attenuation walk of
    `verify_certificate`, restated over an abstract lattice — is Charon/Aeneas-extracted

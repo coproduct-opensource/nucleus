@@ -51,13 +51,20 @@ What must be true before Nucleus can be called enterprise-ready. This page conso
 
 ## Validation
 
+The [whole-crate extraction check](../crates/portcullis-core/lean/ExtractionShape.lean)
+requires four nonempty Lean outputs and compares the ordered field names and
+types of `CapabilityLattice` across Rust, fresh output and both committed copies.
+This is a text check. Partial translation can still leave function bodies
+untranslated. The [scoped IFC workflow](../.github/workflows/aeneas-ifc-scoped.yml)
+checks its own extracted subset separately.
+
 | Item | Status | Detail |
 |------|--------|--------|
 | Lean proofs cover the full state space | Done | 165 theorems, zero `sorry`. Unbounded for lattice algebra. |
 | Kani BMC for decision logic | Done | 112 harnesses. Bounded — covers full 3-element, 13-dimension state space for lattice; string/path checks are bounded approximations. |
 | Monotonicity & boundary invariants | Done | Proven via Lean 4 + Kani — exposure monotonicity, trace monotonicity, denial monotonicity, auth boundary, capability coverage, budget monotonicity, delegation ceiling. (Verus was evaluated and removed; verification consolidated on Lean 4 + Kani.) |
 | Fuzz targets in CI | Done | 3 targets (command, path, permission serde) with 30s budget each. Required merge check. |
-| Aeneas-generated Lean code is stale | Open | Committed `Types.lean` has 12 `CapabilityLattice` fields; Rust source has 13 (`spawn_agent` added). CI re-extracts and checks, but committed files need updating. |
+| Whole-crate Aeneas extraction parity | Open | The [Rust lattice](../crates/nucleus-ifc-kernel/src/capability_lattice.rs) and both committed Lean definitions ([top level](../crates/portcullis-core/lean/generated/Types.lean), [PortcullisCore](../crates/portcullis-core/lean/generated/PortcullisCore/Types.lean)) list the same 13 fields in order, including `spawn_agent`. [CI](../.github/workflows/aeneas.yml) fails on empty output but only warns when compared files differ. Review fresh output against the curated library, account for missing files, and verify affected proofs before requiring parity. |
 | Exposure tracker Lean model is hand-written | Acknowledged | `include_str!` tests enforce structural correspondence. Semantic correspondence is not machine-verified. Aeneas cannot currently translate `ExposureSet`. |
 | Receipt chain append-only property | Open | Hash chaining and Ed25519 signing tested, but append-only guarantee not formally proved (#427). |
 | Hook I/O boundary unverified | Acknowledged | stdin/stdout JSON parsing is a trusted edge. `hook_adapter` extracts pure decision logic; I/O wrapper remains unverified. |
