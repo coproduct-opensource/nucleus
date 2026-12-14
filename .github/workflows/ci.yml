@@ -631,7 +631,10 @@ jobs:
           fetch-depth: 2
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Reuse workspace dependencies like runner-smoke. Only workspace-tests
+          # on main writes this cache. Build the local-driver binaries below.
+          cache-shared-key: workspace-tests
+          cache-save-if: 'false'
           cache-on-failure: false
       - name: A token clears its node for its signed sinks and only those
         id: declassify
