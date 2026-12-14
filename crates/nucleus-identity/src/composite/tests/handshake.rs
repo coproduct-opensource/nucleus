@@ -17,6 +17,7 @@ use rustls::{
     sign::{CertifiedKey, Signer, SingleCertAndKey},
 };
 use std::{fmt, sync::Arc};
+mod transcript;
 
 // Private use only. draft-ietf-tls-composite-mldsa-00 does not assign this value.
 const SCHEME: SignatureScheme = SignatureScheme::Unknown(0xfe54);
@@ -202,6 +203,7 @@ fn credentials(
 #[derive(PartialEq, Eq)]
 enum Case {
     Valid,
+    Transcript,
     WrongClient,
     WrongServer,
     ClientProof(Fault),
@@ -230,6 +232,9 @@ fn connect(case: Case) -> ResultOf<(Publisher, Connection, Connection)> {
     };
     let mut provider = nucleus_tls_provider::ring_provider();
     provider.cipher_suites = vec![rustls::crypto::ring::cipher_suite::TLS13_AES_256_GCM_SHA384];
+    if case == Case::Transcript {
+        provider.cipher_suites = vec![transcript::suite()];
+    }
     provider.kx_groups = vec![&Hybrid];
     let versions = &[&rustls::version::TLS13];
     let mut cc = ClientConfig::builder_with_provider(Arc::new(provider.clone()))
@@ -254,6 +259,10 @@ fn connect(case: Case) -> ResultOf<(Publisher, Connection, Connection)> {
         }))
         .with_cert_resolver(server);
     sc.send_tls13_tickets = 0;
+    if case == Case::Transcript {
+        cc.max_fragment_size = Some(1024);
+        sc.max_fragment_size = Some(1024);
+    }
     Ok((
         roots,
         ClientConnection::new(Arc::new(cc), "server.example.org".try_into()?)?.into(),
