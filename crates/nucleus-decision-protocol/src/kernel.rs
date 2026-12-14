@@ -342,7 +342,8 @@ mod tests {
             (secret, CapabilityLevel::LowRisk, refused, false),
             (secret, CapabilityLevel::Always, refused, false),
         ];
-        for (kinds, level, expected, taint_hold) in table {
+        // Identify the row without formatting flow labels, verdicts or held effects.
+        for (row, (kinds, level, expected, taint_hold)) in table.into_iter().enumerate() {
             let g = graph_of(kinds);
             let t = host_told(&g);
             let mut policy = PermissionLattice::permissive();
@@ -350,19 +351,26 @@ mod tests {
             let term = || ActionTerm::from_operation(Operation::GitPush, "https://forge.invalid/r");
             let guest = Kernel::new(policy.clone()).decide_effect_with_flow(term(), Some(&g));
             let host = Kernel::new(policy.clone()).decide_effect_with_flow(term(), Some(&t));
-            let case = format!("{kinds:?} at {level:?}");
-            assert_eq!(
-                outcome_of(&guest.decision.verdict),
-                expected,
-                "guest: {case}"
+            assert!(
+                outcome_of(&guest.decision.verdict) == expected,
+                "row {row}: guest verdict"
             );
-            assert_eq!(outcome_of(&host.decision.verdict), expected, "host: {case}");
-            assert_eq!(guest.hold.is_some(), taint_hold, "{case}");
-            assert_eq!(guest.hold, host.hold, "{case}");
+            assert!(
+                outcome_of(&host.decision.verdict) == expected,
+                "row {row}: host verdict"
+            );
+            assert!(
+                guest.hold.is_some() == taint_hold,
+                "row {row}: guest hold presence"
+            );
+            assert!(guest.hold == host.hold, "row {row}: host and guest holds");
             if taint_hold {
                 // The exit is new: the abort-only decider refuses the same push.
                 let (before, _) = Kernel::new(policy).decide_term_with_flow(term(), Some(&g));
-                assert_eq!(outcome_of(&before.verdict), refused, "{case}");
+                assert!(
+                    outcome_of(&before.verdict) == refused,
+                    "row {row}: abort-only verdict"
+                );
             }
         }
     }
