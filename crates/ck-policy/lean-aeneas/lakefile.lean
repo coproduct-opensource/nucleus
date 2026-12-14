@@ -29,9 +29,7 @@ package «ckPolicyAeneas» where
   ]
 
 -- Aeneas standard library (Result monad, scalar/array/slice types, loop combinator).
--- Pinned to the EXACT commit of the `nightly-2026.06.10` release whose bundled
--- Charon+Aeneas generated `generated/{Funs,Types}.lean`. (Same commit the
--- portcullis-core lean package pins.)
+-- Match the Aeneas revision used by the scoped extraction workflows.
 require aeneas from git
   "https://github.com/AeneasVerif/aeneas.git" @ "b89ab1eb38812ae8d668fae9974bbb92ca3eb37f" / "backends" / "lean"
 

@@ -9,10 +9,7 @@ package «nucleusGithubOidc» where
   ]
 
 -- Aeneas standard library (Result monad, scalar types, Vec/Slice, loop combinator).
--- PINNED to the commit that backs the `nightly-2026.06.10` prebuilt aeneas
--- binary used to GENERATE generated/NucleusGithubOidc/{Types,Funs}.lean
--- (`gh api …/git/refs/tags/nightly-2026.06.10` → 2a12be13…). Same commit the
--- sibling portcullis-core/lean lakefile pins.
+-- Match the Aeneas revision used by the scoped extraction workflows.
 require aeneas from git
   "https://github.com/AeneasVerif/aeneas.git" @ "b89ab1eb38812ae8d668fae9974bbb92ca3eb37f" / "backends" / "lean"
 
