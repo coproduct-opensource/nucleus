@@ -96,21 +96,22 @@ theorem stays_retired (s : State) (root : Nat) (h : retired s root) (e : Event) 
     exact ⟨h.1, fun stop eq => Nat.le_trans (h.2 stop eq) (Nat.le_max_left _ _)⟩
   | rotate c =>
     change retired (cut s c) root
-    by_cases changed : (cut s c).current ≠ s.current
-    · rw [(publication s c changed).2.2]
-      refine ⟨Nat.lt_succ_of_lt h.1, ?_⟩
-      intro stop eq
-      simp [publish, Ne.symm (Nat.ne_of_lt h.1)] at eq
-    · unfold cut
+    unfold cut
+    split
+    · dsimp only
       split
-      · dsimp only
-        split
-        · exact ⟨h.1, fun stop eq => Nat.le_trans (h.2 stop eq) (Nat.le_max_left _ _)⟩
-        · next n issued =>
-          obtain ⟨succ, _, _, expected, _⟩ := BundleCounter.issued _ _ _ issued
-          simp [attempt] at expected
-          simp [cut, ‹valid s c›, issued, publish, succ, expected] at changed
-      · exact h
+      · exact ⟨h.1, fun stop eq => Nat.le_trans (h.2 stop eq) (Nat.le_max_left _ _)⟩
+      · next n issued =>
+        obtain ⟨succ, _, _, expected, _⟩ := BundleCounter.issued _ _ _ issued
+        simp [attempt] at expected
+        rw [succ, ← expected]
+        refine ⟨Nat.lt_succ_of_lt h.1, ?_⟩
+        intro stop eq
+        simp only [publish] at eq
+        split at eq
+        · exact False.elim ((Nat.ne_of_lt h.1) (congrArg Prod.fst (Option.some.inj eq)).symm)
+        · contradiction
+    · exact h
 
 theorem no_revival (s : State) (root : Nat) (h : retired s root)
     (events : List Event) (now : Nat) : ¬ accepts (events.foldl step s) root now := by
@@ -130,11 +131,17 @@ theorem overlap_exact (s : State) (c : Cutover) (changed : (cut s c).current ≠
   obtain ⟨ok, _, published⟩ := publication s c changed
   have expiry := ok.2.2.2.2.2.2
   rw [published]
-  by_cases overlap : c.now < c.stop
-  · simp [accepts, publish, overlap]
-    omega
-  · simp [accepts, publish, overlap]
-    omega
+  constructor
+  · rintro ⟨started, _, _, same | ⟨stop, eq, before⟩⟩
+    · exact False.elim (Nat.ne_of_lt (Nat.lt_succ_self _) same)
+    · simp only [publish] at eq
+      split at eq
+      · have heq : c.stop = stop := congrArg Prod.snd (Option.some.inj eq)
+        exact ⟨started, heq.symm ▸ before⟩
+      · contradiction
+  · rintro ⟨started, before⟩
+    refine ⟨started, started, Nat.lt_trans before expiry, Or.inr ⟨c.stop, ?_, before⟩⟩
+    exact if_pos (Nat.lt_of_le_of_lt started before)
 
 theorem no_extension (s : State) (c : Cutover) (changed : (cut s c).current ≠ s.current)
     (now : Nat) (accepted : accepts (cut s c) s.current now) : now < s.expiry := by
