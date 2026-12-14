@@ -96,7 +96,13 @@ enforce its own expiry. The verifier must use current state on each decision.
 The mutual TLS fixture checks a cached snapshot on one side at a time,
 both during chain validation and when verifying the handshake signature.
 After rotation the cache must refresh even if the old chain is still valid
-during overlap. Closing the cache also prevents verification. Each attempt makes a new connection with resumption disabled.
+during overlap. The subscriber compares the cached DER bytes with the
+publisher's current root and the exact retiring suffix without allocating
+a second bundle. It checks the cache before chain verification and again
+before the final publisher check. A stale or closed cache at either check
+rejects the decision. An identical refresh is accepted. These observations
+do not record intervening updates or revoke an earlier decision.
+Each TLS attempt makes a new connection with resumption disabled.
 
 Remote distribution, durable rollback protection, revocation, production
 authorization and production TLS negotiation are outside this experiment. No on-wire
