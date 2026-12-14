@@ -2696,18 +2696,16 @@ pub(crate) async fn pod_policy(
     body: Option<Json<serde_json::Value>>,
 ) -> Json<serde_json::Value> {
     // `{"argv": [..]}` asks whether that command may run, decided by the certified
-    // `CommandLattice` itself (`can_execute`), so an in-pod executor applies exactly this
+    // `CommandLattice` itself (`can_execute_argv`), so an in-pod executor applies exactly this
     // proxy's rule rather than a copy of it. An argv that is not a list of strings is refused.
-    let verdict = body.and_then(|Json(b)| b.get("argv").cloned()).map(|argv| {
+    let verdict = body.as_ref().and_then(|Json(b)| b.get("argv")).map(|argv| {
         argv.as_array()
             .and_then(|a| {
                 a.iter()
-                    .map(|v| v.as_str().map(str::to_owned))
+                    .map(serde_json::Value::as_str)
                     .collect::<Option<Vec<_>>>()
             })
-            .is_some_and(|words| {
-                !words.is_empty() && policy.commands.can_execute(&shell_words::join(&words))
-            })
+            .is_some_and(|words| policy.commands.can_execute_argv(&words))
     });
     let compartments: Vec<String> = portcullis::cert_compartment::named_of(&policy.capabilities)
         .into_iter()
