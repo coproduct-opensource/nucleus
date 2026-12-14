@@ -1,14 +1,43 @@
-//! Opt-in inbound half of an already authenticated, experimental mTLS stream.
-//! The trusted caller must establish mutual proof of possession using the
-//! composite verifier, disable early data and resumption, and supply the
-//! expected SPIFFE identity independently. A rustls Connection cannot attest
-//! which verifier built it. This adapter neither creates nor registers one.
-
-use super::{Error, chain::distribution::Subscriber};
+//! Opt-in inbound half of experimental mutual TLS. This profile uses a private
+//! signature scheme and a shared, explicitly supplied intermediate. No production
+//! registration. The caller supplies trusted identities and a bounded transport.
+use super::{
+    Error, SigningKey,
+    chain::distribution::Subscriber,
+    hybrid::Hybrid,
+    mutual::{Key, Peer},
+};
 use crate::Identity;
+use rustls::{
+    ClientConfig, ClientConnection, ServerConfig, ServerConnection,
+    pki_types::UnixTime,
+    sign::{CertifiedKey, SingleCertAndKey},
+};
 use rustls::{Connection, HandshakeKind, ProtocolVersion};
 use std::io::{self, Read, Write};
+use std::sync::Arc;
 use zeroize::Zeroizing;
+
+/// Local credentials for a single experimental trust domain.
+pub struct Credentials {
+    pub identity: Identity,
+    pub key: Arc<SigningKey>,
+    pub leaf: Vec<u8>,
+    /// Both endpoints must present this exact intermediate.
+    pub issuer: Vec<u8>,
+}
+
+pub enum Role {
+    Client,
+    Server,
+}
+
+fn now() -> io::Result<i64> {
+    UnixTime::now()
+        .as_secs()
+        .try_into()
+        .map_err(|_| io::ErrorKind::InvalidData.into())
+}
 
 /// Own the connection so application reads cannot bypass a fresh decision.
 /// On denial or a protocol error the connection is discarded. Use one
@@ -21,8 +50,73 @@ pub struct Inbound {
 }
 
 impl Inbound {
+    /// Run a full TLS 1.3 handshake on a blocking stream. Set transport timeouts
+    /// before calling. On error discard the transport. Only SPIFFE authenticates
+    /// the peer. The fixed rustls placeholder name is never sent as SNI.
+    pub fn authenticate(
+        io: &mut (impl Read + Write),
+        role: Role,
+        local: Credentials,
+        trust: Subscriber,
+        peer: Identity,
+    ) -> io::Result<Self> {
+        let invalid = io::ErrorKind::InvalidData;
+        let own = trust
+            .verify_chain(&local.issuer, &local.leaf, &local.identity, now()?)
+            .map_err(|_| invalid)?;
+        if own.key.encode() != local.key.public_key().encode() {
+            return Err(invalid.into());
+        }
+        let verifier = Arc::new(Peer {
+            trust: trust.clone(),
+            expected: peer.clone(),
+            issuer: local.issuer.clone(),
+        });
+        let key = Key(
+            local.key,
+            #[cfg(test)]
+            None,
+        );
+        let certified =
+            CertifiedKey::new(vec![local.leaf.into(), local.issuer.into()], Arc::new(key));
+        let resolver = Arc::new(SingleCertAndKey::from(Arc::new(certified)));
+        let mut provider = nucleus_tls_provider::ring_provider();
+        provider.cipher_suites = vec![rustls::crypto::ring::cipher_suite::TLS13_AES_256_GCM_SHA384];
+        provider.kx_groups = vec![&Hybrid];
+        let versions = &[&rustls::version::TLS13];
+        let mut connection: Connection = match role {
+            Role::Client => {
+                let mut cc = ClientConfig::builder_with_provider(Arc::new(provider))
+                    .with_protocol_versions(versions)
+                    .map_err(|_| invalid)?
+                    .dangerous()
+                    .with_custom_certificate_verifier(verifier)
+                    .with_client_cert_resolver(resolver);
+                cc.resumption = rustls::client::Resumption::disabled();
+                cc.enable_sni = false;
+                let name = super::mutual::PLACEHOLDER.try_into().map_err(|_| invalid)?;
+                ClientConnection::new(Arc::new(cc), name)
+                    .map_err(|_| invalid)?
+                    .into()
+            }
+            Role::Server => {
+                let mut sc = ServerConfig::builder_with_provider(Arc::new(provider))
+                    .with_protocol_versions(versions)
+                    .map_err(|_| invalid)?
+                    .with_client_cert_verifier(verifier)
+                    .with_cert_resolver(resolver);
+                sc.send_tls13_tickets = 0;
+                ServerConnection::new(Arc::new(sc))
+                    .map_err(|_| invalid)?
+                    .into()
+            }
+        };
+        connection.complete_io(io)?;
+        Self::bind(connection, trust, peer, now()?).map_err(|_| invalid.into())
+    }
+
     /// Bind after a full handshake with all pending writes flushed. Supply trusted Unix seconds.
-    pub fn bind(
+    pub(super) fn bind(
         connection: Connection,
         trust: Subscriber,
         peer: Identity,
@@ -113,5 +207,104 @@ impl Inbound {
             self.connection = Some(connection);
         }
         Ok(bytes)
+    }
+}
+
+#[cfg(all(test, unix))]
+mod tests {
+    use super::*;
+    use crate::composite::chain::{Validity, distribution::Publisher};
+    use std::{os::unix::net::UnixStream, time::Duration};
+
+    #[test]
+    fn owned_verifiers_bind_each_role_and_recheck_buffered_plaintext()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let id = |name| Identity::new("example.org", "ns", name);
+        let at = now()?;
+        let mut roots = Publisher::new("example.org", Validity::new(at - 5, at + 3600)?)?;
+        let mut ca = roots.intermediate(Validity::new(at - 5, at + 1800)?)?;
+        let mut issue = |identity: Identity| -> Result<Credentials, Error> {
+            let key = Arc::new(SigningKey::generate()?);
+            let leaf = ca.issue(
+                &key.workload_csr(&identity)?,
+                &identity,
+                Validity::new(at - 5, at + 600)?,
+            )?;
+            Ok(Credentials {
+                identity,
+                key,
+                leaf,
+                issuer: ca.certificate().to_vec(),
+            })
+        };
+
+        let mut wrong = issue(id("wrong"))?;
+        wrong.key = Arc::new(SigningKey::generate()?);
+        let mut untouched = io::Cursor::new(Vec::new());
+        assert!(
+            matches!(Inbound::authenticate(&mut untouched,Role::Client,wrong,roots.subscribe(),id("server")),Err(e) if e.kind()==io::ErrorKind::InvalidData)
+        );
+        assert!(untouched.into_inner().is_empty());
+
+        for (client_peer, server_peer) in [
+            ("wrong", "client"),
+            ("server", "wrong"),
+            ("server", "client"),
+        ] {
+            let (mut a, mut b) = UnixStream::pair()?;
+            for socket in [&a, &b] {
+                socket.set_read_timeout(Some(Duration::from_secs(5)))?;
+                socket.set_write_timeout(Some(Duration::from_secs(5)))?;
+            }
+            let local = issue(id("server"))?;
+            let client = issue(id("client"))?;
+            let trust = roots.subscribe();
+            let server = std::thread::spawn(move || {
+                let result =
+                    Inbound::authenticate(&mut b, Role::Server, local, trust, id(server_peer));
+                result.map(|stream| (stream, b))
+            });
+            let client = Inbound::authenticate(
+                &mut a,
+                Role::Client,
+                client,
+                roots.subscribe(),
+                id(client_peer),
+            );
+            if client_peer == "wrong" {
+                assert!(client.is_err());
+                drop(a);
+                assert!(server.join().unwrap().is_err());
+                continue;
+            }
+            let server = server.join().unwrap();
+            if server_peer == "wrong" {
+                assert!(server.is_err());
+                continue;
+            }
+            let mut client = client?;
+            let (mut server, mut b) = server?;
+            // Only this white-box test accesses the sending half.
+            let tx = client.connection.as_mut().unwrap();
+            tx.writer().write_all(b"first")?;
+            while tx.wants_write() {
+                tx.write_tls(&mut a)?;
+            }
+            server.read_tls(&mut b)?;
+            let bytes = server.receive(|peer| (peer == &id("client")).then(|| now().unwrap()))?;
+            assert_eq!(bytes.as_slice(), b"first");
+            tx.writer().write_all(b"buffered")?;
+            while tx.wants_write() {
+                tx.write_tls(&mut a)?;
+            }
+            server.read_tls(&mut b)?;
+            let retired = now()?;
+            roots.rotate(retired, retired, retired + 3600)?;
+            assert_eq!(
+                server.receive(|_| Some(retired)).unwrap_err().kind(),
+                io::ErrorKind::PermissionDenied
+            );
+        }
+        Ok(())
     }
 }

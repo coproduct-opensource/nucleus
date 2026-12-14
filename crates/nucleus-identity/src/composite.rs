@@ -3,7 +3,9 @@
 //! A key has a single purpose. Component private keys never cross this API.
 pub mod chain;
 mod enrollment;
+mod hybrid;
 pub mod inbound;
+mod mutual;
 use ml_dsa::{
     Generate, Keypair, MlDsa87,
     signature::{DigestSigner, DigestVerifier},
