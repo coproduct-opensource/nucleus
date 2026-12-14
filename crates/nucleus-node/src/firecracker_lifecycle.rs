@@ -168,7 +168,7 @@ mod tests {
             drift_stop: Arc::default(),
             identity: None,
             identity_manager: None,
-            identity_registry_key: None,
+            identity_registry_key: Mutex::new(None),
             workload_api_bridge: Mutex::new(None),
             broker: Mutex::new(None),
             decide: Mutex::new(None),
@@ -177,6 +177,30 @@ mod tests {
             snapshot: None,
         };
         (pod, pool)
+    }
+
+    #[tokio::test]
+    async fn cleanup_after_cancel_does_not_unregister_a_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut pod, _) = fixture(dir.path()).await;
+        let manager = crate::identity::IdentityManager::new(
+            "example.org",
+            std::time::Duration::from_secs(3600),
+        )
+        .unwrap();
+        let id = uuid::Uuid::new_v4();
+        let identity = manager.identity_for_pod(id, "default", "agent");
+        manager.register_pod(id.to_string(), identity.clone()).await;
+        pod.identity = Some(identity);
+        pod.identity_manager = Some(manager.clone());
+        *pod.identity_registry_key.get_mut() = Some(id.to_string());
+
+        pod.teardown(Stop::Kill).await.unwrap();
+        assert!(!manager.unregister_pod(&id.to_string()).await);
+        let replacement = manager.identity_for_pod(id, "default", "replacement");
+        manager.register_pod(id.to_string(), replacement).await;
+        pod.teardown(Stop::AlreadyExited).await.unwrap();
+        assert!(manager.unregister_pod(&id.to_string()).await);
     }
 
     /// A drain that never ends still reaches the VMM kill. The broker's mutex is

@@ -164,7 +164,7 @@ impl Drop for PreparedIdentity {
         if let Some(IdentityParts {
             identity,
             manager,
-            registry_key,
+            mut registry_key,
             bridge,
         }) = self.parts.take()
         {
@@ -173,10 +173,9 @@ impl Drop for PreparedIdentity {
                     bridge.shutdown().await;
                 }
                 if let (Some(identity), Some(manager)) = (identity, manager) {
-                    manager
-                        .release_pod(registry_key.as_deref(), &identity)
-                        .await;
-                    if let Some(key) = registry_key {
+                    let released = manager.release_registration(&mut registry_key).await;
+                    manager.forget_certificate(&identity).await;
+                    if let Some(key) = released {
                         manager.forget_attestation(&key).await;
                     }
                 }
@@ -446,9 +445,11 @@ impl FirecrackerPod {
         if let Some(identity) = &self.identity
             && let Some(manager) = &self.identity_manager
         {
-            manager
-                .release_pod(self.identity_registry_key.as_deref(), identity)
-                .await;
+            {
+                let mut key = self.identity_registry_key.lock().await;
+                let _ = manager.release_registration(&mut key).await;
+            }
+            manager.forget_certificate(identity).await;
         }
     }
 }
