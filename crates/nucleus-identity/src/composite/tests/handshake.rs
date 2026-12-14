@@ -211,7 +211,11 @@ enum Case {
     ServerProof(Fault),
     ClassicalOnly,
 }
-fn connect(case: Case) -> ResultOf<(Publisher, Connection, Connection)> {
+struct Configs {
+    client: Arc<ClientConfig>,
+    server: Arc<ServerConfig>,
+}
+fn configure(case: Case) -> ResultOf<(Publisher, Configs)> {
     let now = i64::try_from(UnixTime::now().as_secs())?;
     let mut roots = Publisher::new("example.org", Validity::new(now - 5, now + 3600)?)?;
     let mut ca = roots.intermediate(Validity::new(now - 5, now + 1800)?)?;
@@ -273,9 +277,24 @@ fn connect(case: Case) -> ResultOf<(Publisher, Connection, Connection)> {
     }
     Ok((
         roots,
-        ClientConnection::new(Arc::new(cc), "server.example.org".try_into()?)?.into(),
-        ServerConnection::new(Arc::new(sc))?.into(),
+        Configs {
+            client: Arc::new(cc),
+            server: Arc::new(sc),
+        },
     ))
+}
+impl Configs {
+    fn connections(&self) -> ResultOf<(Connection, Connection)> {
+        Ok((
+            ClientConnection::new(self.client.clone(), "server.example.org".try_into()?)?.into(),
+            ServerConnection::new(self.server.clone())?.into(),
+        ))
+    }
+}
+fn connect(case: Case) -> ResultOf<(Publisher, Connection, Connection)> {
+    let (roots, configs) = configure(case)?;
+    let (client, server) = configs.connections()?;
+    Ok((roots, client, server))
 }
 fn pump(sender: &mut Connection, receiver: &mut Connection) -> ResultOf<()> {
     let mut wire = Vec::new();
@@ -392,6 +411,50 @@ fn measure_handshake() -> ResultOf<()> {
     times.sort_unstable();
     eprintln!("n={} p50={:?} p95={:?}", times.len(), times[24], times[47]);
     Ok(())
+}
+
+// Include the initial hybrid key share. Neither case permits session resumption.
+fn measure_connections(mut sample: impl FnMut() -> ResultOf<()>) -> ResultOf<()> {
+    use std::time::Instant;
+    for _ in 0..5 {
+        sample()?;
+    }
+    let mut times = Vec::with_capacity(250);
+    let begin = Instant::now();
+    for _ in 0..250 {
+        let start = Instant::now();
+        sample()?;
+        times.push(start.elapsed());
+    }
+    let rate = times.len() as f64 / begin.elapsed().as_secs_f64();
+    times.sort_unstable();
+    let percentile = |p: usize| times[(times.len() * p).div_ceil(100) - 1];
+    eprintln!(
+        "n={} p50={:?} p95={:?} connections/s={rate:.3}",
+        times.len(),
+        percentile(50),
+        percentile(95)
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "release benchmark with existing credentials and fresh connections"]
+fn measure_reused_credentials() -> ResultOf<()> {
+    let (_roots, configs) = configure(Case::Valid)?;
+    measure_connections(|| {
+        let (client, server) = configs.connections()?;
+        handshake(client, server)
+    })
+}
+
+#[test]
+#[ignore = "release benchmark including a new issuer hierarchy for each connection"]
+fn measure_fresh_credentials() -> ResultOf<()> {
+    measure_connections(|| {
+        let (_roots, client, server) = connect(Case::Valid)?;
+        handshake(client, server)
+    })
 }
 
 // Separate mixed-signer handshakes, with a fresh BC key for each role.
