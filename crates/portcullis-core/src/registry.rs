@@ -575,6 +575,25 @@ mod tests {
 
     // ── helpers ────────────────────────────────────────────────────
 
+    #[test]
+    fn registry_directories_are_unique_across_threads_and_repeated_calls() {
+        // Exercise the shared-process runner even when nextest isolates this test.
+        let start = std::sync::Barrier::new(4);
+        let paths = std::thread::scope(|scope| {
+            let workers = std::array::from_fn::<_, 4, _>(|_| {
+                scope.spawn(|| {
+                    start.wait();
+                    std::array::from_fn::<_, 16, _>(|_| tempdir())
+                })
+            });
+            workers
+                .into_iter()
+                .flat_map(|worker| worker.join().expect("registry path worker"))
+                .collect::<std::collections::BTreeSet<_>>()
+        });
+        assert_eq!(paths.len(), 64, "registry tests would share a directory");
+    }
+
     /// A directory no other test can name.
     ///
     /// This used to be `temp_dir().join(format!("nucleus-registry-test-{nanos}"))`
