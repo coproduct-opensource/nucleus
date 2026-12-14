@@ -10,6 +10,8 @@ scripts/firecracker/build-rootfs.sh
 scripts/cross-build.sh
 .github/workflows/podlist-probe.yml
 .github/actions/musl-compiler-cache/action.yml
+.github/actions/ubuntu-tools/action.yml
+.github/actions/ubuntu-tools/main.rs
 Cargo.lock
 rust-toolchain.toml
 ci/scope/podlist-probe.paths

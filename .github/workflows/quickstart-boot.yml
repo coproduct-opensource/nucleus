@@ -271,14 +271,17 @@ jobs:
           test -e /dev/vhost-vsock || { echo "::error::no /dev/vhost-vsock"; exit 1; }
           ls -l /dev/vhost-vsock
 
+      - name: Install Ubuntu build and probe tools
+        if: steps.relevance.outputs.relevant == 'true'
+        uses: ./.github/actions/ubuntu-tools
+        with:
+          profile: boot
       - name: Build the guest and host binaries
         if: steps.relevance.outputs.relevant == 'true'
         env:
           RUSTC_WRAPPER: ${{ steps.sccache.outputs.wrapper }}
           CARGO_INCREMENTAL: '0'
         run: |
-          sudo apt-get update -qq
-          sudo apt-get install -y -qq musl-tools e2fsprogs
           # Against the toolchain `rust-toolchain.toml` selects, not the one the
           # setup action installed. Asserted, because a missing target fails deep
           # in a dependency build with a message about `std` rather than about
@@ -553,9 +556,6 @@ jobs:
       # Attested against this build's reference under the real admission rule
       # (an eval cell is admitted only on an attested node), never as a
       # hardware root. All logic is in the xtask and the collector.
-      - name: Install swtpm (the live boot node's software TPM)
-        if: steps.relevance.outputs.relevant == 'true'
-        run: sudo apt-get update -qq && sudo apt-get install -y -qq swtpm
 
       - name: Live boot evidence, verified by the public verifiers
         if: steps.relevance.outputs.relevant == 'true'
