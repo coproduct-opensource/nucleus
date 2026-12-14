@@ -245,6 +245,37 @@ validation twice per peer and excludes issuance, initial client key-share
 generation, network latency. Other
 local tests were running concurrently.
 
+### Release connection cost
+
+On 2026-12-14 UTC, macOS arm64, rustc 1.96.1, both peers ran in one
+process. Every sample created fresh connections including the initial
+hybrid key share, completed mutual authentication, checked the profile
+above and dropped the connections. Sessions and tickets were disabled.
+R shared the two rustls configurations and existing credentials. F also
+created a fresh publisher, root, intermediate, two workload credentials
+and both configurations in every sample. F is a setup stress case.
+
+| Case | p50 (ms) | p95 (ms) | Connections/s | Peak process RSS (bytes) |
+| --- | ---: | ---: | ---: | ---: |
+| R | 6.986 | 8.017 | 140.918 | 11,976,704 |
+| F | 12.395 | 14.523 | 80.040 | 12,124,160 |
+
+Run the release test executable printed by Cargo as `$TEST`. Use a new
+process each time in order R, F, F, R, R, F.
+
+```text
+cargo test --locked --release -p nucleus-identity --features experimental-composite-svid --lib --no-run
+/usr/bin/time -l "$TEST" --exact composite::tests::handshake::measure_reused_credentials --ignored --nocapture
+/usr/bin/time -l "$TEST" --exact composite::tests::handshake::measure_fresh_credentials --ignored --nocapture
+```
+
+Each process discarded five warmups and timed 250 serial connections.
+The table gives medians of three process results per column, using
+nearest-rank percentiles within each process. Peak RSS includes the
+test harness and warmups. These figures exclude network delay and
+concurrency. They cannot establish per-connection memory, production
+latency or a speedup over the differently timed debug experiment.
+
 ## Independent CertificateVerify signatures
 
 On 2026-12-13 UTC two in-memory mutual handshakes used rustls on both
