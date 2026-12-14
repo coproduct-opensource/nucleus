@@ -22,5 +22,12 @@ scripts/lean-axiom-audit.sh
 crates/xtask/src/lean_replay/**
 crates/xtask/src/lean_axiom_audit/**
 crates/xtask/src/lean_tier.rs
+crates/xtask/src/main.rs
+crates/xtask/Cargo.toml
+crates/nucleus-yaml/**
+.cargo/config.toml
+rust-toolchain.toml
+Cargo.toml
+Cargo.lock
 crates/xtask/src/lean_action_builds.rs
 .github/actions/hydrate-mathlib/**
