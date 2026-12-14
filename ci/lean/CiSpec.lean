@@ -5,5 +5,6 @@ import CiSpec.Scope
 import CiSpec.Ratchet
 import CiSpec.Queue
 import CiSpec.Capacity
+import CiSpec.SvidHandoff
 import CiSpec.Golden
 import CiSpec.SvidMigration
