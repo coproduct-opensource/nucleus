@@ -505,9 +505,9 @@ mod tests {
 
     fn fresh_nonce() -> [u8; 16] {
         use rand_core::RngCore as _;
-        let mut bytes = [0; 16];
-        rand_core::OsRng.fill_bytes(&mut bytes);
-        bytes
+        let mut rng = rand_core::OsRng;
+        let high = u128::from(rng.next_u64()) << 64;
+        (high | u128::from(rng.next_u64())).to_be_bytes()
     }
 
     fn root_scope() -> TokenScope {
