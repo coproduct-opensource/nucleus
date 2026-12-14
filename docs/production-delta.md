@@ -55,6 +55,7 @@ What must be true before Nucleus can be called enterprise-ready. This page conso
 
 | Item | Status | Detail |
 |------|--------|--------|
+| Composite root changes during mutual TLS | Experimental, test-only | The [in-memory handshake test](../crates/nucleus-identity/src/composite/tests/handshake.rs) rotates the root just before client or server certificate validation. In separate trials, each verifier rejects the old chain on immediate retirement and accepts it during a five-minute overlap. This covers new handshakes in progress. Existing sessions and cross-process bundle rollout remain open. |
 | Lean proofs cover the full state space | Done | 165 theorems, zero `sorry`. Unbounded for lattice algebra. |
 | Kani BMC for decision logic | Done | 112 harnesses. Bounded — covers full 3-element, 13-dimension state space for lattice; string/path checks are bounded approximations. |
 | Monotonicity & boundary invariants | Done | Proven via Lean 4 + Kani — exposure monotonicity, trace monotonicity, denial monotonicity, auth boundary, capability coverage, budget monotonicity, delegation ceiling. (Verus was evaluated and removed; verification consolidated on Lean 4 + Kani.) |

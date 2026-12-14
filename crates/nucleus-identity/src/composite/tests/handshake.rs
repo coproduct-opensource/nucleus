@@ -388,6 +388,40 @@ fn both_peers_require_both_certificate_verify_components() -> ResultOf<()> {
 }
 
 #[test]
+fn root_cutover_during_mutual_authentication() -> ResultOf<()> {
+    for verify_client in [false, true] {
+        for overlap in [0, 300] {
+            let (mut roots, mut client, mut server) = connect(Case::Valid)?;
+            pump(&mut client, &mut server)?;
+            assert!(server.wants_write());
+            assert!(client.peer_certificates().is_none());
+            // The server flight is buffered. Optionally let the client accept it
+            // and buffer its own proof before retiring their common anchor.
+            if verify_client {
+                pump(&mut server, &mut client)?;
+                assert!(client.wants_write());
+                assert!(client.peer_certificates().is_some());
+                assert!(server.peer_certificates().is_none());
+            }
+            let now = i64::try_from(UnixTime::now().as_secs())?;
+            roots.rotate(now, now + overlap, now + 3600)?;
+            if overlap > 0 {
+                handshake(client, server)?;
+            } else {
+                let result = if verify_client {
+                    pump(&mut client, &mut server)
+                } else {
+                    pump(&mut server, &mut client)
+                };
+                let err = result.expect_err("accepted a peer after immediate root retirement");
+                assert_eq!(err.downcast_ref::<Error>(), Some(&INVALID));
+            }
+        }
+    }
+    Ok(())
+}
+
+#[test]
 fn disconnected_publisher_fails_closed() -> ResultOf<()> {
     let (roots, client, server) = connect(Case::Valid)?;
     drop(roots);
