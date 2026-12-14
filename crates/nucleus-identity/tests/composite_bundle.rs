@@ -130,3 +130,55 @@ fn stale_bundle_across_processes() -> TestResult {
     assert!(child.wait()?.success());
     result
 }
+
+#[test]
+fn failed_cache_refresh_fences_idle_readers_across_later_rotations() -> TestResult {
+    let id = Identity::new("example.org", "ns", "worker");
+    let validity = Validity::new(100, 800)?;
+    let mut roots = Publisher::new("example.org", Validity::new(10, 1000)?)?;
+    let idle = roots.subscribe();
+    let source = roots.subscribe();
+    let mut old = roots.intermediate(validity)?;
+    let first = old.issue(&SigningKey::generate()?.workload_csr(&id)?, &id, validity)?;
+    roots.rotate(100, 200, 1200)?;
+    let mut second = roots.intermediate(validity)?;
+    let next = second.issue(&SigningKey::generate()?.workload_csr(&id)?, &id, validity)?;
+    let overlap = source.bundle(199)?;
+    let (cache, rx) = tokio::sync::watch::channel(source.bundle(199)?);
+    let reader = roots.subscribe_with_cache(rx);
+    let check_old = |now| reader.verify_chain(old.certificate(), &first, &id, now);
+    let check_next = |now| reader.verify_chain(second.certificate(), &next, &id, now);
+    assert_eq!(check_old(199)?.by, VerifiedBy::Retiring { until: 200 });
+    assert_eq!(check_next(199)?.by, VerifiedBy::Current);
+
+    // No successful read observes the deadline. Even a different subscriber
+    // with the original exact snapshot must reject a backdated decision.
+    assert!(check_next(200).is_err());
+    assert!(
+        idle.verify_with_bundle(&overlap, old.certificate(), &first, &id, 199)
+            .is_err()
+    );
+    cache.send_replace(source.bundle(200)?);
+    assert_eq!(check_next(200)?.by, VerifiedBy::Current);
+    assert!(check_old(200).is_err());
+
+    // The next overlap can admit only its immediate predecessor.
+    roots.rotate(200, 300, 1400)?;
+    assert!(check_next(200).is_err());
+    cache.send_replace(source.bundle(200)?);
+    assert_eq!(check_next(200)?.by, VerifiedBy::Retiring { until: 300 });
+    assert!(check_old(200).is_err());
+
+    roots.rotate(300, 300, 1600)?;
+    cache.send_replace(source.bundle(300)?);
+    assert!(check_old(300).is_err());
+    assert!(check_next(300).is_err());
+    let current = Validity::new(300, 800)?;
+    let mut ca = roots.intermediate(current)?;
+    let leaf = ca.issue(&SigningKey::generate()?.workload_csr(&id)?, &id, current)?;
+    assert_eq!(
+        reader.verify_chain(ca.certificate(), &leaf, &id, 300)?.by,
+        VerifiedBy::Current
+    );
+    Ok(())
+}
