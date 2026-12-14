@@ -559,4 +559,52 @@ mod tests {
         assert!(justification.restricted_dimensions().contains(&"git_push"));
         assert!(justification.summary.contains("restricted"));
     }
+
+    #[test]
+    fn reconstructs_a_root_beyond_one_hundred_hops() {
+        let log = AuditLog::in_memory();
+        let ids: Vec<_> = (0..=101)
+            .map(|i| format!("spiffe://test/agent/{i}"))
+            .collect();
+        for pair in ids.windows(2) {
+            log.record(AuditEntry::new(
+                pair[0].as_str(),
+                PermissionEvent::DelegationDecision {
+                    from_identity: pair[0].clone(),
+                    to_identity: pair[1].clone(),
+                    requested_description: "read".into(),
+                    granted_description: "read".into(),
+                    was_narrowed: false,
+                    restricted_dimensions: vec![],
+                },
+            ));
+        }
+        let mut chain = log.reconstruct_delegation_chain(&ids[101], None).unwrap();
+        assert_eq!(chain.root_identity.as_ref(), Some(&ids[0]));
+        assert_eq!(chain.identities(), ids);
+
+        // A partial audit view must retain the sender after a gap.
+        chain.links.remove(50);
+        assert_eq!(chain.identities(), ids);
+    }
+
+    #[test]
+    fn justification_distinguishes_a_ceiling_from_an_active_constraint() {
+        let mut parent = crate::PermissionLattice::permissive();
+        let mut request = parent.clone();
+        parent.capabilities.git_push = crate::CapabilityLevel::Never;
+        request.uninhabitable_constraint = false;
+
+        let (result, explanation) = meet_with_justification(&parent, &request);
+        assert!(result.is_uninhabitable_vulnerable());
+        assert!(explanation.uninhabitable_applied);
+        assert!(explanation.restrictions.iter().any(|r| {
+            r.dimension == "git_push" && matches!(r.reason, RestrictionReason::CeilingExceeded)
+        }));
+
+        let safe = crate::PermissionLattice::restrictive();
+        let (result, explanation) = meet_with_justification(&parent, &safe);
+        assert!(!result.is_uninhabitable_vulnerable());
+        assert!(!explanation.uninhabitable_applied);
+    }
 }
