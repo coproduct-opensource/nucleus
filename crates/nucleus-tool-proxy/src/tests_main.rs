@@ -6,8 +6,8 @@ use crate::mediation::kernel_denial_to_api_error;
 use nucleus::portcullis::FlowTracker;
 use nucleus::portcullis::kernel::DenyReason;
 
-#[test]
-fn policy_inspection_uses_only_the_pods_rules() {
+#[tokio::test]
+async fn policy_inspection_uses_only_the_pods_rules() {
     let mut policy = PermissionLattice::read_only();
     let digest = "ab".repeat(32);
     portcullis::cert_compartment::set_named(&mut policy.capabilities, "review", &digest);
@@ -39,7 +39,7 @@ fn policy_inspection_uses_only_the_pods_rules() {
             false.into(),
         ),
     ] {
-        let Json(view) = policy_view(&policy, body.map(Json));
+        let Json(view) = pod_policy(State(PodPolicyView(policy.clone())), body.map(Json)).await;
         assert_eq!(view["allowed"], expected);
         assert_eq!(
             view["compartments"],
