@@ -93,6 +93,10 @@ start at generation 1.
 The subscriber reports which generation and which anchor accepted a chain.
 The public bundle contains concatenated DER roots. An exported copy cannot
 enforce its own expiry. The verifier must use current state on each decision.
+The mutual TLS fixture checks a cached snapshot on one side at a time,
+both during chain validation and when verifying the handshake signature.
+After rotation the cache must refresh even if the old chain is still valid
+during overlap. Closing the cache also prevents verification. Each attempt makes a new connection with resumption disabled.
 
 Remote distribution, durable rollback protection, revocation, production
 authorization and production TLS negotiation are outside this experiment. No on-wire

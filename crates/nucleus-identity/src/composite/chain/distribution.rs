@@ -41,6 +41,7 @@ pub struct Publisher {
 
 #[derive(Clone)]
 pub struct Subscriber {
+    cache: Option<watch::Receiver<Bundle>>,
     rx: watch::Receiver<Arc<Generation>>,
 }
 
@@ -128,7 +129,18 @@ impl Publisher {
 
     pub fn subscribe(&self) -> Subscriber {
         Subscriber {
+            cache: None,
             rx: self.tx.subscribe(),
+        }
+    }
+
+    /// Require a live cache matching this publisher at every chain decision.
+    /// Refresh the cache from an ordinary subscriber. It can deny verification
+    /// but cannot supply authority or extend a retiring root's lifetime.
+    pub fn subscribe_with_cache(&self, cache: watch::Receiver<Bundle>) -> Subscriber {
+        Subscriber {
+            cache: Some(cache),
+            ..self.subscribe()
         }
     }
 
@@ -236,11 +248,7 @@ impl Subscriber {
         expected: &Identity,
         now: i64,
     ) -> Result<Verified, Error> {
-        let g = self.latest(now)?;
-        if *copy != Self::snapshot(&g, now) {
-            return Err(Error::Profile);
-        }
-        self.verify_at(g, ca, leaf, expected, now)
+        self.verify_at(Some(copy), ca, leaf, expected, now)
     }
 
     pub fn verify_chain(
@@ -250,17 +258,29 @@ impl Subscriber {
         expected: &Identity,
         now: i64,
     ) -> Result<Verified, Error> {
-        self.verify_at(self.latest(now)?, ca, leaf, expected, now)
+        self.verify_at(None, ca, leaf, expected, now)
     }
 
     fn verify_at(
         &self,
-        g: Arc<Generation>,
+        copy: Option<&Bundle>,
         ca: &[u8],
         leaf: &[u8],
         expected: &Identity,
         now: i64,
     ) -> Result<Verified, Error> {
+        let g = self.latest(now)?;
+        if copy.is_some() || self.cache.is_some() {
+            let live = Self::snapshot(&g, now);
+            if copy.is_some_and(|b| *b != live)
+                || self
+                    .cache
+                    .as_ref()
+                    .is_some_and(|rx| *rx.borrow() != live || rx.has_changed().is_err())
+            {
+                return Err(Error::Profile);
+            }
+        }
         let (by, key) = match g.current.verify_chain(ca, leaf, expected, now) {
             Ok(key) => (VerifiedBy::Current, key),
             Err(err) => {
