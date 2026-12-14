@@ -199,7 +199,7 @@ mod tests {
         let pin = registry.id();
         let id = Identity::new(DOMAIN, "ns", "worker");
         let window = Validity::new(120, 800)?;
-        let mut original = SigningKey::generate()?;
+        let original = SigningKey::generate()?;
         let csr = original.workload_csr(&id)?;
         {
             let mut p = Publisher::with_registry(registry, Validity::new(10, 900)?)?;
@@ -212,7 +212,80 @@ mod tests {
             p.intermediate(window)?.issue(&csr, &id, window)?;
         }
         let recovered = SigningRegistry::open(&path, DOMAIN, pin)?;
-        let mut p = Publisher::with_registry(recovered, Validity::new(110, 1000)?)?;
+        let p = Publisher::with_registry(recovered, Validity::new(110, 1000)?)?;
+        check_recovered_issuer(p, original, csr, id, window)
+    }
+
+    fn run_exit_child(dir: &Path, marker: &str, pin: [u8; 32], test: &str) -> Result<(), Error> {
+        let child = storage(
+            std::process::Command::new(storage(std::env::current_exe())?)
+                .arg("--exact")
+                .arg(format!("composite::chain::registry::tests::{test}"))
+                .env(marker, hex::encode(pin))
+                .current_dir(dir)
+                .output(),
+        )?;
+        assert_eq!(child.status.code(), Some(73), "{child:?}");
+        Ok(())
+    }
+
+    #[test]
+    fn issued_chain_does_not_survive_publisher_exit_during_overlap() -> Result<(), Error> {
+        use crate::composite::chain::distribution::VerifiedBy;
+        use std::fs;
+        use std::io::Write;
+        const CHILD: &str = "SVID_ISSUER_EXIT_FIXTURE";
+        let id = Identity::new(DOMAIN, "ns", "worker");
+        let window = Validity::new(120, 800)?;
+        if let Ok(encoded) = std::env::var(CHILD) {
+            let pin = storage(storage(hex::decode(encoded))?.try_into())?;
+            let r = SigningRegistry::open(Path::new("history"), DOMAIN, pin)?;
+            let mut p = Publisher::with_registry(r, Validity::new(10, 900)?)?;
+            let subscriber = p.subscribe();
+            let mut ca = p.intermediate(window)?;
+            let leaf = ca.issue(&storage(fs::read("request"))?, &id, window)?;
+            storage(storage(File::create_new("issuer"))?.write_all(ca.certificate()))?;
+            storage(storage(File::create_new("leaf"))?.write_all(&leaf))?;
+            let issuer = storage(fs::read("issuer"))?;
+            let leaf = storage(fs::read("leaf"))?;
+            p.rotate(125, 150, 1000)?;
+            let verified = subscriber.verify_chain(&issuer, &leaf, &id, 130)?;
+            assert_eq!(verified.generation, 2);
+            assert_eq!(verified.by, VerifiedBy::Retiring { until: 150 });
+            // Skip Drop while the issuer and the publisher are both live.
+            std::process::exit(73);
+        }
+
+        let tmp = storage(tempfile::tempdir())?;
+        let path = tmp.path().join("history");
+        let pin = SigningRegistry::initialize(&path, DOMAIN)?.id();
+        let original = SigningKey::generate()?;
+        let csr = original.workload_csr(&id)?;
+        storage(fs::write(tmp.path().join("request"), &csr))?;
+        run_exit_child(
+            tmp.path(),
+            CHILD,
+            pin,
+            "issued_chain_does_not_survive_publisher_exit_during_overlap",
+        )?;
+        let r = SigningRegistry::open(&path, DOMAIN, pin)?;
+        let p = Publisher::with_registry(r, Validity::new(110, 1000)?)?;
+        let subscriber = p.subscribe();
+        // At the same logical instant, the new generation has no retiring root.
+        assert_eq!(subscriber.bundle(130)?.generation, 3);
+        let issuer = storage(fs::read(tmp.path().join("issuer")))?;
+        let leaf = storage(fs::read(tmp.path().join("leaf")))?;
+        assert!(subscriber.verify_chain(&issuer, &leaf, &id, 130).is_err());
+        check_recovered_issuer(p, original, csr, id, window)
+    }
+
+    fn check_recovered_issuer(
+        mut p: Publisher,
+        mut original: SigningKey,
+        csr: Vec<u8>,
+        id: Identity,
+        window: Validity,
+    ) -> Result<(), Error> {
         let mut ca = p.intermediate(window)?;
         assert!(matches!(
             ca.issue(&csr, &id, window),
@@ -428,17 +501,7 @@ mod tests {
         }
         let tmp = storage(tempfile::tempdir())?;
         let pin = SigningRegistry::initialize(&tmp.path().join("history"), DOMAIN)?.id();
-        let child = storage(
-            std::process::Command::new(storage(std::env::current_exe())?)
-                .args([
-                    "--exact",
-                    "composite::chain::registry::tests::committed_before_exit",
-                ])
-                .env(CHILD, hex::encode(pin))
-                .current_dir(tmp.path())
-                .output(),
-        )?;
-        assert_eq!(child.status.code(), Some(73), "{child:?}");
+        run_exit_child(tmp.path(), CHILD, pin, "committed_before_exit")?;
         let r = SigningRegistry::open(&tmp.path().join("history"), DOMAIN, pin)?;
         assert_eq!(r.reserve_root([5; 64], [6; 64], None)?, 2);
         assert!(matches!(
