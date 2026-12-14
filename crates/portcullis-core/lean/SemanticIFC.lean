@@ -1553,6 +1553,27 @@ theorem sEquiv_equiv (S : Set (Proposition Secret)) : Equivalence (sEquiv S) whe
   symm h p hp := (h p hp).symm
   trans h₁ h₂ p hp := (h₁ p hp).trans (h₂ p hp)
 
+/-- Refinement preserves distinctions between allowed predicates. -/
+theorem restrictAllowed_injective {E₁ E₂ : ObsLevel Secret} (h : E₁ ≤ E₂) :
+    Function.Injective (restrictAllowed h) :=
+  fun _ _ heq => Subtype.ext (congrArg (fun x : AllowedType E₂ => x.val) heq)
+
+/-- The coarsest observation that distinguishes everything in S. -/
+def predicateObs (S : Set (Proposition Secret)) : ObsLevel Secret :=
+  ⟨sEquiv S, sEquiv_equiv S⟩
+
+/-- An observation refines the one induced by S exactly when it allows all of S. -/
+theorem predicateObs_gc :
+    GaloisConnection (predicateObs (Secret := Secret)) allowedAt :=
+  fun _ _ => ⟨fun h _ hp a b hab => h a b hab _ hp,
+              fun h a b hab _ hp => h hp a b hab⟩
+
+/-- A channel may identify two secrets only if every allowed predicate agrees on them. -/
+theorem channel_refines_sEquiv (f : Channel Secret Output)
+    (S : Set (Proposition Secret)) (hS : S ⊆ allowedKnowledge f) :
+    ∀ a b, obsEquiv f a b → sEquiv S a b :=
+  (predicateObs_gc S (channelObs f)).mpr hS
+
 theorem achievability_lemma [DecidableEq Output]
     (f : Channel Secret Output) (S : Set (Proposition Secret))
     (hS : S ⊆ allowedKnowledge f) : S ⊆ learnable f := by
