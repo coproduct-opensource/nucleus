@@ -49,7 +49,7 @@ jobs:
   # diff, or its real verification steps for relevant changes.
   changed-crates:
     name: Detect Changed Crates
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     outputs:
       all: ${{ steps.detect.outputs.all }}

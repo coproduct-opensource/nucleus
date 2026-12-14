@@ -100,7 +100,7 @@ proptest! {
         })
         .with_request_headers(&listed)
         .with_header_policy(&fixed, &secret);
-        let mut req = open("model-api", "n");
+        let mut req = open("model-api");
         req.headers = proposed
             .iter()
             .map(|(n, v)| ((*n).to_string(), (*v).to_string()))

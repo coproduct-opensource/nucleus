@@ -481,6 +481,9 @@ enum Command {
     /// jobs with their longest steps, and setup-vs-work overhead. The number a
     /// CI-optimisation change has to move; run it before and after.
     CiTimings {
+        /// Isolate merge-group workflows on this SHA and include all attempts.
+        #[arg(long)]
+        merge_group: bool,
         /// Commit to report on (default: HEAD).
         #[arg(long)]
         sha: Option<String>,
@@ -827,7 +830,12 @@ fn main() -> Result<()> {
             changed_files,
         } => policy_gate(&base, &candidate, changed_files.as_deref()),
         Command::RerunPlan => rerun_plan_cmd(),
-        Command::CiTimings { sha, top, json } => ci_timings::ci_timings(sha, top, json),
+        Command::CiTimings {
+            sha,
+            top,
+            json,
+            merge_group,
+        } => ci_timings::ci_timings(sha, top, json, merge_group),
         Command::CiEjections { limit, json } => ci_ejections::ci_ejections(limit, json),
         Command::ClippyRatchetDown { actual } => clippy_ratchet_down::run(&repo_root()?, actual),
         Command::MutantsGate(args) => match mutants_gate::run(args)? {

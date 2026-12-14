@@ -54,19 +54,19 @@ fn pending_approvals(pod: &Pod) -> usize {
 
 /// Drive `body` as a push and require a refusal naming `reason`, with nothing
 /// sent and nothing queued for the operator.
-async fn refused(pod: &Pod, hits: &Hits, nonce: &str, body: &[u8], reason: &str) {
-    let heard = drive(pod, &receive_pack(nonce), body).await;
-    assert!(!heard.head.granted, "{nonce}: performed: {:?}", heard.head);
+async fn refused(pod: &Pod, hits: &Hits, case: &str, body: &[u8], reason: &str) {
+    let heard = drive(pod, &receive_pack(), body).await;
+    assert!(!heard.head.granted, "{case}: performed: {:?}", heard.head);
     assert!(
         heard.head.reason.contains(reason),
-        "{nonce}: {:?} does not contain {reason:?}",
+        "{case}: {:?} does not contain {reason:?}",
         heard.head.reason
     );
     assert!(
         hits.lock().unwrap().is_empty(),
-        "{nonce}: a refused push reached the remote"
+        "{case}: a refused push reached the remote"
     );
-    assert_eq!(pending_approvals(pod), 0, "{nonce}: queued for approval");
+    assert_eq!(pending_approvals(pod), 0, "{case}: queued for approval");
 }
 
 /// **A push to `main` is refused before any upstream byte**, by name, and
@@ -192,7 +192,7 @@ async fn a_malformed_command_list_is_refused() {
 async fn an_encoded_push_body_is_refused() {
     let (base, hits) = remote().await;
     let pod = scoped(&base);
-    let mut req = receive_pack("gzip");
+    let mut req = receive_pack();
     req.headers.insert("content-encoding".into(), "gzip".into());
     let heard = drive(
         &pod,
@@ -216,14 +216,14 @@ async fn a_push_to_a_studio_branch_is_allowed() {
     let (base, hits) = remote().await;
     let pod = scoped(&base);
     let body = commands(&[(A, B, "refs/heads/studio/foo")], CAPS);
-    let asked = drive(&pod, &receive_pack("studio-ask"), &body).await;
+    let asked = drive(&pod, &receive_pack(), &body).await;
     assert!(
         asked.head.reason.starts_with("host approval required:"),
         "{:?}",
         asked.head
     );
     grant_pending(&pod);
-    let pushed = drive(&pod, &receive_pack("studio-push"), &body).await;
+    let pushed = drive(&pod, &receive_pack(), &body).await;
     assert!(pushed.head.granted, "{:?}", pushed.head);
     assert_eq!(pushed.body, RESULT);
     let hits = hits.lock().unwrap().clone();
@@ -247,19 +247,11 @@ async fn a_push_to_a_studio_branch_is_allowed() {
 async fn a_fetch_is_unaffected() {
     let (base, hits) = remote().await;
     let pod = scoped(&base);
-    for (service, nonce) in [
-        ("git-upload-pack", "adv-fetch"),
-        ("git-receive-pack", "adv-push"),
-    ] {
-        let read = drive(&pod, &advertise(service, nonce), b"").await;
+    for service in ["git-upload-pack", "git-receive-pack"] {
+        let read = drive(&pod, &advertise(service), b"").await;
         assert!(read.head.granted, "{service}: {:?}", read.head);
     }
-    let fetch = git_open(
-        EgressMethod::Post,
-        "org/repo.git/git-upload-pack",
-        None,
-        "fetch",
-    );
+    let fetch = git_open(EgressMethod::Post, "org/repo.git/git-upload-pack", None);
     let heard = drive(
         &pod,
         &fetch,
@@ -278,7 +270,7 @@ async fn a_fetch_is_unaffected() {
 async fn an_unscoped_upstream_is_unchanged() {
     let (base, _hits) = remote().await;
     let pod = declared(&base, PermissionLattice::permissive());
-    let asked = drive(&pod, &receive_pack("unscoped"), b"0000PACK").await;
+    let asked = drive(&pod, &receive_pack(), b"0000PACK").await;
     assert!(
         asked.head.reason.starts_with("host approval required:"),
         "{:?}",
