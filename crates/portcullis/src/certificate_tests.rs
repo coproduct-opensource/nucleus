@@ -263,6 +263,7 @@ fn test_expired_authority_rejected() {
         &rng,
     );
 
+    verify_certificate(&cert, &root_pub, not_after, 10).unwrap();
     let result = verify_certificate(&cert, &root_pub, Utc::now(), 10);
     assert!(matches!(
         result,
@@ -873,7 +874,7 @@ fn test_delegate_rejects_scope_widening() {
             &PermissionLattice::permissive(),
             "agent-1".into(),
             not_after,
-            narrow_scope,
+            narrow_scope.clone(),
             &holder_key,
             &rng,
         )
@@ -888,7 +889,7 @@ fn test_delegate_rejects_scope_widening() {
         &PermissionLattice::permissive(),
         "agent-2".into(),
         not_after,
-        wider_scope,
+        wider_scope.clone(),
         &delegatee_key,
         &rng,
     );
@@ -897,6 +898,45 @@ fn test_delegate_rejects_scope_widening() {
         result,
         Err(CertificateDelegationError::SinkScopeExceedsParent)
     ));
+    let refusal = result.as_ref().err().expect("wider scope").to_string();
+    assert!(refusal.contains("scope") && refusal.contains("parent"));
+
+    // A verifier cannot assume an issuer used the checked builder.
+    let expires = not_after - Duration::hours(1);
+    let (mut chain, leaf) = cert
+        .delegate_with_scope(
+            &PermissionLattice::permissive(),
+            "agent-2".into(),
+            expires,
+            narrow_scope,
+            &delegatee_key,
+            &rng,
+        )
+        .unwrap();
+    let public = root_key.public_key().as_ref();
+    let verified = verify_certificate(&chain, public, expires, 2).unwrap();
+    let trace = format!("{verified:?}");
+    assert!(trace.contains("agent-2") && trace.contains("chain_depth: 2"));
+    assert!(matches!(
+        verify_certificate(&chain, public, expires + Duration::seconds(1), 2),
+        Err(CertificateError::Expired { block_index: 2 })
+    ));
+
+    // Keep the hash link, issuer signature and possession proof valid.
+    let last = &mut chain.blocks[1];
+    last.sink_scope = wider_scope;
+    last.signature = delegatee_key
+        .sign(&last.signing_payload())
+        .as_ref()
+        .to_vec();
+    let pop = LatticeCertificate::pop_payload_for_block_hash(&last.block_hash());
+    chain.final_signature = leaf.sign(&pop).as_ref().to_vec();
+    let error = verify_certificate(&chain, public, expires, 2).unwrap_err();
+    assert!(matches!(
+        error,
+        CertificateError::SinkScopeViolation { block_index: 2 }
+    ));
+    assert!(error.to_string().contains("scope widening") && error.to_string().contains("block 2"));
 }
 
 // ── mint_child (#2432) ───────────────────────────────────────────────
@@ -961,6 +1001,13 @@ fn mint_child_rejects_budget_exceeding_parent() {
         &rng,
     );
 
+    let refusal = result
+        .as_ref()
+        .err()
+        .expect("over-budget child")
+        .to_string();
+    assert!(refusal.contains("lattice") && refusal.contains("budget"));
+    assert!(refusal.contains("1000") && refusal.contains("available $1"));
     assert!(
         matches!(
             result,
