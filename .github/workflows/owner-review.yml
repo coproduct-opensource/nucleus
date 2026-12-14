@@ -63,7 +63,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || env.OWNER_BASE }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || 'refs/heads/main' }}
           persist-credentials: false
       - name: Report unenrolled base
         if: hashFiles('ci/owner-review/p256.pem') == ''

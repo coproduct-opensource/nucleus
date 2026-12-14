@@ -53,7 +53,7 @@ trial has no policy and cannot produce a signing statement. Its job summary
 reports a match or an unresolved trial. The proposed code controls this
 diagnostic, so it carries no authority.
 
-The separate observer builds from the base and fetches Git objects without
+The separate observer builds from trusted main and fetches Git objects without
 running PR code. It checks the current main tip, same-repository PR and matching
 two-parent PR candidate or single-parent squash group. The public key is
 read only from `ci/owner-review/p256.pem` in the base. No comment can supply
@@ -83,3 +83,18 @@ signing helper. It refreshes an existing matching comment or checks the
 saved signature against the exact live scope and expiry before posting.
 Never resume a withdrawn approval. A changed scope or expired signature
 requires a new review. Local locks cannot serialize other machines.
+
+## Historical pull request metadata
+
+The PR event can carry an older base SHA than the generated merge commit.
+The unsigned fixture records this discrepancy and replays the actual first
+parent with the event head. This only describes a historical tree.
+
+The observer checks out the fixed main branch for PRs and groups. The
+checkout must equal the live main tip. A PR event base discrepancy is
+reported, and only the live tip is used for the policy, key, trial and
+signature. The candidate must have exactly that tip and the current PR
+head as its parents. A stale merge ref still fails. Group and dispatch
+events additionally require the exact event base. A stacked candidate
+must wait until its parent is trusted main. No candidate selects the
+code run by the observer.

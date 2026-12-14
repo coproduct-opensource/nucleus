@@ -631,6 +631,17 @@ fn replay_event() -> R<()> {
     } else {
         env::var("OWNER_HEAD").map_err(|_| "missing PR head")?
     };
+    // Only this unsigned fixture may take a base from a candidate.
+    let base = if group {
+        base
+    } else {
+        let parent = git(&["rev-parse", &format!("{candidate}^1")])?;
+        oid(&parent)?;
+        if parent != base {
+            println!("PR event base {base} differs from candidate parent {parent}. Replaying historical tree only.");
+        }
+        parent
+    };
     let trial = Review::trial(pr, &base, &head)?;
     trial.candidate(&candidate, group)?;
     println!("Unsigned candidate matches PR {pr}, base {base}, head {head}, tree {}, patch SHA-256 {}. No approval.",trial.tree,trial.diff);
@@ -675,6 +686,24 @@ fn dispatch(
     number(pr)
 }
 
+// The PR payload can describe the branch at PR creation. Never trust
+// a candidate parent to select policy or sign for a stale checkout.
+fn trusted_base<'a>(
+    event_base: &str,
+    checkout: &'a str,
+    live_tip: &str,
+    pull_request: bool,
+) -> R<&'a str> {
+    oid(event_base)?;
+    oid(checkout)?;
+    check(checkout == live_tip, "main changed during checkout")?;
+    if event_base != checkout {
+        check(pull_request, "group or dispatch base changed")?;
+        println!("PR event base {event_base} differs from live main {checkout}. Requiring the current main parent and matching receipt.");
+    }
+    Ok(checkout)
+}
+
 fn hosted() -> R<()> {
     let dispatched = env::var("GITHUB_EVENT_NAME").as_deref() == Ok("workflow_dispatch");
     let (pr, base, candidate, group) = if dispatched {
@@ -692,12 +721,9 @@ fn hosted() -> R<()> {
     } else {
         event()?
     };
-    check(
-        git(&["rev-parse", "HEAD"])? == base,
-        "expected trusted base checkout",
-    )?;
+    let checkout = git(&["rev-parse", "HEAD"])?;
     let (tip, head) = live(pr)?;
-    check(tip == base, "base changed")?;
+    let base = trusted_base(&base, &checkout, &tip, !dispatched && !group)?.to_owned();
     if !group {
         check(
             env::var("OWNER_HEAD").map_err(|_| "missing PR head")? == head,
@@ -743,6 +769,17 @@ fn hosted() -> R<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn only_live_main_can_supply_policy_for_a_pr() {
+        let old = "a".repeat(40);
+        let tip = "b".repeat(40);
+        assert_eq!(trusted_base(&old, &tip, &tip, true).unwrap(), tip);
+        assert!(trusted_base(&old, &old, &tip, true).is_err());
+        assert!(trusted_base(&old, &tip, &old, true).is_err());
+        assert!(trusted_base(&old, &tip, &tip, false).is_err());
+        assert_eq!(trusted_base(&tip, &tip, &tip, false).unwrap(), tip);
+    }
+
     #[test]
     fn dispatch_is_pinned_to_trusted_main() {
         let b = "b".repeat(40);
