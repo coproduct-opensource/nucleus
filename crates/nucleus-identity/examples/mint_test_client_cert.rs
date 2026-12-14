@@ -8,21 +8,12 @@
 //! fallback. `nucleus-cli/src/provision.rs::mint_cli_identity` already mints
 //! exactly this kind of client identity, but only via `provision_mtls_identity`
 //! — which is coupled to a `Tier2Host` (a real, SSH-provisioned machine or
-//! Lima VM). `scripts/cross-pod-lineage-check.sh`/`cross-pod-scoped-check.sh`
-//! boot a bare LOCAL `nucleus-node` process directly (no VM, no SSH) for a
-//! fast CI check, so neither existing path fits: there was no lightweight way
-//! for a separately-invoked CLI process to learn the trust root a
-//! same-machine node process had already minted for itself.
-//!
-//! This harness is that missing lightweight path. It does NOT mint a new CA
-//! (that would create a SEPARATE trust root the node doesn't recognize) — it
-//! LOADS the CA the node already persisted (`SelfSignedCa::load_or_create`,
-//! the same function `nucleus-node` itself calls, given the same
-//! `--state-dir/ca` directory), so ordering matters: the node must already
-//! be running (or have run at least once) against that state dir before this
-//! is invoked, or it will mint a fresh, node-UNRECOGNIZED root instead of
-//! loading the real one — silently producing a client cert that will never
-//! verify against the live node's CA.
+//! Lima VM). The C2 check (`cargo xtask cross-pod-local --self-test`) now
+//! uses the operator identity directory populated by the local node. This
+//! example is for test fixtures that already have access to the persisted CA.
+//! It loads the same CA through `SelfSignedCa::load_or_create`. Run the
+//! node first against the same state directory to avoid generating an
+//! unrelated trust root.
 //!
 //! # Usage
 //!
