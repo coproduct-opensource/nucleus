@@ -67,3 +67,19 @@ independently. Before enforcement, require an independently protected
 workflow source, owner-reviewed classifier results, owner authorization,
 hosted replay on both event types and a policy for expiry after a green
 check. An editable workflow or a matching check name alone is insufficient.
+
+## Interrupted publication
+
+The signer checks GitHub for a matching unexpired receipt before asking
+for user presence. It serializes signing and recovery on this Mac per PR.
+After local verification it saves only the public receipt in the private
+`~/.nucleus-owner-receipts/PR` file until publication succeeds. A fresh
+signature for the same PR replaces stale or mismatched pending evidence.
+
+If publication fails or its outcome is uncertain, inspect the PR comments.
+If the intent to publish still stands, run
+`owner-review resume PR BASE HEAD PATCH_SHA256`. This never invokes the
+signing helper. It refreshes an existing matching comment or checks the
+saved signature against the exact live scope and expiry before posting.
+Never resume a withdrawn approval. A changed scope or expired signature
+requires a new review. Local locks cannot serialize other machines.

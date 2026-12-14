@@ -410,7 +410,62 @@ fn refresh(r: &Review) -> R<()> {
     Ok(())
 }
 
-fn sign(pr: u64, base: &str, head: &str, digest: &str, wrapped: &str) -> R<()> {
+// Keep only the public receipt. Serialize local publication attempts for this PR.
+struct Pending {
+    path: PathBuf,
+    _lock: fs::File,
+}
+impl Pending {
+    fn open(home: &std::path::Path, pr: u64) -> R<Self> {
+        use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
+        let dir = home.join(".nucleus-owner-receipts");
+        match fs::DirBuilder::new().mode(0o700).create(&dir) {
+            Ok(()) => (),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => (),
+            Err(e) => return Err(e.to_string()),
+        }
+        let meta = dir.symlink_metadata().map_err(|e| e.to_string())?;
+        check(
+            meta.is_dir() && meta.permissions().mode() & 0o077 == 0,
+            "need a private receipt directory",
+        )?;
+        let lock = fs::OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(false)
+            .open(dir.join(format!("{pr}.lock")))
+            .map_err(|e| e.to_string())?;
+        lock.try_lock()
+            .map_err(|_| "owner review already in progress or lock unavailable")?;
+        Ok(Self {
+            path: dir.join(pr.to_string()),
+            _lock: lock,
+        })
+    }
+    fn read(&self) -> R<Option<String>> {
+        match fs::read_to_string(&self.path) {
+            Ok(s) => Ok(Some(s)),
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
+            Err(e) => Err(e.to_string()),
+        }
+    }
+    fn save(&self, receipt: &str) -> R<()> {
+        let next = self.path.with_extension("new");
+        let mut f = fs::File::create(&next).map_err(|e| e.to_string())?;
+        f.write_all(receipt.as_bytes())
+            .and_then(|_| f.sync_all())
+            .and_then(|_| fs::rename(next, &self.path))
+            .map_err(|e| e.to_string())
+    }
+    fn clear(&self) {
+        if let Err(e) = fs::remove_file(&self.path) {
+            if e.kind() != std::io::ErrorKind::NotFound {
+                eprintln!("Could not clear local receipt ({e})");
+            }
+        }
+    }
+}
+fn sign(pr: u64, base: &str, head: &str, digest: &str, wrapped: Option<&str>) -> R<()> {
     oid(base)?;
     let source = output(
         "git",
@@ -430,18 +485,40 @@ fn sign(pr: u64, base: &str, head: &str, digest: &str, wrapped: &str) -> R<()> {
     current(&review)?;
     let tmp = Scratch::new()?;
     let (key, pin) = pinned_key(&tmp, base)?;
-    let issued = now();
-    let msg = review.statement(&pin, issued)?;
-    eprintln!("Signing this exact owner review for publication on GitHub\n{msg}");
-    let file = tmp.put("request", msg.as_bytes())?;
-    let helper = format!(
-        "{}/bin/gate-approve-se",
-        env::var("HOME").map_err(|_| "HOME missing")?
-    );
-    let sig = text(&helper, &["sign", wrapped, &file])?;
-    let receipt = format!("{MARK} {issued} {sig}");
-    verify(&review, &key, &pin, &receipt, now(), &tmp)?;
+    let home = PathBuf::from(env::var_os("HOME").ok_or("HOME missing")?);
+    check(home.is_absolute(), "need absolute home directory")?;
+    let pending = Pending::open(&home, pr)?;
+    if has_receipt(&review, &key, &pin, &tmp)? {
+        pending.clear();
+        return refresh(&review);
+    }
     current(&review)?;
+    let saved = pending.read()?;
+    let receipt = if let Some(wrapped) = wrapped {
+        if let Some(s) = saved.as_deref() {
+            if verify(&review, &key, &pin, s, now(), &tmp).is_ok() {
+                return Err("valid unpublished receipt exists, use resume".into());
+            }
+        }
+        let issued = now();
+        let msg = review.statement(&pin, issued)?;
+        eprintln!("Signing this exact owner review for publication on GitHub\n{msg}");
+        let file = tmp.put("request", msg.as_bytes())?;
+        let helper = format!(
+            "{}/bin/gate-approve-se",
+            env::var("HOME").map_err(|_| "HOME missing")?
+        );
+        let sig = text(&helper, &["sign", wrapped, &file])?;
+        let receipt = format!("{MARK} {issued} {sig}");
+        verify(&review, &key, &pin, &receipt, now(), &tmp)?;
+        pending.save(&receipt)?;
+        receipt
+    } else {
+        saved.ok_or("no pending receipt for this PR")?
+    };
+    eprintln!("If publication is interrupted, use resume with the same PR, base, head and digest.");
+    current(&review)?;
+    verify(&review, &key, &pin, &receipt, now(), &tmp)?;
     let url = text(
         "gh",
         &[
@@ -455,6 +532,7 @@ fn sign(pr: u64, base: &str, head: &str, digest: &str, wrapped: &str) -> R<()> {
             ".html_url",
         ],
     )?;
+    pending.clear();
     println!("Published owner evidence {url}. CI and independent reviews still apply.");
     if let Err(err) = refresh(&review) {
         eprintln!("Receipt already published. Refresh separately without signing again ({err}).");
@@ -468,11 +546,17 @@ fn inspect(pr: u64, base: &str, head: &str, candidate: &str, group: bool) -> R<(
     check_receipts(&review)
 }
 fn check_receipts(review: &Review) -> R<()> {
-    let pr = review.pr;
-    let head = &review.head;
     current(review)?;
     let tmp = Scratch::new()?;
     let (key, pin) = pinned_key(&tmp, &review.base)?;
+    check(
+        has_receipt(review, &key, &pin, &tmp)?,
+        "no current matching owner receipt",
+    )
+}
+fn has_receipt(review: &Review, key: &str, pin: &str, tmp: &Scratch) -> R<bool> {
+    let pr = review.pr;
+    let head = &review.head;
     // Match entire comment bodies. A comment is a transport, never a source of authority.
     let receipts = text(
         "gh",
@@ -485,17 +569,17 @@ fn check_receipts(review: &Review) -> R<()> {
         ],
     )?;
     for receipt in receipts.lines().rev() {
-        if verify(review, &key, &pin, receipt, now(), &tmp).is_ok() {
+        if verify(review, key, pin, receipt, now(), tmp).is_ok() {
             current(review)?;
-            verify(review, &key, &pin, receipt, now(), &tmp)?;
+            verify(review, key, pin, receipt, now(), tmp)?;
             println!(
                 "Signature verified for PR {pr} at {head}, tree {}, effects {}. Evidence only.",
                 review.tree, review.effects
             );
-            return Ok(());
+            return Ok(true);
         }
     }
-    Err("no current matching owner receipt".into())
+    Ok(false)
 }
 fn run(args: &[String]) -> R<()> {
     let a = args.iter().map(String::as_str).collect::<Vec<_>>();
@@ -508,9 +592,10 @@ fn run(args: &[String]) -> R<()> {
  println!("PR {pr} base {base} head {head}\ntree {}\neffects {}\npatch SHA-256 {}",r.tree,r.effects,r.diff);
  Ok(())
  }
- ["sign",pr,base,head,digest,wrapped]=>sign(number(pr)?,base,head,digest,wrapped),
+ ["sign",pr,base,head,digest,wrapped]=>sign(number(pr)?,base,head,digest,Some(wrapped)),
+ ["resume",pr,base,head,digest]=>sign(number(pr)?,base,head,digest,None),
  ["verify",kind,pr,base,head,candidate] if ["pr","group"].contains(kind)=>inspect(number(pr)?,base,head,candidate,*kind=="group"),
- _=>Err("expected prepare PR BASE HEAD | refresh PR BASE HEAD | sign PR BASE HEAD PATCH_SHA256 WRAPPED_KEY | verify pr|group PR BASE HEAD CANDIDATE".into())
+ _=>Err("expected prepare PR BASE HEAD | refresh PR BASE HEAD | sign PR BASE HEAD PATCH_SHA256 WRAPPED_KEY | resume PR BASE HEAD PATCH_SHA256 | verify pr|group PR BASE HEAD CANDIDATE".into())
  }
 }
 fn main() {
@@ -722,6 +807,23 @@ mod tests {
         let statement = r.statement(&pin, 100).unwrap();
         let proof = issue(&statement);
         let test = |r: &Review, receipt: &str, clock| verify(r, &key, &pin, receipt, clock, &tmp);
+        let pending = Pending::open(&tmp.0, r.pr).unwrap();
+        assert!(Pending::open(&tmp.0, r.pr).is_err());
+        assert!(pending.read().unwrap().is_none());
+        pending.save(&proof).unwrap();
+        drop(pending);
+        let retry = Pending::open(&tmp.0, r.pr).unwrap();
+        let saved = retry.read().unwrap().unwrap();
+        assert_eq!(saved, proof);
+        test(&r, &saved, 100).unwrap();
+        assert!(test(&r, &saved, 100 + TTL).is_err());
+        assert!(Pending::open(&tmp.0, r.pr + 1)
+            .unwrap()
+            .read()
+            .unwrap()
+            .is_none());
+        retry.clear();
+        assert!(retry.read().unwrap().is_none());
         test(&r, &proof, 100).unwrap();
         test(&r, &proof, 100 + TTL - 1).unwrap();
         assert!(test(&r, &proof, 99).is_err());
