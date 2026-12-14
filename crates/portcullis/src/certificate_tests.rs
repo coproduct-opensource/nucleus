@@ -537,7 +537,7 @@ fn a_delegated_certificate_narrows_the_tool_surface() {
 #[test]
 fn a_certificate_carries_a_compartment_that_only_goes_down() {
     use crate::cert_compartment::{
-        compartment_of, set_compartment, Compartment, CompartmentHopError,
+        Compartment, CompartmentHopError, compartment_of, set_compartment,
     };
 
     let rng = test_rng();
@@ -898,7 +898,7 @@ fn test_delegate_rejects_scope_widening() {
         result,
         Err(CertificateDelegationError::SinkScopeExceedsParent)
     ));
-    let refusal = result.as_ref().err().expect("wider scope").to_string();
+    let refusal = result.as_ref().expect_err("wider scope").to_string();
     assert!(refusal.contains("scope") && refusal.contains("parent"));
 
     // A verifier cannot assume an issuer used the checked builder.
@@ -1001,11 +1001,7 @@ fn mint_child_rejects_budget_exceeding_parent() {
         &rng,
     );
 
-    let refusal = result
-        .as_ref()
-        .err()
-        .expect("over-budget child")
-        .to_string();
+    let refusal = result.as_ref().expect_err("over-budget child").to_string();
     assert!(refusal.contains("lattice") && refusal.contains("budget"));
     assert!(refusal.contains("1000") && refusal.contains("available $1"));
     assert!(
