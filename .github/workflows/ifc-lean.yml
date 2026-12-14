@@ -133,6 +133,14 @@ jobs:
             crates/nucleus-ifc-kernel/lean/.lake
           key: ${{ steps.lake-cache.outputs.cache-primary-key }}
 
+      - name: Restore Rust dependencies for proof audit and replay
+        if: steps.scope.outputs.relevant == 'true'
+        uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        with:
+          cache-shared-key: ci-spec
+          cache-save-if: 'false'
+          cache-on-failure: false
+
       - name: Per-theorem axiom audit (every declaration under Ifc)
         if: steps.scope.outputs.relevant == 'true'
         run: cargo xtask lean-root-audit crates/nucleus-ifc-kernel/lean Ifc

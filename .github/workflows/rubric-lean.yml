@@ -172,6 +172,14 @@ jobs:
           fi
           echo "No sorry / admit / native_decide / sorryAx across $FILES file(s) — rubric scoring proofs are complete and kernel-checked."
 
+      - name: Restore Rust dependencies for proof audit and replay
+        if: steps.scope.outputs.relevant == 'true'
+        uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        with:
+          cache-shared-key: ci-spec
+          cache-save-if: 'false'
+          cache-on-failure: false
+
       - name: Per-theorem axiom audit (every declaration under Nucleus)
         if: steps.scope.outputs.relevant == 'true'
         # Replaces the hand-listed `#print axioms` grep for `sorryAx` (#2567): the
@@ -183,13 +191,6 @@ jobs:
       - name: The axiom audit goes red on axiom / admit / native_decide fixtures
         if: steps.scope.outputs.relevant == 'true'
         run: cargo xtask lean-root-audit crates/nucleus-rubric/lean --self-test
-      - name: Restore Rust dependencies for the replay tool
-        if: steps.scope.outputs.relevant == 'true'
-        uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
-        with:
-          cache-shared-key: ci-spec
-          cache-save-if: 'false'
-          cache-on-failure: false
 
       # Second kernel pass (#2592): leanchecker reads back every proven-tier .olean
       # this job just built and replays its constants through the kernel again —
