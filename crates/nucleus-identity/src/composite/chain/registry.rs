@@ -1,6 +1,7 @@
 //! Optional, single-host signing history. The caller owns a trusted, stable
 //! directory and pins the registry ID outside it. Never roll back or clone
-//! the database. This layer cannot detect restoration of an older valid file.
+//! the database. ID-only recovery cannot detect an older valid file.
+mod checkpoint;
 use super::{Error, Identity};
 use redb::{Database, Durability, ReadableDatabase, ReadableTable, TableDefinition};
 use ring::rand::{SecureRandom, SystemRandom};

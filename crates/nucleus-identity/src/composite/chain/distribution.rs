@@ -89,6 +89,19 @@ pub struct Verified {
 }
 
 impl Publisher {
+    /// Consume a durable publisher after dropping every intermediate. Retain
+    /// the result outside the registry for SigningRegistry::open_checkpoint.
+    /// Failure consumes the publisher too and yields no recovery evidence.
+    #[cfg(all(unix, feature = "experimental-durable-svid"))]
+    pub fn shutdown_checkpoint(self) -> Result<[u8; 64], Error> {
+        let super::History::Durable(registry) = self.root.issuer.history else {
+            return Err(Error::Registry);
+        };
+        Arc::try_unwrap(registry)
+            .map_err(|_| Error::Registry)?
+            .checkpoint()
+    }
+
     pub fn new(domain: &str, validity: Validity) -> Result<Self, Error> {
         Self::from_root(Root::generate(domain, validity)?, validity)
     }

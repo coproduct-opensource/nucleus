@@ -55,7 +55,7 @@ publisher must wait until the first publisher and **all** its intermediates
 drop, including retired intermediates. Subscribers hold only public material.
 An attempted competing open fails. Do not initialize another file to retry.
 This excludes concurrent writers to that file. It cannot coordinate distinct
-registries for one domain or detect a copied or restored file.
+registries for one domain. ID-only recovery accepts copied or restored files.
 Reopening creates a fresh root. Provision its anchor independently. The
 registry stores no private keys. In format v2, startup and rotation each
 commit a strictly increasing generation number before announcing the root.
@@ -84,6 +84,30 @@ portion of #3766. Key exchange allocations, detection of a restored or cloned
 database with the same ID, and continuous trust across restarts remain open.
 The process-exit test exercises recovery after commit on a live filesystem.
 It does not simulate a power failure.
+
+### Planned shutdown with a separately pinned checkpoint
+
+For the experimental durable publisher, stop issuance and drop every
+intermediate, including retired issuers. Call `Publisher::shutdown_checkpoint`
+once. This consumes the publisher even on error. A memory-only publisher or
+a remaining issuer prevents checkpoint creation. The operation scans the
+complete fingerprint table once, outside the issuance path.
+
+Retain the returned 64 bytes alongside the expected registry ID and trust
+domain in independently protected storage. On the next start, call
+`SigningRegistry::open_checkpoint` with that exact record. The check covers
+the domain, ID, generation and ordered set of signing fingerprints in one
+logical snapshot. A different history fails even at the same generation
+and entry count. A newer database also fails. Never fall back to ID-only
+recovery if this check fails.
+
+The caller must serialize shutdown and restart, durably record the latest
+checkpoint, and consume it before permitting new writes. A missing, stale
+or uncertain handoff requires independent recovery review. The library
+does not implement that external protocol. A byte-identical copy can
+still satisfy the check. This cannot ensure single-writer ownership across
+machines, detect rollback of the external pin or recover a crash between
+checkpoints. The ID-only opener retains its existing semantics.
 
 All callers must supply trusted Unix seconds. A shared high-water mark rejects
 backdated observations. A clock jump forward can therefore cause an outage.
