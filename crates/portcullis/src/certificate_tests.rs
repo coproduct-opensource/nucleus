@@ -537,7 +537,7 @@ fn a_delegated_certificate_narrows_the_tool_surface() {
 #[test]
 fn a_certificate_carries_a_compartment_that_only_goes_down() {
     use crate::cert_compartment::{
-        Compartment, CompartmentHopError, compartment_of, set_compartment,
+        compartment_of, set_compartment, Compartment, CompartmentHopError,
     };
 
     let rng = test_rng();
