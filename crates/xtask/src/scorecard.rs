@@ -121,7 +121,7 @@ impl Census {
 }
 
 /// One defect family, and how to count it.
-pub trait Family {
+pub trait Family: Sync {
     /// The family's name on the card and in the ratchet. Lowercase, stable.
     fn name(&self) -> &'static str;
 
@@ -669,6 +669,41 @@ fn render(card: &[(String, Census)], families: &[Box<dyn Family>]) -> String {
 /// is counting two different things, and the ratio would be meaningless rather
 /// than merely wrong.
 pub fn card_of(
+    families: &[Box<dyn Family>],
+    corpus: &BTreeMap<String, String>,
+) -> Result<Vec<(String, Census)>> {
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    count_families(families, corpus, workers)
+}
+
+// Censuses read the same immutable snapshot. Join in declaration order so the
+// first error, displayed rows and tie-breaking stay identical to a serial run.
+fn count_families(
+    families: &[Box<dyn Family>],
+    corpus: &BTreeMap<String, String>,
+    workers: usize,
+) -> Result<Vec<(String, Census)>> {
+    if workers <= 1 || families.len() <= 1 {
+        return count_chunk(families, corpus);
+    }
+    std::thread::scope(|scope| {
+        let chunks: Vec<_> = families
+            .chunks(families.len().div_ceil(workers))
+            .map(|chunk| scope.spawn(move || count_chunk(chunk, corpus)))
+            .collect();
+        let mut card = Vec::with_capacity(families.len());
+        for chunk in chunks {
+            card.extend(
+                chunk
+                    .join()
+                    .map_err(|_| anyhow::anyhow!("scorecard worker panicked"))??,
+            );
+        }
+        Ok(card)
+    })
+}
+
+fn count_chunk(
     families: &[Box<dyn Family>],
     corpus: &BTreeMap<String, String>,
 ) -> Result<Vec<(String, Census)>> {
@@ -1440,6 +1475,31 @@ population_floor = 250
     }
 
     // ── The card, built from families ─────────────────────────────────
+    #[test]
+    fn uneven_chunks_preserve_order_empty_cards_and_first_failure() {
+        let corpus = BTreeMap::new();
+        let mut rows: Vec<Box<dyn Family>> = ["a", "b", "c", "d", "e", "f", "g"]
+            .into_iter()
+            .map(|name| Box::new(Counting(name, c(3, 2))) as Box<dyn Family>)
+            .collect();
+        let serial = count_chunk(&rows, &corpus).unwrap();
+        for workers in 1..=4 {
+            assert!(count_families(&[], &corpus, workers).unwrap().is_empty());
+            assert_eq!(count_families(&rows, &corpus, workers).unwrap(), serial);
+        }
+        rows[1] = Box::new(Counting("first", c(1, 2)));
+        rows[6] = Box::new(Counting("last", c(1, 2)));
+        let failure = count_chunk(&rows, &corpus).unwrap_err().to_string();
+        assert!(failure.contains("first"));
+        for workers in 2..=4 {
+            assert_eq!(
+                count_families(&rows, &corpus, workers)
+                    .unwrap_err()
+                    .to_string(),
+                failure
+            );
+        }
+    }
 
     struct Counting(&'static str, Census);
     impl Family for Counting {
