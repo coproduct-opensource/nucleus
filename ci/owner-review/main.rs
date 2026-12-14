@@ -381,41 +381,32 @@ fn current(r: &Review) -> R<()> {
     check(b == r.base && h == r.head, "PR or main changed")
 }
 
-// Refresh only this PR's completed observer. Do not re-run any modified workflow.
+// Pre-existing PRs may have no observer run, or one tied to a stale base.
+// Dispatch the main workflow, never a revision selected by a PR.
 fn refresh(r: &Review) -> R<()> {
-    current(r)?;
-    let workflow = ".github/workflows/owner-review.yml";
-    let blob = |rev: &str| git(&["rev-parse", &format!("{rev}:{workflow}")]);
-    check(
-        blob(&r.base)? == blob(&r.tree)?,
-        "workflow changed; independent review required",
-    )?;
-    let run = api(
-        &format!(
-            "actions/workflows/owner-review.yml/runs?event=pull_request&head_sha={}&per_page=100",
-            r.head
-        ),
-        &format!(
-            r#"[.workflow_runs[]|select(.event=="pull_request" and .head_sha=="{}" and .path=="{}" and any(.pull_requests[]; .number=={} and .base.sha=="{}"))][0]|select(.status=="completed")|.id"#,
-            r.head, workflow, r.pr, r.base
-        ),
-    )?;
-    let job = api(
-        &format!("actions/runs/{}/jobs?filter=latest", number(&run)?),
-        r#".jobs[]|select(.name=="Owner receipt observation" and .status=="completed")|.id"#,
-    )?;
-    let id = number(&job)?;
     current(r)?;
     text(
         "gh",
         &[
-            "api",
-            "--method",
-            "POST",
-            &format!("repos/{REPO}/actions/jobs/{id}/rerun"),
+            "workflow",
+            "run",
+            "owner-review.yml",
+            "--repo",
+            REPO,
+            "--ref",
+            "main",
+            "-f",
+            &format!("pr={}", r.pr),
+            "-f",
+            &format!("base={}", r.base),
+            "-f",
+            &format!("head={}", r.head),
         ],
     )?;
-    println!("Requested hosted receipt verification for job {id}.");
+    println!(
+        "Requested observation on main for PR {} at {}. This does not set a PR check.",
+        r.pr, r.head
+    );
     Ok(())
 }
 
@@ -581,8 +572,41 @@ fn event() -> R<(u64, String, String, bool)> {
     };
     Ok((pr, base, candidate, group))
 }
+fn dispatch(
+    repository: &str,
+    reference: &str,
+    sha: &str,
+    base: &str,
+    pr: &str,
+    head: &str,
+) -> R<u64> {
+    check(
+        repository == REPO && reference == "refs/heads/main",
+        "untrusted dispatch",
+    )?;
+    oid(base)?;
+    oid(head)?;
+    check(sha == base, "dispatch base changed")?;
+    number(pr)
+}
+
 fn hosted() -> R<()> {
-    let (pr, base, candidate, group) = event()?;
+    let dispatched = env::var("GITHUB_EVENT_NAME").as_deref() == Ok("workflow_dispatch");
+    let (pr, base, candidate, group) = if dispatched {
+        let var = |k| env::var(k).map_err(|_| format!("missing {k}"));
+        let base = var("OWNER_BASE")?;
+        let pr = dispatch(
+            &var("GITHUB_REPOSITORY")?,
+            &var("GITHUB_REF")?,
+            &var("GITHUB_SHA")?,
+            &base,
+            &var("OWNER_PR")?,
+            &var("OWNER_HEAD")?,
+        )?;
+        (pr, base, String::new(), false)
+    } else {
+        event()?
+    };
     check(
         git(&["rev-parse", "HEAD"])? == base,
         "expected trusted base checkout",
@@ -606,19 +630,46 @@ fn hosted() -> R<()> {
         ])?;
     }
     // Use the fixed public remote. Fetch objects only, never check out PR files.
-    git(&[
+    let head_ref = format!("refs/pull/{pr}/head");
+    let mut fetch = vec![
         "fetch",
         "--no-tags",
         "--no-recurse-submodules",
         "https://github.com/coproduct-opensource/nucleus.git",
-        &format!("refs/pull/{pr}/head"),
-        &candidate,
-    ])?;
-    inspect(pr, &base, &head, &candidate, group)
+        &head_ref,
+    ];
+    if !dispatched {
+        fetch.push(&candidate);
+    }
+    git(&fetch)?;
+    check(
+        git(&["rev-parse", "FETCH_HEAD"])? == head,
+        "fetched head changed",
+    )?;
+    if dispatched {
+        println!(
+            "Trial on main only. GitHub's merge candidate still requires independent verification."
+        );
+        check_receipts(&Review::build(pr, &base, &head)?)
+    } else {
+        inspect(pr, &base, &head, &candidate, group)
+    }
 }
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn dispatch_is_pinned_to_trusted_main() {
+        let b = "b".repeat(40);
+        let h = "a".repeat(40);
+        let main = "refs/heads/main";
+        assert_eq!(dispatch(REPO, main, &b, &b, "3810", &h).unwrap(), 3810);
+        assert!(dispatch("fork/nucleus", main, &b, &b, "3810", &h).is_err());
+        assert!(dispatch(REPO, "refs/tags/main", &b, &b, "3810", &h).is_err());
+        assert!(dispatch(REPO, main, &h, &b, "3810", &h).is_err());
+        assert!(dispatch(REPO, main, &b, &b, "1/merge", &h).is_err());
+        assert!(dispatch(REPO, main, &b, &b, "3810", "HEAD").is_err());
+    }
     #[test]
     fn mixed_changes_and_malformed_paths() {
         assert_eq!(

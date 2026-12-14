@@ -26,11 +26,15 @@ only by the operator.
    as a fallback. The helper's generic prompt does not display the diff.
 3. The command verifies the signature locally, rechecks both live revisions,
    publishes a single compact signature comment on the PR and requests a
-   rerun of the completed observer for this revision. If the job was still
-   running, use `owner-review refresh PR BASE HEAD` after it completes.
-   Refresh verifies existing evidence and never prompts or posts. A changed
-   workflow needs separate review. If publication is uncertain, try refresh
-   before signing again.
+   fresh observation via workflow dispatch on main (requires Actions write
+   access for the operator). This works even for PRs opened before deployment.
+   The job checks out the dispatch SHA, verifies the requested base and live
+   head and reconstructs the trial from the fetched PR head and main. GitHub's
+   PR merge ref can still refer to an older base. This trial result belongs
+   to main and cannot satisfy a required PR or group check. Each actual
+   candidate still requires separate parent and tree verification.
+   If dispatch failed, run `owner-review refresh PR BASE HEAD`. Refresh verifies
+   existing evidence and never prompts or posts another comment.
 
 The public comment carries only the protocol name, issue time and DER
 signature in base64. All other fields are reconstructed. The signed

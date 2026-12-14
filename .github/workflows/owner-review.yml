@@ -1,5 +1,16 @@
 name: Owner review evidence
 on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        required: true
+        type: string
+      base:
+        required: true
+        type: string
+      head:
+        required: true
+        type: string
   pull_request:
     branches: [main]
     types: [opened, synchronize, reopened, ready_for_review]
@@ -10,12 +21,13 @@ permissions:
   contents: read
 
 env:
-  OWNER_BASE: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
-  OWNER_PR: ${{ github.event.pull_request.number }}
-  OWNER_HEAD: ${{ github.event.pull_request.head.sha }}
+  OWNER_BASE: ${{ inputs.base || github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+  OWNER_PR: ${{ inputs.pr || github.event.pull_request.number }}
+  OWNER_HEAD: ${{ inputs.head || github.event.pull_request.head.sha }}
 
 jobs:
   fixtures:
+    if: github.event_name != 'workflow_dispatch'
     name: Owner receipt replay controls
     runs-on: ubuntu-24.04
     timeout-minutes: 5
@@ -40,6 +52,7 @@ jobs:
         run: echo 'Candidate replay unresolved. Manual review needed.' >> "$GITHUB_STEP_SUMMARY"
 
   evidence:
+    if: github.event_name != 'workflow_dispatch' || (github.ref == 'refs/heads/main' && inputs.base == github.sha)
     name: Owner receipt observation
     runs-on: ubuntu-24.04
     timeout-minutes: 8
@@ -50,7 +63,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
-          ref: ${{ env.OWNER_BASE }}
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || env.OWNER_BASE }}
           persist-credentials: false
       - name: Report unenrolled base
         if: hashFiles('ci/owner-review/p256.pem') == ''
