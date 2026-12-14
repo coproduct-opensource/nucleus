@@ -2686,7 +2686,13 @@ pub(crate) async fn pod_policy(
     State(state): State<AppState>,
     body: Option<Json<serde_json::Value>>,
 ) -> Json<serde_json::Value> {
-    let policy = state.runtime.policy();
+    policy_view(state.runtime.policy(), body)
+}
+
+fn policy_view(
+    policy: &PermissionLattice,
+    body: Option<Json<serde_json::Value>>,
+) -> Json<serde_json::Value> {
     // `{"argv": [..]}` asks whether that command may run, decided by the certified
     // `CommandLattice` itself (`can_execute`), so an in-pod executor applies exactly this
     // proxy's rule rather than a copy of it. An argv that is not a list of strings is refused.
