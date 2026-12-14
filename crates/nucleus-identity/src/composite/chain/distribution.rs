@@ -68,6 +68,7 @@ impl IssuingGeneration {
 
 /// Public material for the current instant. Consumers must observe the next
 /// generation or refresh at the deadline, whichever comes first.
+#[derive(PartialEq, Eq)]
 pub struct Bundle {
     pub generation: u64,
     pub trust_domain: String,
@@ -206,19 +207,40 @@ impl Subscriber {
     }
 
     pub fn bundle(&self, now: i64) -> Result<Bundle, Error> {
-        let g = self.latest(now)?;
+        Ok(Self::snapshot(self.latest(now)?.as_ref(), now))
+    }
+
+    fn snapshot(g: &Generation, now: i64) -> Bundle {
         let mut der = g.current.certificate().to_vec();
         let mut refresh_by = g.end;
         if let Some((old, end)) = g.retiring(now) {
             der.extend_from_slice(old.certificate());
             refresh_by = end;
         }
-        Ok(Bundle {
+        Bundle {
             generation: g.number,
             trust_domain: g.current.domain.clone(),
             refresh_by,
             der,
-        })
+        }
+    }
+
+    /// Require a caller's copy to match the complete live bundle. During
+    /// rotation the retiring root disappears without a generation change.
+    /// Only publisher keys verify the chain. The copy supplies no authority.
+    pub fn verify_with_bundle(
+        &self,
+        copy: &Bundle,
+        ca: &[u8],
+        leaf: &[u8],
+        expected: &Identity,
+        now: i64,
+    ) -> Result<Verified, Error> {
+        let g = self.latest(now)?;
+        if *copy != Self::snapshot(&g, now) {
+            return Err(Error::Profile);
+        }
+        self.verify_at(g, ca, leaf, expected, now)
     }
 
     pub fn verify_chain(
@@ -228,7 +250,17 @@ impl Subscriber {
         expected: &Identity,
         now: i64,
     ) -> Result<Verified, Error> {
-        let g = self.latest(now)?;
+        self.verify_at(self.latest(now)?, ca, leaf, expected, now)
+    }
+
+    fn verify_at(
+        &self,
+        g: Arc<Generation>,
+        ca: &[u8],
+        leaf: &[u8],
+        expected: &Identity,
+        now: i64,
+    ) -> Result<Verified, Error> {
         let (by, key) = match g.current.verify_chain(ca, leaf, expected, now) {
             Ok(key) => (VerifiedBy::Current, key),
             Err(err) => {

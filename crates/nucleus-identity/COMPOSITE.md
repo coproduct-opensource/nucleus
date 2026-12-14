@@ -104,10 +104,11 @@ Run from the workspace root.
 
 ```text
 cargo test --locked -p nucleus-identity --features experimental-composite-svid --lib composite::
+cargo test --locked -p nucleus-identity --features experimental-composite-svid --test composite_bundle
 cargo run --locked -p nucleus-identity --features experimental-composite-svid --example check_composite_components
 ```
 
-The second command needs OpenSSL with ML-DSA support. On 2026-12-13 UTC,
+The example needs OpenSSL with ML-DSA support. On 2026-12-13 UTC,
 OpenSSL 3.6.3 verified each of the six component signatures on a generated
 chain and rejected each altered signature.
 
