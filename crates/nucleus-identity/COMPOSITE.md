@@ -225,10 +225,10 @@ appends a byte. Each handshake must reach signature verification and return
 `BadSignature`. A failure during key exchange or certificate path validation
 would fail the test. The positive control completes mutual authentication.
 
-The signature scheme 0xFE54 is a local private-use value. It has no
+The signature scheme 0xFE54 is a local private-use value. It has no standardized
 interoperability claim. The test uses the empty composite context from
 [draft-ietf-tls-composite-mldsa-00](https://datatracker.ietf.org/doc/html/draft-ietf-tls-composite-mldsa-00#section-3).
-No listener or production provider changes are included. Independent TLS
+No listener or production provider changes are included. Standardized TLS
 interoperability and cryptographic review remain mandatory before activation.
 
 Run the optional timing diagnostic from the workspace root.
@@ -319,8 +319,11 @@ disabled.
 In a separate [offline replay](../../docs/composite-transcript-replay.md),
 Bouncy Castle TLS computed both peers' CertificateVerify inputs from
 the captured handshake messages. All four signatures verified and
-34 negative controls failed as expected. Live negotiation with another
-TLS implementation and independent cryptographic review remain open.
+34 negative controls failed as expected. A separate
+[live BC client](../../docs/composite-transcript-replay.md#live-bouncy-castle-client)
+completed direct and retry handshakes against rustls with a private
+scheme adapter. The [reverse trial](../../docs/composite-transcript-replay.md#live-bouncy-castle-server)
+also passed. Standardized negotiation and independent review remain open.
 
 ## Independent hybrid key exchange
 
@@ -337,7 +340,7 @@ protocol to TLS 1.3, the group to SecP384r1MLKEM1024 and the suite to
 TLS_AES_256_GCM_SHA384. The test checks group selection and encrypted
 application data on ephemeral IPv4 loopback ports. It uses a fresh
 classical server certificate pinned by the client solely to isolate key
-exchange. Composite CertificateVerify interoperability remains open.
+exchange. This OpenSSL trial did not exercise composite authentication.
 
 ## Atomic root reservation comparison
 
