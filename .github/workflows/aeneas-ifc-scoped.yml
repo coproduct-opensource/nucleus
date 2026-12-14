@@ -161,8 +161,9 @@ jobs:
         uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae # v2.9.1
         with:
           workspaces: crates/nucleus-ifc-kernel
-          key: charon-ifc-${{ env.CHARON_NIGHTLY }}-${{ env.AENEAS_RELEASE }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Match the aeneas.yml cache including its job ID. Only that job writes on main.
+          shared-key: charon-${{ env.CHARON_NIGHTLY }}-${{ env.AENEAS_RELEASE }}-aeneas-translate
+          save-if: "false"
 
       # --- Rust parity tests: the extracted slice == the production enforcement ---
       # These exhaustively assert imeet/iflows_to/irank equal the integrity axis

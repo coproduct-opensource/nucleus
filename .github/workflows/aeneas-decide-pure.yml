@@ -104,8 +104,9 @@ jobs:
         if: ${{ runner.environment == 'github-hosted' }}
         with:
           workspaces: crates/nucleus-ifc-kernel
-          key: charon-decide-${{ env.CHARON_NIGHTLY }}-${{ env.AENEAS_RELEASE }}
-          save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Match the aeneas.yml cache including its job ID. Only that job writes on main.
+          shared-key: charon-${{ env.CHARON_NIGHTLY }}-${{ env.AENEAS_RELEASE }}-aeneas-translate
+          save-if: "false"
 
       - name: Install verified Aeneas and Charon
         uses: ./.github/actions/setup-aeneas
