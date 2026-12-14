@@ -29,7 +29,7 @@ single-state Salomaa solution `e^(b)·f` (which GKAT *does* prove exists, unique
 `GkatSyntax.salomaa_solution_exists` / `salomaa_solution_unique`) does not extend to
 general expressions: to accept at an atom where the loop's own guard holds, control
 must exit on a *different* condition — precisely what a second, mutually-recursive
-state provides (`GkatFrontierProofs`, `two_cycle_solvable_of_left_distrib`).
+state provides (`GkatFrontier.TwoCycleSolvable`).
 
 Everything here is machine-checked; the impossibility results use only `[propext]`
 (the structural lemma and the expressibility witness use no axioms at all),
