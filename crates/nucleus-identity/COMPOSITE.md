@@ -278,7 +278,12 @@ The test reconstructs the [RFC 8446 transcript](https://www.rfc-editor.org/rfc/r
 with SHA-384 and verifies both composite signatures without using rustls's
 transcript calculation. It also checks rejection of a swapped role and a
 changed hash. Both peers use rustls and the experimental private scheme.
-The test covers a full handshake without retry or resumption.
+The test covers full handshakes with and without HelloRetryRequest. In the
+retry case only, the client sends an initial X25519 share to a hybrid-only
+server. Both peers must negotiate SecP384r1MLKEM1024. The observer replaces
+ClientHello1 with the synthetic message_hash and checks that neither
+signature verifies over the unmodified message sequence. Resumption is
+disabled.
 
 Independent TLS negotiation, transcript computation by another TLS stack
 and cryptographic review remain open.

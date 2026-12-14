@@ -79,7 +79,7 @@ fn transfer(sender: &mut Connection, receiver: &mut Connection) -> ResultOf<()> 
     while !input.is_empty() {
         let len = usize::from(u16::from_be_bytes([input[3], input[4]]));
         let (mut frame, rest) = input.split_at(5 + len);
-        // Only the two hellos travel in clear handshake records.
+        // Only hello messages travel in clear handshake records.
         if frame[0] == u8::from(ContentType::Handshake) {
             record(&frame[5..]);
         }
@@ -97,6 +97,7 @@ fn check(
     receiver: &Connection,
     role: &str,
     prior: &[u8],
+    unrewritten: Option<&[u8]>,
     body: &[u8],
 ) -> ResultOf<()> {
     assert_eq!(u16::from_be_bytes([body[0], body[1]]), u16::from(SCHEME));
@@ -113,16 +114,25 @@ fn check(
         .subscribe()
         .verify_chain(ca, leaf, &expected, UnixTime::now().as_secs().try_into()?)?
         .key;
-    let signed = |label: &str| {
+    let signed = |label: &str, transcript: &[u8]| {
         let mut input = vec![0x20; 64];
         input.extend_from_slice(format!("TLS 1.3, {label} CertificateVerify\0").as_bytes());
-        input.extend_from_slice(&Sha384::digest(prior));
+        input.extend_from_slice(&Sha384::digest(transcript));
         input
     };
-    let mut input = signed(role);
+    let mut input = signed(role, prior);
     key.verify_strict(&input, b"", signature)?;
+    if let Some(raw) = unrewritten {
+        assert!(
+            key.verify_strict(&signed(role, raw), b"", signature)
+                .is_err()
+        );
+    }
     let other = if role == "client" { "server" } else { "client" };
-    assert!(key.verify_strict(&signed(other), b"", signature).is_err());
+    assert!(
+        key.verify_strict(&signed(other, prior), b"", signature)
+            .is_err()
+    );
     *input.last_mut().unwrap() ^= 1;
     assert!(key.verify_strict(&input, b"", signature).is_err());
     Ok(())
@@ -130,31 +140,66 @@ fn check(
 
 #[test]
 fn reconstruct_mutual_certificate_verify() -> ResultOf<()> {
+    reconstruct(false)?;
+    reconstruct(true)
+}
+
+fn reconstruct(retry: bool) -> ResultOf<()> {
     MESSAGES.take();
-    let (roots, mut client, mut server) = connect(Case::Transcript)?;
+    let (roots, mut client, mut server) = connect(if retry {
+        Case::RetryTranscript
+    } else {
+        Case::Transcript
+    })?;
+    if retry {
+        transfer(&mut client, &mut server)?;
+        transfer(&mut server, &mut client)?;
+        assert!(client.is_handshaking() && server.is_handshaking());
+    }
     transfer(&mut client, &mut server)?;
     transfer(&mut server, &mut client)?;
     transfer(&mut client, &mut server)?;
     assert!(!client.is_handshaking() && !server.is_handshaking());
     let bytes = MESSAGES.take();
-    // No resumption, HelloRetryRequest or post-handshake authentication.
-    // Reassemble across record boundaries and hash complete handshake headers.
+    for peer in [&client, &server] {
+        assert_eq!(
+            peer.negotiated_key_exchange_group().unwrap().name(),
+            rustls::NamedGroup::Unknown(0x11ed)
+        );
+    }
     let mut offset = 0;
-    for (i, kind) in [1, 2, 8, 13, 11, 15, 20, 11, 15, 20]
-        .into_iter()
-        .enumerate()
+    let mut prior = Vec::new();
+    let mut signers = [(&client, "server"), (&server, "client")].into_iter();
+    let retry_prefix: &[u8] = if retry { &[1, 2] } else { &[] };
+    for &kind in retry_prefix
+        .iter()
+        .chain(&[1, 2, 8, 13, 11, 15, 20, 11, 15, 20])
     {
         let msg = &bytes[offset..];
         assert_eq!(msg[0], kind);
         let len = u32::from_be_bytes([0, msg[1], msg[2], msg[3]]) as usize;
-        let body = &msg[4..4 + len];
-        if i == 5 {
-            check(&roots, &client, "server", &bytes[..offset], body)?;
-        } else if i == 8 {
-            check(&roots, &server, "client", &bytes[..offset], body)?;
+        let handshake = &msg[..4 + len];
+        if kind == 15 {
+            let (peer, role) = signers.next().unwrap();
+            check(
+                &roots,
+                peer,
+                role,
+                &prior,
+                retry.then_some(&bytes[..offset]),
+                &handshake[4..],
+            )?;
         }
-        offset += 4 + len;
+        if retry && offset == 0 {
+            // RFC 8446 §4.4.1 message_hash includes the ClientHello header.
+            prior.extend_from_slice(&[254, 0, 0, 48]);
+            prior.extend_from_slice(&Sha384::digest(handshake));
+        } else {
+            prior.extend_from_slice(handshake);
+        }
+        offset += handshake.len();
     }
+    assert!(signers.next().is_none());
     assert_eq!(offset, bytes.len());
     Ok(())
 }
