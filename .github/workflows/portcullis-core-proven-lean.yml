@@ -30,7 +30,9 @@ on:
     branches: ["main"]
     paths:
       - "scripts/check-lean-external-state.py"
-      - "scripts/lean-axiom-audit.sh"
+      - "crates/xtask/src/main.rs"
+      - "crates/xtask/Cargo.toml"
+      - "crates/portcullis-core/lean/check_compiler_overrides.py"
       - "crates/portcullis-core/lean/**"
       - ".github/workflows/portcullis-core-proven-lean.yml"
       - ".github/actions/hydrate-mathlib/**"
@@ -41,7 +43,9 @@ on:
   pull_request:
     paths:
       - "scripts/check-lean-external-state.py"
-      - "scripts/lean-axiom-audit.sh"
+      - "crates/xtask/src/main.rs"
+      - "crates/xtask/Cargo.toml"
+      - "crates/portcullis-core/lean/check_compiler_overrides.py"
       - "crates/portcullis-core/lean/**"
       - ".github/workflows/portcullis-core-proven-lean.yml"
       - ".github/actions/hydrate-mathlib/**"
@@ -91,7 +95,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.merge_group.base_sha }}
           HEAD: ${{ github.event.merge_group.head_sha }}
-          PATTERN: '^\.github/actions/hydrate-mathlib/|^crates/portcullis-core/lean/|^\.github/workflows/portcullis-core-proven-lean\.yml$|^scripts/(check-lean-external-state\.py|lean-axiom-audit\.sh)$|^crates/xtask/src/(lean_replay/|lean_axiom_audit/|lean_tier\.rs$|lean_action_builds\.rs$)'
+          PATTERN: '^\.github/actions/hydrate-mathlib/|^crates/portcullis-core/lean/|^\.github/workflows/portcullis-core-proven-lean\.yml$|^scripts/check-lean-external-state\.py$|^crates/portcullis-core/lean/check_compiler_overrides\.py$|^crates/xtask/(Cargo\.toml$|src/(main\.rs$|lean_axiom_audit/|lean_tier\.rs$))|^crates/xtask/src/(lean_replay/|lean_action_builds\.rs$)'
         run: |
           set -euo pipefail
           if [ "$EVENT" != "merge_group" ]; then
@@ -321,7 +325,7 @@ jobs:
         # audited set and the built set cannot drift. One environment per root,
         # so the pairwise-incompatible Aeneas extractions (PortcullisCoreIFC /
         # CapQuantale / Channel) never share an import. Policy, fixtures and the
-        # per-theorem native_decide exceptions: scripts/lean-axiom-audit.sh and
+        # per-theorem native_decide exceptions: cargo xtask lean-root-audit and
         # crates/portcullis-core/lean/.axiom-audit-exceptions.
         run: |
           builds=$(cargo run -q -p xtask -- lean-action-builds --workflow .github/workflows/portcullis-core-proven-lean.yml)
@@ -329,10 +333,10 @@ jobs:
           n=$(echo "$roots" | tr ',' '\n' | wc -l | tr -d ' ')
           [ "$n" -ge 40 ] || { echo "::error::only $n roots parsed from the build list — the audit would be partial"; exit 1; }
           echo "auditing $n roots"
-          scripts/lean-axiom-audit.sh crates/portcullis-core/lean "$roots"
+          cargo xtask lean-root-audit crates/portcullis-core/lean "$roots"
       - name: The axiom audit goes red on axiom / admit / native_decide fixtures
         if: steps.scope.outputs.relevant == 'true'
-        run: scripts/lean-axiom-audit.sh crates/portcullis-core/lean --self-test
+        run: cargo xtask lean-root-audit crates/portcullis-core/lean --self-test
       # Second kernel pass (#2592): leanchecker reads back every proven-tier .olean
       # this job just built and replays its constants through the kernel again —
       # --fresh (Init included, nothing trusted) on a Mathlib-free tier, from imports

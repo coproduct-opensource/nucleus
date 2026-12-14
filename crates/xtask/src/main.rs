@@ -88,6 +88,12 @@ enum Command {
     /// release and node build. Fails unless at least one stage ran and every stage is CONTAINED
     /// (eval cell M2, ADR 0013).
     EscapeLane(Box<escape_lane::Args>),
+    /// Check per-library axioms, source floors and source lints.
+    LeanRootAudit {
+        package: std::path::PathBuf,
+        #[arg(allow_hyphen_values = true)]
+        roots: String,
+    },
     /// Emit explicit Lean-action targets for the library coverage gate.
     LeanActionBuilds {
         /// Limit output to one workflow, for its per-theorem audit.
@@ -761,6 +767,9 @@ fn main() -> Result<()> {
             prebuilt,
         } => guest_layer::run(&repo_root()?, arch, &out, builder, prebuilt),
         Command::StressZoo { only } => std::process::exit(stress_zoo::run(only.as_deref())?),
+        Command::LeanRootAudit { package, roots } => {
+            lean_axiom_audit::roots::run(&repo_root()?, &package, &roots)
+        }
         Command::LeanActionBuilds { workflow } => lean_action_builds::run(workflow.as_deref()),
         Command::LeanAxiomAudit {
             workflow,

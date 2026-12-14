@@ -10,7 +10,7 @@
 # Cross-STEP dataflow is not modelled. These `Reject sorry` greps name
 # explicit files that the preceding `lake build` step in the SAME job has just
 # compiled, so "the file is missing" cannot reach the grep; and the per-theorem
-# axiom audit (scripts/lean-axiom-audit.sh) in the same job is the
+# axiom audit (cargo xtask lean-root-audit) in the same job is the
 # authoritative sorry check — this grep is the textual backstop.
 GI002 .github/workflows/aeneas-ifc-scoped.yml::aeneas-ifc-scoped/Reject sorry (proof holes) | files built by the preceding lake build step; axiom audit is authoritative
 GI002 .github/workflows/aeneas-oidc-spiffe.yml::aeneas-oidc-spiffe/Reject sorry (proof holes) | files built by the preceding lake build step; axiom audit is authoritative

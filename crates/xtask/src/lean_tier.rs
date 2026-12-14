@@ -121,6 +121,16 @@ fn header_imports(src: &str) -> Vec<String> {
 /// The `lean_lib`s of a `lakefile.lean`, with their roots, source directory and whether they
 /// are a `@[default_target]`. A lib this cannot read (`globs`, an unterminated root list) is an
 /// error, never a lib with no roots.
+pub fn library_roots(pkg: &Path) -> Result<std::collections::BTreeMap<String, Vec<String>>> {
+    let mut libs = std::collections::BTreeMap::new();
+    for lib in parse_lakefile(&std::fs::read_to_string(pkg.join("lakefile.lean"))?)? {
+        if libs.insert(lib.name, lib.roots).is_some() {
+            bail!("duplicate Lean library");
+        }
+    }
+    Ok(libs)
+}
+
 fn parse_lakefile(text: &str) -> Result<Vec<Lib>> {
     let lines: Vec<&str> = text.lines().collect();
     let mut libs = Vec::new();

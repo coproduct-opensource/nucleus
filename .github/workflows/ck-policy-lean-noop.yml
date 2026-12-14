@@ -13,7 +13,11 @@ on:
   pull_request:
     paths-ignore:
       - "scripts/check-lean-external-state.py"
-      - "scripts/lean-axiom-audit.sh"
+      - "crates/xtask/src/main.rs"
+      - "crates/xtask/Cargo.toml"
+      - "crates/xtask/src/lean_axiom_audit/**"
+      - "crates/xtask/src/lean_tier.rs"
+      - "crates/portcullis-core/lean/check_compiler_overrides.py"
       - "crates/ck-policy/lean/**"
       - ".github/workflows/ck-policy-lean.yml"
       - "crates/ck-policy/src/lib.rs"

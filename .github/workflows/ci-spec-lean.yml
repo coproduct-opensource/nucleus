@@ -144,10 +144,10 @@ jobs:
         # The audit walks EVERY declaration the compiled oleans define, allows
         # only propext / Classical.choice / Quot.sound, guards a positive count
         # against the sources, and ratchets top-level `axiom` declarations.
-        run: scripts/lean-axiom-audit.sh ci/lean CiSpec,CiSpecBite
+        run: cargo xtask lean-root-audit ci/lean CiSpec,CiSpecBite
       - name: The axiom audit goes red on axiom / admit / native_decide fixtures
         if: steps.relevance.outputs.relevant == 'true'
-        run: scripts/lean-axiom-audit.sh ci/lean --self-test
+        run: cargo xtask lean-root-audit ci/lean --self-test
       # Second kernel pass (#2592): leanchecker reads back every proven-tier .olean
       # this job just built and replays its constants through the kernel again —
       # --fresh (Init included, nothing trusted) on a Mathlib-free tier, from imports

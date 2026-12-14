@@ -11,7 +11,11 @@ on:
     branches: ["main"]
     paths:
       - "scripts/check-lean-external-state.py"
-      - "scripts/lean-axiom-audit.sh"
+      - "crates/xtask/src/main.rs"
+      - "crates/xtask/Cargo.toml"
+      - "crates/xtask/src/lean_axiom_audit/**"
+      - "crates/xtask/src/lean_tier.rs"
+      - "crates/portcullis-core/lean/check_compiler_overrides.py"
       - "crates/nucleus-rubric/lean/**"
       - ".github/workflows/rubric-lean.yml"
       - "crates/xtask/src/lean_replay/**"
@@ -19,7 +23,11 @@ on:
   pull_request:
     paths:
       - "scripts/check-lean-external-state.py"
-      - "scripts/lean-axiom-audit.sh"
+      - "crates/xtask/src/main.rs"
+      - "crates/xtask/Cargo.toml"
+      - "crates/xtask/src/lean_axiom_audit/**"
+      - "crates/xtask/src/lean_tier.rs"
+      - "crates/portcullis-core/lean/check_compiler_overrides.py"
       - "crates/nucleus-rubric/lean/**"
       - ".github/workflows/rubric-lean.yml"
       - "crates/xtask/src/lean_replay/**"
@@ -66,7 +74,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.merge_group.base_sha }}
           HEAD: ${{ github.event.merge_group.head_sha }}
-          PATTERN: '^crates/nucleus-rubric/lean/|^\.github/workflows/rubric-lean\.yml$|^scripts/(check-lean-external-state\.py|lean-axiom-audit\.sh)$|^crates/xtask/src/(lean_replay/|lean_action_builds\.rs$)'
+          PATTERN: '^crates/nucleus-rubric/lean/|^\.github/workflows/rubric-lean\.yml$|^scripts/check-lean-external-state\.py$|^crates/portcullis-core/lean/check_compiler_overrides\.py$|^crates/xtask/(Cargo\.toml$|src/(main\.rs$|lean_axiom_audit/|lean_tier\.rs$))|^crates/xtask/src/(lean_replay/|lean_action_builds\.rs$)'
         run: |
           set -euo pipefail
           if [ "$EVENT" != "merge_group" ]; then
@@ -171,10 +179,10 @@ jobs:
         # propext / Classical.choice / Quot.sound, tolerates native_decide per
         # theorem via crates/nucleus-rubric/lean/.axiom-audit-exceptions, guards a positive count
         # against the sources, and ratchets top-level `axiom` declarations.
-        run: scripts/lean-axiom-audit.sh crates/nucleus-rubric/lean Nucleus
+        run: cargo xtask lean-root-audit crates/nucleus-rubric/lean Nucleus
       - name: The axiom audit goes red on axiom / admit / native_decide fixtures
         if: steps.scope.outputs.relevant == 'true'
-        run: scripts/lean-axiom-audit.sh crates/nucleus-rubric/lean --self-test
+        run: cargo xtask lean-root-audit crates/nucleus-rubric/lean --self-test
       - name: Restore Rust dependencies for the replay tool
         if: steps.scope.outputs.relevant == 'true'
         uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
