@@ -48,6 +48,14 @@ jobs:
           HEAD: ${{ github.event.pull_request.head.sha || github.event.merge_group.head_sha || github.event.after }}
         run: bash scripts/run-ci-scope.sh
 
+      - name: Restore Rust dependencies for the golden seal and replay
+        if: steps.relevance.outputs.relevant == 'true'
+        uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        with:
+          cache-shared-key: ci-spec
+          cache-save-if: 'false'
+          cache-on-failure: false
+
       # Reuse the previous run's Lake output. Lake decides freshness by content-hash
       # traces, not mtimes, so an older .lake is sound: what changed rebuilds, the
       # rest replays. Saved from main only (a merge-group or PR cache is visible to
