@@ -144,10 +144,10 @@ RUN set -eux; \
 # the release tarball bundles `aeneas`, `charon`, `charon-driver` and the
 # `rust-toolchain` Charon drives; Charon's nightly (with rustc-dev) is baked
 # next to the others so no job downloads a toolchain.
-ARG AENEAS_RELEASE=nightly-2026.12.13-b89ab1e
+ARG AENEAS_RELEASE=nightly-2026.12.14-b89ab1e
 ARG CHARON_NIGHTLY=nightly-2026-11-25
-ARG AENEAS_SHA256_X86_64=d661466249327c371c45b4f3e07acccc9e0df3242091f0b9a3576579726bf0f9
-ARG AENEAS_SHA256_AARCH64=ca7bb36244439fab3c9d2c04c80c027dd11dfb86756f2e9f8bfc93cb1a89c299
+ARG AENEAS_SHA256_X86_64=c7f37e5b603cc3c8051f91eb0f2a2a52fc3980d58c838622ea7bc2ef25108061
+ARG AENEAS_SHA256_AARCH64=a5b7562a9ad7f7fe2c23d789235bb1f2897881de74bf366f5f56f5bea1fb92a6
 RUN set -eux; \
     arch="$(uname -m)"; \
     case "$arch" in x86_64) sum="$AENEAS_SHA256_X86_64";; aarch64) sum="$AENEAS_SHA256_AARCH64";; *) exit 1;; esac; \

@@ -68,7 +68,7 @@ permissions:
 env:
   # Pin to the Aeneas release that generated the committed Lean code.
   # Update with the generated/ files when regenerating.
-  AENEAS_RELEASE: nightly-2026.12.13-b89ab1e
+  AENEAS_RELEASE: nightly-2026.12.14-b89ab1e
   # Charon (bundled in that release) needs this rustc nightly (from the tarball's
   # rust-toolchain file; components rustc-dev,llvm-tools-preview,rust-src).
   CHARON_NIGHTLY: nightly-2026-11-25

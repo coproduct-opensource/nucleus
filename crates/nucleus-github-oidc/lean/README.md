@@ -82,5 +82,5 @@ aeneas -backend lean -split-files nucleus_github_oidc.llbc -dest lean/generated/
 cd lean && lake exe cache get && lake build NucleusGithubOidc OidcSpiffeProofs JwtSvidClaimsProofs
 ```
 
-Use Aeneas `nightly-2026.12.13-b89ab1e`, the bundled Charon with Rust
+Use Aeneas `nightly-2026.12.14-b89ab1e`, the bundled Charon with Rust
 `nightly-2026-11-25`, Lean `v4.36.0` and Mathlib `v4.36.0`.

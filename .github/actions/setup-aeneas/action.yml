@@ -21,10 +21,10 @@ runs:
         RELEASE: ${{ inputs.release }}
       run: |
         test "$RUNNER_OS/$RUNNER_ARCH" = Linux/X64
-        test "$RELEASE" = nightly-2026.12.13-b89ab1e
+        test "$RELEASE" = nightly-2026.12.14-b89ab1e
         cd "$RUNNER_TEMP"
         archive=aeneas-linux-x86_64.tar.gz
-        digest=d661466249327c371c45b4f3e07acccc9e0df3242091f0b9a3576579726bf0f9
+        digest=c7f37e5b603cc3c8051f91eb0f2a2a52fc3980d58c838622ea7bc2ef25108061
         verify() { echo "$digest  $archive" | sha256sum -c -; }
         if [[ ! -f "$archive" ]] || ! verify; then
           curl --fail --location --retry 3 --output "$archive" \

@@ -44,7 +44,7 @@ stated over these definitions yet.
 
 ## How it was produced
 
-Use Aeneas `nightly-2026.12.13-b89ab1e`, the bundled Charon with Rust
+Use Aeneas `nightly-2026.12.14-b89ab1e`, the bundled Charon with Rust
 `nightly-2026-11-25`, Lean `v4.36.0` and Mathlib `v4.36.0`.
 
 The historical 2026-11-18 run used Aeneas `nightly-2026.06.10` and that
