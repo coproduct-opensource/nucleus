@@ -1,0 +1,59 @@
+# Owner review on GitHub
+
+This is an observation workflow. A green workflow, comment, local preview
+or test fixture grants no permission to merge. Existing protections and
+independent reviews still apply.
+
+## Review once
+
+Use a clean trusted clone with Git, Rust, OpenSSL 3 or later, authenticated
+`gh` and the installed Secure Enclave signing helper. Keep the helper and
+wrapped key outside any PR checkout. The hosted jobs receive neither.
+Inspect the live main tip and the PR head before signing. Fetch both into
+the trusted clone without checking out the PR. Compile
+`ci/owner-review/main.rs` from that exact main commit with
+`rustc --edition 2021 ci/owner-review/main.rs -o "$PRIVATE_DIR/owner-review"`
+in a private build directory. Keep the executable in a directory writable
+only by the operator.
+
+1. Run `owner-review prepare PR BASE HEAD` with full commit IDs. Review the
+   complete diff, including binary and deleted paths, against the current
+   policy. Confirm the printed SHA-256 against the reviewed patch.
+2. Run `owner-review sign PR BASE HEAD PATCH_SHA256 WRAPPED_KEY`. This
+   requires the verifier source and authorized public key from the trusted
+   base. Check the printed statement before authenticating. The installed
+   helper requests user presence once. macOS can offer the login password
+   as a fallback. The helper's generic prompt does not display the diff.
+3. The command verifies the signature locally, rechecks both live revisions,
+   publishes a single compact signature comment on the PR and requests a
+   rerun of the completed observer for this revision. If the job was still
+   running, use `owner-review refresh PR BASE HEAD` after it completes.
+   Refresh verifies existing evidence and never prompts or posts. A changed
+   workflow needs separate review. If publication is uncertain, try refresh
+   before signing again.
+
+The public comment carries only the protocol name, issue time and DER
+signature in base64. All other fields are reconstructed. The signed
+statement binds the repository, target, PR, base, head, trial tree, binary
+patch digest, effect tags, policy tree, SHA-256 of the DER P-256 public key,
+issue time and expiry. The one-hour window is checked at verification time.
+Both PR and group checks may use the same receipt within this exact scope.
+Any change of base, head or resulting tree requires a fresh decision.
+
+## Verification boundary
+
+The proposed-code job tests disposable keys on an isolated GitHub runner.
+The observer builds from the base and fetches Git objects without running
+PR code. It checks the current main tip, same-repository PR and matching
+two-parent PR candidate or single-parent squash group. The public key is
+read only from `ci/owner-review/p256.pem` in the base. No comment can supply
+a trusted key. Missing enrollment, ambiguous ancestry, unsupported batch
+shapes, stale receipts and signature failures produce no verified evidence.
+
+The path tags are conservative hints. The verifier has no unsigned route.
+It does not establish hardware origin, certify that changes are proof-only,
+or replace the effect classifier. Key enrollment must establish provenance
+independently. Before enforcement, require an independently protected
+workflow source, owner-reviewed classifier results, owner authorization,
+hosted replay on both event types and a policy for expiry after a green
+check. An editable workflow or a matching check name alone is insufficient.

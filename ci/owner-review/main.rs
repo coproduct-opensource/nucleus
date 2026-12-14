@@ -355,7 +355,60 @@ fn current(r: &Review) -> R<()> {
     let (b, h) = live(r.pr)?;
     check(b == r.base && h == r.head, "PR or main changed")
 }
+
+// Refresh only this PR's completed observer. Do not re-run any modified workflow.
+fn refresh(r: &Review) -> R<()> {
+    current(r)?;
+    let workflow = ".github/workflows/owner-review.yml";
+    let blob = |rev: &str| git(&["rev-parse", &format!("{rev}:{workflow}")]);
+    check(
+        blob(&r.base)? == blob(&r.tree)?,
+        "workflow changed; independent review required",
+    )?;
+    let run = api(
+        &format!(
+            "actions/workflows/owner-review.yml/runs?event=pull_request&head_sha={}&per_page=100",
+            r.head
+        ),
+        &format!(
+            r#"[.workflow_runs[]|select(.event=="pull_request" and .head_sha=="{}" and .path=="{}" and any(.pull_requests[]; .number=={} and .base.sha=="{}"))][0]|select(.status=="completed")|.id"#,
+            r.head, workflow, r.pr, r.base
+        ),
+    )?;
+    let job = api(
+        &format!("actions/runs/{}/jobs?filter=latest", number(&run)?),
+        r#".jobs[]|select(.name=="Owner receipt observation" and .status=="completed")|.id"#,
+    )?;
+    let id = number(&job)?;
+    current(r)?;
+    text(
+        "gh",
+        &[
+            "api",
+            "--method",
+            "POST",
+            &format!("repos/{REPO}/actions/jobs/{id}/rerun"),
+        ],
+    )?;
+    println!("Requested hosted receipt verification for job {id}.");
+    Ok(())
+}
+
 fn sign(pr: u64, base: &str, head: &str, digest: &str, wrapped: &str) -> R<()> {
+    oid(base)?;
+    let source = output(
+        "git",
+        &[
+            "--no-replace-objects",
+            "show",
+            &format!("{base}:{POLICY}/main.rs"),
+        ],
+        &[],
+    )?;
+    check(
+        source == include_bytes!("main.rs"),
+        "compile the reviewer from the exact trusted base",
+    )?;
     let review = Review::build(pr, base, head)?;
     check(review.diff == digest, "review the exact patch digest first")?;
     current(&review)?;
@@ -387,15 +440,23 @@ fn sign(pr: u64, base: &str, head: &str, digest: &str, wrapped: &str) -> R<()> {
         ],
     )?;
     println!("Published owner evidence {url}. CI and independent reviews still apply.");
+    if let Err(err) = refresh(&review) {
+        eprintln!("Receipt already published. Refresh separately without signing again ({err}).");
+    }
     Ok(())
 }
 
 fn inspect(pr: u64, base: &str, head: &str, candidate: &str, group: bool) -> R<()> {
     let review = Review::build(pr, base, head)?;
     review.candidate(candidate, group)?;
-    current(&review)?;
+    check_receipts(&review)
+}
+fn check_receipts(review: &Review) -> R<()> {
+    let pr = review.pr;
+    let head = &review.head;
+    current(review)?;
     let tmp = Scratch::new()?;
-    let (key, pin) = pinned_key(&tmp, base)?;
+    let (key, pin) = pinned_key(&tmp, &review.base)?;
     // Match entire comment bodies. A comment is a transport, never a source of authority.
     let receipts = text(
         "gh",
@@ -408,9 +469,9 @@ fn inspect(pr: u64, base: &str, head: &str, candidate: &str, group: bool) -> R<(
         ],
     )?;
     for receipt in receipts.lines().rev() {
-        if verify(&review, &key, &pin, receipt, now(), &tmp).is_ok() {
-            current(&review)?;
-            verify(&review, &key, &pin, receipt, now(), &tmp)?;
+        if verify(review, &key, &pin, receipt, now(), &tmp).is_ok() {
+            current(review)?;
+            verify(review, &key, &pin, receipt, now(), &tmp)?;
             println!(
                 "Signature verified for PR {pr} at {head}, tree {}, effects {}. Evidence only.",
                 review.tree, review.effects
@@ -424,6 +485,7 @@ fn run(args: &[String]) -> R<()> {
     let a = args.iter().map(String::as_str).collect::<Vec<_>>();
     match a.as_slice(){
  ["hosted"]=>hosted(),
+ ["refresh",pr,base,head]=>{let r=Review::build(number(pr)?,base,head)?;check_receipts(&r)?; refresh(&r)}
  ["prepare",pr,base,head]=>{
  let r=Review::build(number(pr)?,base,head)?;
  println!("PR {pr} base {base} head {head}\ntree {}\neffects {}\npatch SHA-256 {}",r.tree,r.effects,r.diff);
@@ -431,7 +493,7 @@ fn run(args: &[String]) -> R<()> {
  }
  ["sign",pr,base,head,digest,wrapped]=>sign(number(pr)?,base,head,digest,wrapped),
  ["verify",kind,pr,base,head,candidate] if ["pr","group"].contains(kind)=>inspect(number(pr)?,base,head,candidate,*kind=="group"),
- _=>Err("expected prepare PR BASE HEAD | sign PR BASE HEAD PATCH_SHA256 WRAPPED_KEY | verify pr|group PR BASE HEAD CANDIDATE".into())
+ _=>Err("expected prepare PR BASE HEAD | refresh PR BASE HEAD | sign PR BASE HEAD PATCH_SHA256 WRAPPED_KEY | verify pr|group PR BASE HEAD CANDIDATE".into())
  }
 }
 fn main() {
@@ -567,6 +629,22 @@ mod tests {
                 "{before}"
             );
         }
+        let other = output(
+            "openssl",
+            &[
+                "genpkey",
+                "-algorithm",
+                "EC",
+                "-pkeyopt",
+                "ec_paramgen_curve:prime256v1",
+            ],
+            &[],
+        )
+        .unwrap();
+        let other = output("openssl", &["pkey", "-pubout"], &other).unwrap();
+        let alternate = Scratch::new().unwrap();
+        let (wrong, _) = parse_key(&alternate, &other).unwrap();
+        assert!(verify(&r, &wrong, &pin, &proof, 100, &tmp).is_err());
         r.pr += 1;
         assert!(test(&r, &proof, 100).is_err());
     }
