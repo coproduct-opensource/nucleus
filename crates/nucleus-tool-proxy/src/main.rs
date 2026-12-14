@@ -2687,17 +2687,13 @@ impl axum::extract::FromRef<AppState> for PodPolicyView {
     }
 }
 
-/// The pod's effective command and path rules and the named compartments it is confined to,
-/// as its certificate grants them (`runtime.policy()` is checked equal to the certificate at
-/// start). Read-only, for an in-pod executor to apply before it spawns; every effect is still
-/// decided here and by the node.
+/// Inspect the effective command rules, paths and named compartments.
+/// A command-rule match never grants permission to spawn a process or
+/// replaces effect authorization.
 pub(crate) async fn pod_policy(
     State(PodPolicyView(policy)): State<PodPolicyView>,
     body: Option<Json<serde_json::Value>>,
 ) -> Json<serde_json::Value> {
-    // `{"argv": [..]}` asks whether that command may run, decided by the certified
-    // `CommandLattice` itself (`can_execute_argv`), so an in-pod executor applies exactly this
-    // proxy's rule rather than a copy of it. An argv that is not a list of strings is refused.
     let verdict = body.as_ref().and_then(|Json(b)| b.get("argv")).map(|argv| {
         argv.as_array()
             .and_then(|a| {
