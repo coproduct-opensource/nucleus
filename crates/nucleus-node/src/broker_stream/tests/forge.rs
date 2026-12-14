@@ -91,13 +91,8 @@ fn declared(base: &str, effects: EffectTable, policy: PermissionLattice) -> Pod 
 
 /// A stream open for `method path`, labelled by the shared classifier over
 /// `effects` exactly as the guest's tool-proxy labels it.
-fn forge_open(
-    effects: &EffectTable,
-    method: EgressMethod,
-    path: &str,
-    nonce: &str,
-) -> StreamRequest {
-    let mut req = open("forge-api", nonce);
+fn forge_open(effects: &EffectTable, method: EgressMethod, path: &str) -> StreamRequest {
+    let mut req = open("forge-api");
     req.method = method;
     req.path = path.into();
     req.operation = nucleus_cred_protocol::egress::operation_for(effects, method, path, None)
@@ -108,13 +103,8 @@ fn forge_open(
     req
 }
 
-fn open_pr(nonce: &str) -> StreamRequest {
-    forge_open(
-        &forge_effects(),
-        EgressMethod::Post,
-        "repos/org/repo/pulls",
-        nonce,
-    )
+fn open_pr() -> StreamRequest {
+    forge_open(&forge_effects(), EgressMethod::Post, "repos/org/repo/pulls")
 }
 
 const PR_BODY: &[u8] = b"{\"title\":\"fix\",\"head\":\"fix\",\"base\":\"main\"}";
@@ -167,7 +157,7 @@ fn grant_pending(pod: &Pod) -> nucleus_spec::host_effect_approval::ApprovalRevie
 async fn a_pull_request_is_refused_by_the_pdp_under_a_profile_without_it() {
     let (base, hits) = forge().await;
     let pod = declared(&base, forge_effects(), without_create_pr());
-    let req = open_pr("pr-never");
+    let req = open_pr();
     let heard = drive(&pod, &req, PR_BODY).await;
     assert!(
         !heard.head.granted,
@@ -186,14 +176,12 @@ async fn a_pull_request_is_refused_by_the_pdp_under_a_profile_without_it() {
     // The control, and the hole #3229 closes: without the operator's
     // classification the identical request is a plain fetch, and goes.
     let unclassified = declared(&base, EffectTable::unclassified(), without_create_pr());
-    let mut as_fetch = forge_open(
+    let as_fetch = forge_open(
         &EffectTable::unclassified(),
         EgressMethod::Post,
         "repos/org/repo/pulls",
-        "pr-as-fetch",
     );
     assert_eq!(as_fetch.operation, "WebFetch");
-    as_fetch.nonce = "pr-as-fetch".into();
     let went = drive(&unclassified, &as_fetch, PR_BODY).await;
     assert!(went.head.granted, "{:?}", went.head);
     assert_eq!(hits.lock().unwrap().len(), 1);
@@ -208,7 +196,7 @@ async fn a_pull_request_is_refused_by_the_pdp_under_a_profile_without_it() {
 async fn an_allowed_pull_request_is_approved_then_sent_with_the_hosts_credential() {
     let (base, hits) = forge().await;
     let pod = declared(&base, forge_effects(), PermissionLattice::permissive());
-    let asked = drive(&pod, &open_pr("pr-ask"), PR_BODY).await;
+    let asked = drive(&pod, &open_pr(), PR_BODY).await;
     assert!(
         asked.head.reason.starts_with("host approval required:"),
         "opening a pull request did not ask the operator: {:?}",
@@ -220,7 +208,7 @@ async fn an_allowed_pull_request_is_approved_then_sent_with_the_hosts_credential
     assert_eq!(review.request.method, "POST");
     assert!(review.request.url.ends_with("/repos/org/repo/pulls"));
 
-    let sent = drive(&pod, &open_pr("pr-approved"), PR_BODY).await;
+    let sent = drive(&pod, &open_pr(), PR_BODY).await;
     assert!(sent.head.granted, "{:?}", sent.head);
     assert_eq!(sent.head.status, 201);
     assert!(
@@ -257,16 +245,16 @@ async fn an_unclassified_or_mislabelled_forge_write_is_refused() {
     let (base, hits) = forge().await;
     let pod = declared(&base, forge_effects(), PermissionLattice::permissive());
     let mut refused = Vec::new();
-    for (n, label) in ["WebFetch", "CreatePr", "GitPush"].into_iter().enumerate() {
-        let mut issue = open("forge-api", &format!("issue-{n}"));
+    for label in ["WebFetch", "CreatePr", "GitPush"] {
+        let mut issue = open("forge-api");
         issue.path = "repos/org/repo/issues".into();
         issue.operation = label.into();
         refused.push(issue);
     }
-    let mut pr_as_fetch = open_pr("pr-as-fetch");
+    let mut pr_as_fetch = open_pr();
     pr_as_fetch.operation = "WebFetch".into();
     refused.push(pr_as_fetch);
-    let mut spelled = open_pr("pr-spelled");
+    let mut spelled = open_pr();
     spelled.path = "repos/org/repo/pull%73".into();
     spelled.operation = "WebFetch".into();
     refused.push(spelled);
@@ -285,12 +273,7 @@ async fn an_unclassified_or_mislabelled_forge_write_is_refused() {
     );
 
     // The control: a read of the same forge is a fetch, and goes.
-    let read = forge_open(
-        &forge_effects(),
-        EgressMethod::Get,
-        "repos/org/repo",
-        "read",
-    );
+    let read = forge_open(&forge_effects(), EgressMethod::Get, "repos/org/repo");
     assert_eq!(read.operation, "WebFetch");
     let heard = drive(&pod, &read, b"").await;
     assert!(heard.head.granted, "{:?}", heard.head);
@@ -305,7 +288,7 @@ async fn an_unclassified_or_mislabelled_forge_write_is_refused() {
 async fn a_pull_request_approval_binds_the_exact_request() {
     let (base, hits) = forge().await;
     let pod = declared(&base, forge_effects(), PermissionLattice::permissive());
-    let asked = drive(&pod, &open_pr("ask"), PR_BODY).await;
+    let asked = drive(&pod, &open_pr(), PR_BODY).await;
     assert!(asked.head.reason.starts_with("host approval required:"));
     grant_pending(&pod);
 
@@ -313,21 +296,20 @@ async fn a_pull_request_approval_binds_the_exact_request() {
         &forge_effects(),
         EgressMethod::Post,
         "repos/org/other/pulls",
-        "other-repo",
     );
-    let mut with_query = open_pr("with-query");
+    let mut with_query = open_pr();
     with_query.query = Some("draft=1".into());
-    let mut other_header = open_pr("other-header");
+    let mut other_header = open_pr();
     other_header.headers = BTreeMap::from([("accept".into(), "text/plain".into())]);
     for changed in [&other_repo, &with_query, &other_header] {
         let heard = drive(&pod, changed, PR_BODY).await;
         assert!(!heard.head.granted, "{changed:?} spent the approval");
     }
-    let other_body = drive(&pod, &open_pr("other-body"), b"{\"title\":\"other\"}").await;
+    let other_body = drive(&pod, &open_pr(), b"{\"title\":\"other\"}").await;
     assert!(!other_body.head.granted, "another body spent the approval");
     assert!(hits.lock().unwrap().is_empty());
 
-    let granted = drive(&pod, &open_pr("approved"), PR_BODY).await;
+    let granted = drive(&pod, &open_pr(), PR_BODY).await;
     assert!(granted.head.granted, "{:?}", granted.head);
     assert_eq!(hits.lock().unwrap().len(), 1);
 }

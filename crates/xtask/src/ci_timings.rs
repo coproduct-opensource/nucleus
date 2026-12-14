@@ -3,14 +3,14 @@
 //! Pulls every workflow run for one commit through `gh api`, then reports:
 //!   * per runner label: job count, run-time and queue-wait distributions;
 //!   * the wall clock (first job created → last job completed) and the
-//!     critical path (the job that finished last, and why);
+//!     last completed job, including its runner wait;
 //!   * the longest jobs with their two longest steps;
 //!   * setup overhead (checkout / toolchain / cache steps) vs. real work.
 //!
 //! Numbers, not impressions: this is what a CI-optimisation change has to
 //! move. Run it before and after, on the same kind of commit.
 //!
-//! Usage: `cargo xtask ci-timings [--sha <sha>] [--top N] [--json]`
+//! Usage: `cargo xtask ci-timings [--sha <sha>] [--merge-group] [--top N] [--json]`
 //! (default sha = HEAD; needs `gh` authenticated for the repo).
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -28,6 +28,8 @@ struct RunList {
 #[derive(Deserialize, Clone)]
 struct Run {
     id: u64,
+    head_branch: Option<String>,
+    created_at: String,
     name: Option<String>,
     event: String,
 }
@@ -39,6 +41,10 @@ struct JobList {
 
 #[derive(Deserialize, Clone)]
 struct Job {
+    id: u64,
+    run_id: u64,
+    run_attempt: u64,
+    runner_id: Option<u64>,
     name: String,
     status: String,
     conclusion: Option<String>,
@@ -85,7 +91,7 @@ pub(crate) fn epoch(ts: &str) -> Option<i64> {
 
 fn gh_api(path: &str) -> Result<String> {
     let out = Command::new("gh")
-        .args(["api", path])
+        .args(["api", "--paginate", "--slurp", path])
         .output()
         .context("run gh api (is the GitHub CLI installed and authenticated?)")?;
     if !out.status.success() {
@@ -115,9 +121,13 @@ fn median(sorted: &[i64]) -> i64 {
     percentile(sorted, 50)
 }
 
-/// Seconds as minutes with one decimal. Durations fit an `i32` comfortably
+/// Keep short reports visible even when a minute value would round to zero.
+/// Durations fit an `i32` comfortably
 /// (an `i32` of seconds is 68 years), so the widening to `f64` is exact.
 fn mins(secs: i64) -> String {
+    if secs < 60 {
+        return format!("{secs}s");
+    }
     let secs = i32::try_from(secs).unwrap_or(i32::MAX);
     format!("{:.1}m", f64::from(secs) / 60.0)
 }
@@ -137,26 +147,137 @@ const SETUP_MARKERS: &[&str] = &[
     "Detect",
 ];
 
-pub fn ci_timings(sha: Option<String>, top: usize, json: bool) -> Result<()> {
+pub(crate) fn queue_pr(branch: &str) -> Option<u64> {
+    branch
+        .rsplit_once("/pr-")?
+        .1
+        .split('-')
+        .next()?
+        .parse()
+        .ok()
+}
+
+// Anchor the interval to the queue episode containing the first workflow.
+// A later requeue must never reset the clock for a historical build.
+fn admission_seconds(events: &[serde_json::Value], start: i64) -> Option<i64> {
+    for event in events.iter().rev() {
+        let at = epoch(event["createdAt"].as_str()?)?;
+        if at <= start {
+            return (event["__typename"] == "AddedToMergeQueueEvent").then_some(start - at);
+        }
+    }
+    None
+}
+
+fn admission_wait(runs: &[Run]) -> Result<Option<i64>> {
+    let Some(first) = runs.iter().min_by_key(|run| &run.created_at) else {
+        return Ok(None);
+    };
+    let Some(pr) = first.head_branch.as_deref().and_then(queue_pr) else {
+        return Ok(None);
+    };
+    let start = epoch(&first.created_at).context("invalid workflow creation time")?;
+    let query = r#"query($pr:Int!) {
+      repository(owner:"coproduct-opensource", name:"nucleus") {
+        pullRequest(number:$pr) {
+          timelineItems(last:100, itemTypes:[ADDED_TO_MERGE_QUEUE_EVENT, REMOVED_FROM_MERGE_QUEUE_EVENT]) {
+            nodes { __typename ... on AddedToMergeQueueEvent {createdAt}
+                    ... on RemovedFromMergeQueueEvent {createdAt} }
+          }
+        }
+      }
+    }"#;
+    let output = Command::new("gh")
+        .args([
+            "api",
+            "graphql",
+            "-f",
+            &format!("query={query}"),
+            "-F",
+            &format!("pr={pr}"),
+        ])
+        .output()?;
+    if !output.status.success() {
+        bail!(
+            "queue history for #{pr}: {}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+    }
+    let data: serde_json::Value = serde_json::from_slice(&output.stdout)?;
+    let events = data
+        .pointer("/data/repository/pullRequest/timelineItems/nodes")
+        .and_then(serde_json::Value::as_array)
+        .context("missing queue history")?;
+    Ok(admission_seconds(events, start))
+}
+
+// GitHub also supplies timestamps for jobs cancelled before runner assignment.
+// Count only finished jobs that actually acquired a runner.
+fn active_seconds(job: &Job) -> Option<i64> {
+    job.runner_id.filter(|id| *id > 0)?;
+    let start = epoch(job.started_at.as_deref()?)?;
+    let end = epoch(job.completed_at.as_deref()?)?;
+    (end >= start).then_some(end - start)
+}
+
+fn print_attempt_costs(jobs: &[Job]) {
+    let mut total = 0;
+    let mut retries = 0;
+    let mut cancelled = 0;
+    for job in jobs {
+        if let Some(seconds) = active_seconds(job) {
+            total += seconds;
+            if job.run_attempt > 1 {
+                retries += seconds;
+            }
+            if job.conclusion.as_deref() == Some("cancelled") {
+                cancelled += seconds;
+            }
+        }
+    }
+    println!(
+        "completed runner time {} (including {} on retries and {} cancelled, which may overlap)",
+        mins(total),
+        mins(retries),
+        mins(cancelled)
+    );
+}
+
+pub fn ci_timings(sha: Option<String>, top: usize, json: bool, merge_group: bool) -> Result<()> {
     let sha = match sha {
         Some(s) => s,
         None => head_sha()?,
     };
-    let runs: RunList = serde_json::from_str(&gh_api(&format!(
-        "repos/{REPO}/actions/runs?head_sha={sha}&per_page=100"
+    let event = if merge_group {
+        "&event=merge_group"
+    } else {
+        ""
+    };
+    let pages: Vec<RunList> = serde_json::from_str(&gh_api(&format!(
+        "repos/{REPO}/actions/runs?head_sha={sha}&per_page=100{event}"
     ))?)
     .context("parse run list")?;
-    if runs.workflow_runs.is_empty() {
+    let runs: Vec<Run> = pages
+        .into_iter()
+        .flat_map(|page| page.workflow_runs)
+        .collect();
+    if runs.is_empty() {
         bail!("no workflow runs for {sha}");
     }
+    let admission = if merge_group {
+        admission_wait(&runs)?
+    } else {
+        None
+    };
     let mut jobs: Vec<Job> = Vec::new();
-    for run in &runs.workflow_runs {
-        let list: JobList = serde_json::from_str(&gh_api(&format!(
-            "repos/{REPO}/actions/runs/{}/jobs?per_page=100",
+    let filter = if merge_group { "all" } else { "latest" };
+    for run in &runs {
+        let pages: Vec<JobList> = serde_json::from_str(&gh_api(&format!(
+            "repos/{REPO}/actions/runs/{}/jobs?per_page=100&filter={filter}",
             run.id
         ))?)
         .with_context(|| format!("parse jobs of run {}", run.id))?;
-        for mut j in list.jobs {
+        for mut j in pages.into_iter().flat_map(|page| page.jobs) {
             if j.workflow_name.is_empty() {
                 j.workflow_name = run.name.clone().unwrap_or_default();
             }
@@ -169,6 +290,9 @@ pub fn ci_timings(sha: Option<String>, top: usize, json: bool) -> Result<()> {
             .iter()
             .map(|j| {
                 serde_json::json!({
+                    "id": j.id, "run_id": j.run_id, "attempt": j.run_attempt, "runner_id": j.runner_id,
+                    "active_seconds": active_seconds(j),
+                    "group_admission_seconds": admission,
                     "workflow": j.workflow_name, "job": j.name, "labels": j.labels,
                     "status": j.status, "conclusion": j.conclusion,
                     "created": j.created_at, "started": j.started_at, "completed": j.completed_at,
@@ -182,15 +306,14 @@ pub fn ci_timings(sha: Option<String>, top: usize, json: bool) -> Result<()> {
         return Ok(());
     }
 
-    let events: BTreeMap<String, usize> =
-        runs.workflow_runs.iter().fold(BTreeMap::new(), |mut m, r| {
-            *m.entry(r.event.clone()).or_default() += 1;
-            m
-        });
+    let events: BTreeMap<String, usize> = runs.iter().fold(BTreeMap::new(), |mut m, r| {
+        *m.entry(r.event.clone()).or_default() += 1;
+        m
+    });
     println!("# CI timings for {sha}");
     println!(
         "runs: {} ({}), jobs: {}",
-        runs.workflow_runs.len(),
+        runs.len(),
         events
             .iter()
             .map(|(k, v)| format!("{k}={v}"))
@@ -198,6 +321,13 @@ pub fn ci_timings(sha: Option<String>, top: usize, json: bool) -> Result<()> {
             .join(", "),
         jobs.len()
     );
+    if merge_group {
+        println!(
+            "queue entry to first workflow: {}",
+            admission.map(mins).unwrap_or_else(|| "unknown".into())
+        );
+        print_attempt_costs(&jobs);
+    }
     let mut concl: BTreeMap<String, usize> = BTreeMap::new();
     for j in &jobs {
         *concl
@@ -240,7 +370,7 @@ pub fn ci_timings(sha: Option<String>, top: usize, json: bool) -> Result<()> {
         let s = epoch(last.started_at.as_deref().unwrap_or("")).unwrap_or(c);
         let e = epoch(last.completed_at.as_deref().unwrap_or("")).unwrap_or(s);
         println!(
-            "critical path: {} / {} [{}] — created +{}, queued {}, ran {}",
+            "last completed job: {} / {} [{}] — created +{}, queued {}, ran {}",
             last.workflow_name,
             last.name,
             last.labels.join(","),
@@ -365,4 +495,43 @@ pub fn ci_timings(sha: Option<String>, top: usize, json: bool) -> Result<()> {
         println!("\n## failed\n- {}", failed.join("\n- "));
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn historical_group_uses_its_own_queue_episode() {
+        let events = [
+            serde_json::json!({"__typename":"AddedToMergeQueueEvent","createdAt":"2026-12-12T01:00:00Z"}),
+            serde_json::json!({"__typename":"RemovedFromMergeQueueEvent","createdAt":"2026-12-12T01:10:00Z"}),
+            serde_json::json!({"__typename":"AddedToMergeQueueEvent","createdAt":"2026-12-12T02:00:00Z"}),
+        ];
+        let start = epoch("2026-12-12T01:05:00Z").unwrap();
+        assert_eq!(admission_seconds(&events, start), Some(300));
+        assert_eq!(admission_seconds(&events, start + 600), None);
+        assert_eq!(admission_seconds(&events, start + 3600), Some(300));
+        assert_eq!(admission_seconds(&events, start - 600), None);
+    }
+
+    #[test]
+    fn cancelled_attempt_charges_only_time_on_an_assigned_runner() {
+        let mut job: Job = serde_json::from_value(serde_json::json!({
+            "id": 7, "run_id": 8, "run_attempt": 2, "name": "Tests",
+            "labels": ["ubuntu-24.04"], "steps": [],
+            "status": "completed", "conclusion": "cancelled",
+            "created_at": "2026-12-12T21:00:00Z",
+            "started_at": "2026-12-12T21:17:00Z",
+            "completed_at": "2026-12-12T21:17:03Z"
+        }))
+        .unwrap();
+        assert_eq!(active_seconds(&job), None);
+        job.runner_id = Some(0);
+        assert_eq!(active_seconds(&job), None);
+        job.runner_id = Some(42);
+        assert_eq!(active_seconds(&job), Some(3));
+        job.completed_at = None;
+        assert_eq!(active_seconds(&job), None);
+    }
 }

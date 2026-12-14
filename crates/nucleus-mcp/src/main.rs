@@ -353,11 +353,6 @@ impl ProxyClient {
         }
     }
 
-    /// Returns the session ID for this client.
-    fn session_id(&self) -> &str {
-        &self.session_id
-    }
-
     /// Who may approve an operation this transport's proxy holds for approval.
     fn approvals(&self) -> Approvals {
         match self.transport {
@@ -735,12 +730,7 @@ fn main() -> Result<()> {
         eprintln!("[nucleus-mcp] kernel trace: {}", trace_path.display());
     }
 
-    // Log session ID to stderr for debugging/correlation
-    eprintln!(
-        "[nucleus-mcp] session_id={} actor={}",
-        client.session_id(),
-        args.actor
-    );
+    eprintln!("[nucleus-mcp] session initialized");
 
     let stdin = io::stdin();
     let mut stdout = io::stdout();
@@ -1804,12 +1794,7 @@ mod tests {
 
         // When sorted lexicographically, id1 should come before id2
         // (because UUID v7 puts timestamp in most significant bits)
-        assert!(
-            id1 < id2,
-            "UUID v7 should be time-ordered: {} should < {}",
-            id1,
-            id2
-        );
+        assert!(id1 < id2, "UUID v7 should be time-ordered");
     }
 
     #[test]
@@ -1819,7 +1804,7 @@ mod tests {
             Some("test-actor".to_string()),
             Some("custom-session-123".to_string()),
         );
-        assert_eq!(client.session_id(), "custom-session-123");
+        assert_eq!(client.session_id, "custom-session-123");
     }
 
     #[test]
@@ -1918,7 +1903,7 @@ mod tests {
             None,
         );
         // Should auto-generate a UUID v7
-        let session_id = client.session_id();
+        let session_id = &client.session_id;
         assert_eq!(session_id.len(), 36);
         let parsed = Uuid::parse_str(session_id).unwrap();
         assert_eq!(parsed.get_version_num(), 7);

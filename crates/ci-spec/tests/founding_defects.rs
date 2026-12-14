@@ -710,6 +710,17 @@ fn i7_missing_and_oversized_timeouts_are_reported() {
     assert_clean(&r);
 }
 
+#[test]
+fn i7_step_deadline_must_precede_its_jobs_deadline() {
+    for (limit, invalid) in [(9, false), (10, true), (11, true)] {
+        let workflow = format!(
+            "name: Proof\non:\n  pull_request:\n  merge_group:\njobs:\n  proof:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 10\n    steps:\n      - name: Build\n        timeout-minutes: {limit}\n        run: lake build\n"
+        );
+        let report = run(&[("proof.yml", &workflow)], "proof", "");
+        assert_eq!(rules(&report).contains(&"CI-I7-STEP"), invalid);
+    }
+}
+
 // ── I8 wired / inventoried ────────────────────────────────────────────────
 
 #[test]
@@ -1030,4 +1041,89 @@ fn rp_a_context_two_gates_took_over_together_is_clean_and_either_alone_is_red() 
         gates,
     );
     assert!(rules(&r).contains(&"CI-RP-1"), "{:#?}", r.findings);
+}
+
+#[test]
+fn hosted_cutover_checks_literals_and_every_matrix_runner() {
+    let workflow = r#"
+name: Runner routing
+on: pull_request
+jobs:
+  standard:
+    runs-on: ubuntu-slim
+  matrix_axis:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-24.04-arm, windows-latest]
+  release:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        include:
+          - os: ubuntu-latest
+            tool: linux
+          - os: macos-15
+            tool: mac
+  nonstandard_matrix:
+    runs-on: ${{ matrix.os }}
+    strategy:
+      matrix:
+        os: [ubuntu-latest]
+        include:
+          - os: custom-linux
+  legacy_vector:
+    runs-on: [self-hosted, linux]
+  legacy_variable:
+    runs-on: ${{ vars.CI_RUNNER }}
+  runner_group:
+    runs-on:
+      group: custom-linux
+      labels: ubuntu-latest
+"#;
+    let model = from_parts(
+        &[(".github/workflows/runners.yml".into(), workflow.into())],
+        "Clippy",
+        QUEUE,
+        "",
+        "",
+        vec![],
+    )
+    .unwrap();
+    let findings = ci_spec::invariants::hosted_runners::check(&model);
+    assert!(findings.iter().all(|f| f.rule == "CI-HOSTED-RUNNER"));
+    assert_eq!(
+        findings
+            .iter()
+            .map(|f| f.subject.as_str())
+            .collect::<Vec<_>>(),
+        [
+            "nonstandard_matrix",
+            "legacy_vector",
+            "legacy_variable",
+            "runner_group"
+        ],
+    );
+}
+
+#[test]
+fn hosted_cutover_rejects_gatehouse_contexts_and_app_ids() {
+    let model = from_parts(
+        &[(".github/workflows/filler.yml".into(), FILLER.into())],
+        "Clippy\ngatehouse/required\nold attestation @app 4853870\n# gatehouse/history\n",
+        QUEUE,
+        "",
+        "",
+        vec![],
+    )
+    .unwrap();
+    let findings = ci_spec::invariants::hosted_runners::check(&model);
+    assert!(findings.iter().all(|f| f.rule == "CI-HOSTED-REQUIRED"));
+    assert_eq!(
+        findings
+            .iter()
+            .map(|f| f.subject.as_str())
+            .collect::<Vec<_>>(),
+        ["gatehouse/required", "old attestation"],
+    );
 }
