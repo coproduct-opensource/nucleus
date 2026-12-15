@@ -201,7 +201,12 @@ impl Lexer {
                 TokenStream::from_str(&source).map_err(|e| anyhow::anyhow!("lexing {f}: {e}"))?;
             let dir = Path::new(f).parent().unwrap_or(Path::new(""));
             let mut sites = Vec::new();
-            walk(&stream, dir, &mut sites);
+            // Both recognized names are literal ASCII identifiers. A hit may be a
+            // comment or string, so only the token walk can establish a read.
+            // Always lex first to preserve errors even on a negative match.
+            if READING_MACROS.iter().any(|name| source.contains(name)) {
+                walk(&stream, dir, &mut sites);
+            }
             self.files.insert(f.to_string(), sites);
         }
         Ok(self.files.get(f).map_or(&[], Vec::as_slice))

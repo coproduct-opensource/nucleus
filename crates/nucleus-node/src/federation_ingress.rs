@@ -1225,6 +1225,30 @@ ceiling = {{ profile = "read_only" }}
     }
 
     #[tokio::test]
+    async fn exchange_caps_streamed_bytes_before_spending_the_token() {
+        use axum::{body::Body, http::Request};
+        use tower::ServiceExt;
+
+        let f = fixture();
+        let app = router(f.st.clone());
+        let token = f.a.token("alice", now());
+        let mut padded = body(&csr_for(&principal_a("alice")), None);
+        padded.resize(64 * 1024, b' ');
+
+        // Both inputs are valid JSON. Only the final chunk exceeds the cap.
+        // The same credential must still work for the exact-limit request.
+        for (extra, expected) in [(1, StatusCode::PAYLOAD_TOO_LARGE), (0, StatusCode::OK)] {
+            let chunks = [padded.clone(), vec![b' '; extra]].map(Ok::<_, std::io::Error>);
+            let request = Request::post("/v1/federation/exchange")
+                .header("authorization", format!("Bearer {token}"))
+                .body(Body::from_stream(tokio_stream::iter(chunks)))
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), expected);
+        }
+    }
+
+    #[tokio::test]
     async fn a_bound_token_becomes_an_svid_and_a_delegation_for_its_principal() {
         let f = fixture();
         let token = f.a.token("alice", now());

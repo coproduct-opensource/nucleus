@@ -45,6 +45,39 @@ fn scalar_string(v: Option<&Value>) -> Option<String> {
     }
 }
 
+fn runner_labels(job: &Value) -> Option<Vec<String>> {
+    let runner = get(job, "runs-on")?;
+    let label = match runner {
+        Value::Array(items) => match items.as_slice() {
+            [item] => item.as_str()?,
+            _ => return None,
+        },
+        _ => runner.as_str()?,
+    };
+    if !label.contains("${{") {
+        return Some(vec![label.to_string()]);
+    }
+
+    let axis = label
+        .strip_prefix("${{")?
+        .strip_suffix("}}")?
+        .trim()
+        .strip_prefix("matrix.")?;
+    let matrix = get(get(job, "strategy")?, "matrix")?;
+    let mut labels = Vec::new();
+    if let Some(values) = get(matrix, axis) {
+        for value in values.as_array()? {
+            labels.push(value.as_str()?.to_string());
+        }
+    }
+    if let Some(rows) = get(matrix, "include") {
+        for row in rows.as_array()? {
+            labels.push(get(row, axis)?.as_str()?.to_string());
+        }
+    }
+    (!labels.is_empty()).then_some(labels)
+}
+
 fn path_filter(v: &Value) -> PathFilter {
     PathFilter {
         paths: as_str_list(get(v, "paths")),
@@ -250,6 +283,7 @@ pub fn parse_workflow(path: &str, text: &str) -> Result<Workflow> {
                 id,
                 name: scalar_string(get(jv, "name")),
                 runs_on: scalar_string(get(jv, "runs-on")).unwrap_or_default(),
+                runner_labels: runner_labels(jv),
                 if_expr: scalar_string(get(jv, "if")),
                 needs,
                 timeout_minutes,
@@ -618,6 +652,13 @@ pub fn from_repo(root: &Path) -> Result<Model> {
         }
     }
     gate_scripts.sort();
+    let replacements = read("ci/gatehouse-replacements.txt").unwrap_or_default();
+    // Hosted CI has no replacement entries and does not read archived gate definitions.
+    let legacy_gates = if parse_pin_list(&replacements).is_empty() {
+        std::collections::BTreeMap::new()
+    } else {
+        gate_defs(root)
+    };
     let mut model = from_parts_with_pins(
         &workflows,
         &ledger,
@@ -626,8 +667,8 @@ pub fn from_repo(root: &Path) -> Result<Model> {
         &allow,
         gate_scripts,
         &image_dependent,
-        &read("ci/gatehouse-replacements.txt").unwrap_or_default(),
-        &gate_defs(root),
+        &replacements,
+        &legacy_gates,
     )?;
     model.scope_lists = scope_lists(root, &model.workflows);
     Ok(model)

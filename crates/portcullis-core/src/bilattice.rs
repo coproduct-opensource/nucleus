@@ -210,6 +210,18 @@ impl crate::category::BoundedLattice for Verdict {
     }
 }
 
+crate::lattice_laws!(
+    verdict_truth_laws,
+    Verdict,
+    vec![
+        Verdict::Deny,
+        Verdict::Unknown,
+        Verdict::Conflict,
+        Verdict::Allow
+    ],
+    [lattice, bounded]
+);
+
 impl core::fmt::Display for Verdict {
     fn fmt(&self, f: &mut core::fmt::Formatter<'_>) -> core::fmt::Result {
         match self {
