@@ -49,7 +49,7 @@ jobs:
   # diff, or its real verification steps for relevant changes.
   changed-crates:
     name: Detect Changed Crates
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-slim
     timeout-minutes: 5
     outputs:
       all: ${{ steps.detect.outputs.all }}
@@ -474,8 +474,15 @@ jobs:
         with:
           name: mutants-plan
           path: mutants-plan
+      # download-artifact v8 flattens a single match. Bind both the artifact
+      # name and its destination so the verifier still checks shard identity.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        if: ${{ always() && needs.mutants-plan.outputs.run == 'true' }}
+        if: ${{ always() && needs.mutants-plan.outputs.run == 'true' && needs.mutants-plan.outputs.shard_count == '1' }}
+        with:
+          name: mutants-shard-0-of-1
+          path: mutants-shards/mutants-shard-0-of-1
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        if: ${{ always() && needs.mutants-plan.outputs.run == 'true' && needs.mutants-plan.outputs.shard_count != '1' }}
         with:
           pattern: mutants-shard-*
           path: mutants-shards
@@ -523,10 +530,11 @@ jobs:
           echo "minimum=$MINIMUM" >> "$GITHUB_OUTPUT"
           scripts/check-kani-proof-count.sh --strict
       - name: Count verification artifacts
+        shell: bash
         if: ${{ needs.changed-crates.outputs.all == 'true' || needs.changed-crates.outputs.crates != '' }}
         id: counts
         run: |
-          CONFORMANCE=$(grep -c 'proptest!' crates/portcullis/tests/lattice_conformance.rs)
+          CONFORMANCE=$(grep -h 'proptest!' crates/portcullis/tests/lattice_conformance.rs crates/portcullis/tests/lattice_conformance/*.rs | wc -l)
           echo "conformance=$CONFORMANCE" >> "$GITHUB_OUTPUT"
           echo "Conformance test suites: $CONFORMANCE"
       - name: Ratchet summary
