@@ -421,6 +421,16 @@ mod tests {
         );
     }
 
+    #[test]
+    fn clone_evidence_is_global_and_independent_of_declaration_order() {
+        let names = "#[must_use]\npub struct Zed;\n#[must_use]\npub enum Shared {}\n#[must_use]\npub struct Alpha;\n#[must_use]\npub struct Manual;\n";
+        let clones = "#[derive(\n    core::clone::Clone,\n)]\npub struct Shared;\nimpl Clone for Manual {}\n";
+        for (a, b) in [(names, clones), (clones, names)] {
+            let c = corpus(&[("a.rs", a), ("b.rs", b), ("c.rs", names)]);
+            assert_eq!(affine_types(&c), ["Alpha", "Zed"]);
+        }
+    }
+
     /// The population is what the TYPES declare. A `#[must_use]` type that is
     /// `Clone` is not affine and must not be counted.
     #[test]
