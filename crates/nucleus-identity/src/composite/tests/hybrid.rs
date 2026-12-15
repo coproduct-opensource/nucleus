@@ -12,7 +12,10 @@ use rustls::{
 };
 use zeroize::Zeroize;
 
-const GROUP: NamedGroup = NamedGroup::Unknown(0x11ed);
+// Decode the wire ID so rustls versions that recognize the group compare it canonically.
+fn hybrid_group() -> NamedGroup {
+    NamedGroup::from(0x11ed_u16)
+}
 const POINT: usize = 97;
 const SHARE: usize = POINT + 1568;
 const INVALID: Error = Error::PeerMisbehaved(PeerMisbehaved::InvalidKeyShare);
@@ -42,7 +45,7 @@ fn combine(ec: SharedSecret, kem: &mut ml_kem::SharedKey) -> SharedSecret {
 
 impl SupportedKxGroup for Hybrid {
     fn name(&self) -> NamedGroup {
-        GROUP
+        hybrid_group()
     }
     fn usable_for_version(&self, version: ProtocolVersion) -> bool {
         version == ProtocolVersion::TLSv1_3
@@ -65,7 +68,7 @@ impl SupportedKxGroup for Hybrid {
         let mut pub_key = ec.pub_key;
         pub_key.extend_from_slice(&ciphertext);
         Ok(CompletedKeyExchange {
-            group: GROUP,
+            group: hybrid_group(),
             pub_key,
             secret: combine(ec.secret, &mut ss),
         })
@@ -74,7 +77,7 @@ impl SupportedKxGroup for Hybrid {
 
 impl ActiveKeyExchange for Client {
     fn group(&self) -> NamedGroup {
-        GROUP
+        hybrid_group()
     }
     fn pub_key(&self) -> &[u8] {
         &self.share

@@ -99,7 +99,8 @@ impl TlsServerConfig {
         let private_key = parse_private_key(self.server_cert.private_key_pem())?;
 
         // Build server config
-        let config = ServerConfig::builder()
+        let config = nucleus_tls_provider::configured(ServerConfig::builder_with_provider)
+            .map_err(|e| Error::Certificate(e.to_string()))?
             .with_client_cert_verifier(client_verifier)
             .with_single_cert(cert_chain, private_key)
             .map_err(|e| Error::Certificate(format!("failed to build server config: {}", e)))?;
@@ -129,9 +130,12 @@ impl TlsServerConfig {
     ) -> Result<ServerConfig> {
         let _ = ring_provider().install_default();
         let client_verifier = LaunchCheckingClientVerifier::new(&self.trust_bundle)?;
-        Ok(ServerConfig::builder()
-            .with_client_cert_verifier(client_verifier)
-            .with_cert_resolver(resolver))
+        Ok(
+            nucleus_tls_provider::configured(ServerConfig::builder_with_provider)
+                .map_err(|e| Error::Certificate(e.to_string()))?
+                .with_client_cert_verifier(client_verifier)
+                .with_cert_resolver(resolver),
+        )
     }
 }
 
@@ -165,9 +169,13 @@ impl LaunchCheckingClientVerifier {
     /// A root in the bundle does not load, or rustls refuses the verifier.
     pub fn new(trust_bundle: &TrustBundle) -> Result<Arc<Self>> {
         let roots = root_store_from_trust_bundle(trust_bundle)?;
-        let chain = WebPkiClientVerifier::builder(Arc::new(roots))
-            .build()
-            .map_err(|e| Error::Certificate(format!("failed to build client verifier: {}", e)))?;
+        let chain = WebPkiClientVerifier::builder_with_provider(
+            Arc::new(roots),
+            nucleus_tls_provider::installed_provider()
+                .map_err(|e| Error::Certificate(e.to_string()))?,
+        )
+        .build()
+        .map_err(|e| Error::Certificate(format!("failed to build client verifier: {}", e)))?;
         Ok(Arc::new(Self {
             chain,
             trust_bundle: trust_bundle.clone(),
@@ -336,18 +344,20 @@ impl TlsClientConfig {
         let cert_chain = parse_cert_chain(&self.client_cert.chain_pem())?;
         let private_key = parse_private_key(self.client_cert.private_key_pem())?;
 
+        let builder = nucleus_tls_provider::configured(ClientConfig::builder_with_provider)
+            .map_err(|e| Error::Certificate(e.to_string()))?;
         // Build client config with appropriate server verifier
         let config = if let Some(trust_domain) = self.trust_domain {
             // Use SPIFFE-aware verifier
             let verifier = SpiffeServerCertVerifier::new(Arc::new(roots), trust_domain);
-            ClientConfig::builder()
+            builder
                 .dangerous()
                 .with_custom_certificate_verifier(Arc::new(verifier))
                 .with_client_auth_cert(cert_chain, private_key)
                 .map_err(|e| Error::Certificate(format!("failed to build client config: {}", e)))?
         } else {
             // Use standard certificate verification
-            ClientConfig::builder()
+            builder
                 .with_root_certificates(roots)
                 .with_client_auth_cert(cert_chain, private_key)
                 .map_err(|e| Error::Certificate(format!("failed to build client config: {}", e)))?

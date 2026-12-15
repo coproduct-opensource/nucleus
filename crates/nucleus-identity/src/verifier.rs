@@ -101,9 +101,12 @@ impl ClientCertVerifier for TrustDomainVerifier {
         now: UnixTime,
     ) -> std::result::Result<ClientCertVerified, rustls::Error> {
         // First, verify the certificate chain using standard X.509 validation
-        let verifier = rustls::server::WebPkiClientVerifier::builder(self.root_store.clone())
-            .build()
-            .map_err(|e| rustls::Error::General(format!("failed to build verifier: {e}")))?;
+        let verifier = rustls::server::WebPkiClientVerifier::builder_with_provider(
+            self.root_store.clone(),
+            nucleus_tls_provider::installed_provider()?,
+        )
+        .build()
+        .map_err(|e| rustls::Error::General(format!("failed to build verifier: {e}")))?;
 
         verifier.verify_client_cert(end_entity, intermediates, now)?;
 
