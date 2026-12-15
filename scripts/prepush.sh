@@ -132,7 +132,7 @@ if [ "$FULL" = 1 ]; then
     # 53 s warm, minutes cold: real, and not worth a minute on every push. It reds when a crate
     # that was unanalysable starts compiling, which is how a one-line feature gate turned out to
     # restore clippy coverage over a whole crate (#2979).
-    run "check-clippy-ratchet --strict" bash scripts/check-clippy-ratchet.sh --strict
+    run "clippy-ratchet" cargo run -q --locked -p xtask -- clippy-ratchet
 fi
 if [ "$FULL" = 1 ] && printf '%s\n' "$changed" | grep -q '\.rs$'; then
     run "cargo clippy --all-targets --all-features -D warnings" cargo clippy --all-targets --all-features -- -D warnings

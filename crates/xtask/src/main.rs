@@ -512,17 +512,23 @@ enum Command {
         #[arg(long)]
         json: bool,
     },
-    /// Lower the clippy ratchet ceiling after a push to main. Publishes the
-    /// change as an auto-merging PR when CLIPPY_RATCHET_TOKEN is set; without
-    /// it, reports the possible drop and changes nothing (exit 0).
     /// The sharded `Mutation Testing` gate: `plan` sizes the shard matrix from the planned
     /// mutant list; `decide` requires every shard's report to be its share of the plan,
     /// complete, from this commit and the pinned cargo-mutants. Exit 0 green, 1 red, 2 could
     /// not look.
     MutantsGate(mutants_gate::Args),
+    /// Measure the configured lint sites and enforce the checked-in ceiling.
+    ClippyRatchet {
+        /// Require a real measurement to exceed a zero ceiling first.
+        #[arg(long)]
+        self_test: bool,
+    },
+    /// Lower the clippy ratchet ceiling after a push to main. Publishes the
+    /// change as an auto-merging PR when CLIPPY_RATCHET_TOKEN is set; without
+    /// it, reports the possible drop and changes nothing (exit 0).
     ClippyRatchetDown {
         /// Use this count instead of running
-        /// `scripts/check-clippy-ratchet.sh --count`.
+        /// the workspace Clippy measurement.
         #[arg(long)]
         actual: Option<u32>,
     },
@@ -664,6 +670,7 @@ mod ci_otel;
 mod ci_spec;
 mod ci_timings;
 mod clippy_config;
+mod clippy_ratchet;
 mod clippy_ratchet_down;
 mod command_grammar;
 mod convergence;
@@ -829,6 +836,7 @@ fn main() -> Result<()> {
             merge_group,
         } => ci_timings::ci_timings(sha, top, json, merge_group),
         Command::CiEjections { limit, json } => ci_ejections::ci_ejections(limit, json),
+        Command::ClippyRatchet { self_test } => clippy_ratchet::run(&repo_root()?, self_test),
         Command::ClippyRatchetDown { actual } => clippy_ratchet_down::run(&repo_root()?, actual),
         Command::MutantsGate(args) => match mutants_gate::run(args)? {
             0 => Ok(()),

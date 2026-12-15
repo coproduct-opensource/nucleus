@@ -29,7 +29,7 @@
 //! the no-token path runs no command at all.
 //!
 //! Usage: `cargo xtask clippy-ratchet-down [--actual N]`. Without `--actual` the count is
-//! measured by `scripts/check-clippy-ratchet.sh --count` — the same measurement the `check` job
+//! measured by the shared Rust Clippy inventory — the same measurement the `check` job
 //! gates on, so the two cannot disagree about what "the count" is.
 
 use std::fmt;
@@ -41,7 +41,6 @@ use anyhow::{Context, Result, bail, ensure};
 use serde::Deserialize;
 
 const RATCHET_FILE: &str = ".clippy-ratchet.toml";
-const MEASURE_SCRIPT: &str = "scripts/check-clippy-ratchet.sh";
 const TOKEN_VAR: &str = "CLIPPY_RATCHET_TOKEN";
 
 /// The three numbers this command decides from. No `Default`, no `#[serde(default)]`: a field
@@ -75,7 +74,7 @@ pub enum Decision {
 /// 1. step down: `ceiling - step`, saturating at 0 rather than wrapping;
 /// 2. snap to `actual` when the code is already better than the step;
 /// 3. never below `actual` — a ceiling below the real count is the configuration the
-///    `ratchet-falsifier` job proves goes red, so proposing one breaks every later PR;
+///    `clippy-ratchet --self-test` invocation proves goes red, so proposing one breaks every later PR;
 /// 4. never below `target`.
 ///
 /// Clamps 2 and 3 together put the proposal at `max(actual, target)` whenever it moves at all,
@@ -254,23 +253,6 @@ impl Runner for ProcessRunner {
         }
         String::from_utf8(out.stdout).with_context(|| format!("`{cmd}` printed non-UTF-8"))
     }
-}
-
-/// The measured count, from the same script the `check` job gates on.
-fn measure(runner: &mut dyn Runner) -> Result<u32> {
-    let out = runner.run(&Cmd::new(MEASURE_SCRIPT, &["--count"]))?;
-    let actual: u32 = out
-        .trim()
-        .parse()
-        .with_context(|| format!("`{MEASURE_SCRIPT} --count` printed {out:?}, not a count"))?;
-    // The `check` job refuses a 0 for the same reason: this workspace cannot honestly measure
-    // it, so a 0 is a clippy run that produced no countable output. Ratcheting to it would
-    // set the ceiling to the target and red every later PR.
-    ensure!(
-        actual != 0,
-        "`{MEASURE_SCRIPT} --count` reported 0, which is a broken measurement, not a clean tree"
-    );
-    Ok(actual)
 }
 
 /// What the run did. Every arm is a successful exit; failures are `Err`.
@@ -508,7 +490,7 @@ pub fn run(root: &Path, actual: Option<u32>) -> Result<()> {
     };
     let actual = match actual {
         Some(n) => n,
-        None => measure(&mut runner)?,
+        None => crate::clippy_ratchet::actual(root)?,
     };
     let decision = next_ceiling(ratchet, actual);
     let repository = std::env::var("GITHUB_REPOSITORY").ok();
@@ -946,19 +928,5 @@ mod tests {
             "no PR after a failed push: {:?}",
             runner.0
         );
-    }
-
-    #[test]
-    fn measure_refuses_zero_and_garbage() {
-        struct Says(&'static str);
-        impl Runner for Says {
-            fn run(&mut self, _: &Cmd) -> Result<String> {
-                Ok(self.0.into())
-            }
-        }
-        assert_eq!(measure(&mut Says("343\n")).unwrap(), 343);
-        assert!(measure(&mut Says("0\n")).is_err());
-        assert!(measure(&mut Says("")).is_err());
-        assert!(measure(&mut Says("warning: x\n343\n")).is_err());
     }
 }

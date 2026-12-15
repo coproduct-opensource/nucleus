@@ -537,7 +537,7 @@ pub const SELF_FALSIFIED: &[&str] = &[
     "check-preimage-dylint.sh    --self-test in the 'Dylint passes (one pod)' job (dylint-separation.yml)",
     "check-egress-probe.sh        States 2+3 in the 'egress-probe-falsifier' job (quickstart-boot.yml)",
     "check-adversary-probe.sh     BREACH+INCONCLUSIVE states in the 'adversary-probe-falsifier' job (adversary-probe.yml)",
-    "check-clippy-ratchet.sh     ceiling-below-actual in the 'ratchet-falsifier' job (clippy-ratchet.yml)",
+    "xtask clippy-ratchet        --self-test in the 'Check clippy ceiling' job (clippy-ratchet.yml)",
     // Replaced `check-mutants-report.sh`, whose `tested == total` read both numbers from the
     // report it was judging and so passed a cancelled run. Its fixtures include that truncated
     // report, a missing and a cancelled shard, and a survivor.
