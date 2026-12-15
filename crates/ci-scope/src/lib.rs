@@ -544,16 +544,21 @@ scripts/check-egress-probe.sh
     }
 }
 
-#[test]
-fn dependency_scope_matches_manifests_at_any_depth() {
-    let manifest = Pattern::CargoManifest;
+#[cfg(test)]
+fn checked_scope(name: &str) -> ScopeList {
     // This library is shared by the workspace and the nested offline manifest.
     let package = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
         .ancestors()
         .find(|dir| dir.ends_with("crates/ci-scope"))
         .expect("ci-scope package directory");
-    let list = std::fs::read_to_string(package.join("../../ci/scope/dep-hygiene.paths")).unwrap();
-    let scope = ScopeList::parse(&list).unwrap();
+    let file = package.join("../../ci/scope").join(name);
+    ScopeList::parse(&std::fs::read_to_string(file).unwrap()).unwrap()
+}
+
+#[test]
+fn dependency_scope_matches_manifests_at_any_depth() {
+    let manifest = Pattern::CargoManifest;
+    let scope = checked_scope("dep-hygiene.paths");
     for input in [
         "sdks/verifier-js/Cargo.lock",
         "ci/dependency-ceilings.toml",
@@ -574,4 +579,30 @@ fn dependency_scope_matches_manifests_at_any_depth() {
     for path in ["FakeCargo.toml", "a/Cargo.toml.bak", "docs/x.md"] {
         assert!(!manifest.covers(path));
     }
+}
+
+#[test]
+fn kani_scope_covers_proof_packages_and_local_dependencies() {
+    let scope = checked_scope("kani.paths");
+    // Local packages in the locked Cargo trees of the Kani targets.
+    for package in [
+        "portcullis",
+        "portcullis-core",
+        "ck-kernel",
+        "ck-policy",
+        "ck-types",
+        "nucleus-econ-kernels",
+        "nucleus-econ-types",
+        "nucleus-externality",
+        "nucleus-ifc-kernel",
+        "nucleus-jsonl",
+        "nucleus-lineage",
+        "nucleus-yaml",
+    ] {
+        for input in ["Cargo.toml", "build.rs", "src/lib.rs"] {
+            let path = format!("crates/{package}/{input}");
+            assert!(scope.covers(&path), "Kani skipped {path}");
+        }
+    }
+    assert!(!scope.covers("docs/notes.md"));
 }

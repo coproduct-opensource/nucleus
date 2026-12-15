@@ -1,8 +1,12 @@
-crates/portcullis/src/**
+crates/portcullis/**
 crates/ck-*/**
-crates/nucleus-ifc-kernel/src/**
+crates/nucleus-ifc-kernel/**
 crates/portcullis-core/**
 crates/nucleus-econ-kernels/**
+crates/nucleus-econ-types/**
+crates/nucleus-externality/**
+crates/nucleus-jsonl/**
+crates/nucleus-lineage/**
 scripts/kani-bounded.sh
 .kani-minimum-proofs
 .github/workflows/kani-nightly.yml
