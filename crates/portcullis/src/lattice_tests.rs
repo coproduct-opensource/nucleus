@@ -550,6 +550,28 @@ fn test_delegation_fails_when_parent_expired() {
 }
 
 #[test]
+fn permission_expiry_distinguishes_pending_active_and_elapsed_windows() {
+    let now = Utc::now();
+    for (start, end, valid, expired) in [
+        (1, 2, false, false),
+        (-1, 1, true, false),
+        (-2, -1, false, true),
+    ] {
+        let mut lattice = PermissionLattice::supervised();
+        lattice.time = TimeLattice {
+            valid_from: now + Duration::hours(start),
+            valid_until: now + Duration::hours(end),
+        };
+        assert_eq!(lattice.is_expired(), expired, "lattice {start}..{end}");
+        assert_eq!(lattice.is_valid(), valid, "lattice {start}..{end}");
+
+        let effective = EffectivePermissions::new(lattice);
+        assert_eq!(effective.is_expired(), expired, "sealed {start}..{end}");
+        assert_eq!(effective.is_valid(), valid, "sealed {start}..{end}");
+    }
+}
+
+#[test]
 fn test_effective_permissions_integrity() {
     let perms = EffectivePermissions::new(PermissionLattice::supervised());
     assert!(perms.verify_integrity());
