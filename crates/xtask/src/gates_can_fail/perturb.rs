@@ -289,11 +289,11 @@ pub fn perturb_ledger_restore_false_row(_: &Path, t: &str) -> Perturbed {
 }
 
 pub fn perturb_twin_paths_ignore(_: &Path, t: &str) -> Perturbed {
-    let out = sed_d(t, r#"^      - "\.kani-minimum-proofs"$"#);
-    if out.contains(r#"".kani-minimum-proofs""#) {
+    let out = sed_d(t, r#"^      - "\.github/workflows/adversary-probe\.yml"$"#);
+    if out.contains(r#"".github/workflows/adversary-probe.yml""#) {
         return moved(
             out,
-            "the kani-nightly-noop paths-ignore entry changed shape;\n         this perturbation no longer applies and must be updated.",
+            "the adversary-probe-noop paths-ignore entry changed shape;\n         this perturbation no longer applies and must be updated.",
         );
     }
     ok(out)

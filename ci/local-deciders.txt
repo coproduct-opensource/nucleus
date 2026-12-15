@@ -51,7 +51,7 @@ test-helpers is not reachable from a shipping build <- prepush: check-test-helpe
 The node records pod lineage on the live path (C2) <- prepush: check-law-mechanisms
 Manifest Guards <- prepush: check-dep-ceiling
 version ceiling + wasm closure <- prepush: check-wasm-closure
-Proof Count Ratchet <- prepush: check-kani-proof-count
+Proof Count Ratchet <- prepush: xtask kani-coverage
 Kani <- prepush: check-kani-divergence
 Kani (constitutional kernel) <- prepush: check-kani-divergence
 The CI assurance ledger cannot outrun its wiring <- prepush: ci-spec check

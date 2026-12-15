@@ -49,6 +49,8 @@ use std::fmt;
 pub enum Pattern {
     /// `dir/**`: every path under `dir/`. Stored with the trailing `/`.
     Under(String),
+    /// `dir/prefix*/**`: files below a directory whose name begins with prefix.
+    DirectoryPrefix(String),
     /// One file, named exactly.
     Exact(String),
 }
@@ -59,6 +61,9 @@ impl Pattern {
     pub fn covers(&self, path: &str) -> bool {
         match self {
             Self::Under(prefix) => path.starts_with(prefix.as_str()),
+            Self::DirectoryPrefix(prefix) => path
+                .strip_prefix(prefix.as_str())
+                .is_some_and(|rest| rest.contains('/')),
             Self::Exact(file) => path == file,
         }
     }
@@ -68,6 +73,7 @@ impl fmt::Display for Pattern {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::Under(prefix) => write!(f, "{prefix}**"),
+            Self::DirectoryPrefix(prefix) => write!(f, "{prefix}*/**"),
             Self::Exact(file) => f.write_str(file),
         }
     }
@@ -90,7 +96,7 @@ impl fmt::Display for ParseError {
             Self::Empty => f.write_str("the scope list declares no pattern"),
             Self::Unsupported { line, text } => write!(
                 f,
-                "line {line}: `{text}` is neither `dir/**` nor an exact repo-relative path"
+                "line {line}: `{text}` must be `dir/**`, `dir/prefix*/**` or an exact repo-relative path"
             ),
             Self::Duplicate { line, text } => write!(f, "line {line}: `{text}` is declared twice"),
         }
@@ -134,7 +140,13 @@ impl ScopeList {
             }
             let pattern = match entry.strip_suffix("**") {
                 Some(dir) if dir.ends_with('/') && plain_path(dir) => Pattern::Under(dir.into()),
-                Some(_) => return Err(unsupported(line, entry)),
+                Some(dir) => {
+                    let prefix = dir
+                        .strip_suffix("*/")
+                        .filter(|p| plain_path(p) && !p.ends_with('/'))
+                        .ok_or_else(|| unsupported(line, entry))?;
+                    Pattern::DirectoryPrefix(prefix.into())
+                }
                 None if plain_path(entry) && !entry.ends_with('/') => Pattern::Exact(entry.into()),
                 None => return Err(unsupported(line, entry)),
             };
@@ -362,6 +374,23 @@ scripts/check-egress-probe.sh
     fn an_empty_list_is_refused_not_read_as_cover_nothing() {
         assert_eq!(ScopeList::parse(""), Err(ParseError::Empty));
         assert_eq!(ScopeList::parse("# only\n\n"), Err(ParseError::Empty));
+    }
+
+    #[test]
+    fn directory_prefix_requires_a_descendant() {
+        let pattern = "crates/ck-*/**";
+        let list = ScopeList::parse(pattern).unwrap();
+        assert_eq!(list.patterns()[0].to_string(), pattern);
+        for file in [
+            "crates/ck-kernel/src/lib.rs",
+            "crates/ck-new/Cargo.toml",
+            "crates/ck-/a",
+        ] {
+            assert!(list.covers(file));
+        }
+        for file in ["crates/ck-kernel", "crates/ck/src/lib.rs", "other/ck-x/y"] {
+            assert!(!list.covers(file));
+        }
     }
 
     #[test]
