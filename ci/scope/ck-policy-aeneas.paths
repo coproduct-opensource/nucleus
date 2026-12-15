@@ -15,3 +15,7 @@ crates/ci-scope/**
 Cargo.toml
 Cargo.lock
 rust-toolchain.toml
+crates/xtask/src/main.rs
+crates/xtask/Cargo.toml
+crates/nucleus-yaml/**
+crates/xtask/src/lean_axiom_audit/**

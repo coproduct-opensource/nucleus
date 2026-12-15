@@ -10,6 +10,15 @@ on:
   push:
     branches: ["main"]
     paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
+      - "crates/xtask/src/main.rs"
+      - "crates/xtask/Cargo.toml"
+      - "crates/nucleus-yaml/**"
+      - "crates/xtask/src/lean_tier.rs"
+      - "crates/xtask/src/lean_axiom_audit/**"
       - "ci/scope/econ-lean.paths"
       - "crates/ci-scope/**"
       - "scripts/check-lean-external-state.py"

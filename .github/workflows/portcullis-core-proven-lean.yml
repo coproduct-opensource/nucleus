@@ -37,6 +37,15 @@ on:
       - "crates/xtask/src/lean_replay/**"
       - "crates/xtask/src/lean_axiom_audit/**"
       - "crates/xtask/src/lean_tier.rs"
+      - "crates/xtask/src/main.rs"
+      - "crates/xtask/Cargo.toml"
+      - "crates/nucleus-yaml/**"
+      - ".cargo/config.toml"
+      - "rust-toolchain.toml"
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "ci/scope/portcullis-core-proven-lean.paths"
+      - "crates/ci-scope/**"
       - "crates/xtask/src/lean_action_builds.rs"
   # UNFILTERED, on purpose: `lake build + sorry-ban (proven tier)` is a required context
   # (2026-11-29), and a required context needs exactly one producer on every pull request.

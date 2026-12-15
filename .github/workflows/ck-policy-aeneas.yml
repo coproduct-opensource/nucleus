@@ -24,6 +24,10 @@ on:
   push:
     branches: ["main"]
     paths:
+      - "crates/xtask/src/main.rs"
+      - "crates/xtask/Cargo.toml"
+      - "crates/nucleus-yaml/**"
+      - "crates/xtask/src/lean_axiom_audit/**"
       - "crates/ck-policy/**"
       - "crates/ck-types/**"
       - "scripts/check-lean-external-state.py"

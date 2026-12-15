@@ -35,6 +35,10 @@ on:
   push:
     branches: ["main"]
     paths:
+      - "Cargo.toml"
+      - "Cargo.lock"
+      - "rust-toolchain.toml"
+      - ".cargo/**"
       # C8 "re-checked on every change": the proof's production domain is the
       # whole nucleus-ifc-kernel crate (the extracted mirror AND the production
       # types it is parity-bound to — IFCLabel/SinkClass/ConfLevel/... in

@@ -7,3 +7,7 @@ ci/scope/aeneas-ifc-scoped.paths
 crates/ci-scope/**
 crates/nucleus-ifc-kernel/**
 crates/portcullis-core/lean/**
+Cargo.toml
+Cargo.lock
+rust-toolchain.toml
+.cargo/**

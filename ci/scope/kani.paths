@@ -14,3 +14,6 @@ Cargo.toml
 Cargo.lock
 rust-toolchain.toml
 .cargo/**
+crates/xtask/src/main.rs
+crates/xtask/Cargo.toml
+crates/nucleus-yaml/**

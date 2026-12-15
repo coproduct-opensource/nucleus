@@ -12,3 +12,10 @@ crates/xtask/src/lean_tier.rs
 scripts/check-lean-external-state.py
 scripts/gen-golden-lean.sh
 scripts/lean-axiom-audit.sh
+Cargo.toml
+Cargo.lock
+rust-toolchain.toml
+.cargo/**
+crates/xtask/src/main.rs
+crates/xtask/Cargo.toml
+crates/nucleus-yaml/**
