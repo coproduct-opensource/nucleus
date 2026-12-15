@@ -67,13 +67,31 @@ const MANIFEST_MAGIC: &[u8; 8] = b"OLOGMAN1";
 /// so resident memory is a function of the index, not of the data.
 const BLOCK: usize = 64;
 
+fn wire_len(len: usize) -> Result<u32> {
+    u32::try_from(len).map_err(|_| StoreError::Refused("length exceeds wire format".into()))
+}
+
+fn value_len(len: usize) -> Result<u32> {
+    match wire_len(len)? {
+        u32::MAX => Err(StoreError::Refused("value length reserved for tombstone".into())),
+        n => Ok(n),
+    }
+}
+
+fn file_size(n: u64) -> Result<usize> {
+    usize::try_from(n)
+        .ok()
+        .filter(|&size| size <= isize::MAX as usize)
+        .ok_or_else(|| StoreError::Corrupt("segment too large for address space".into()))
+}
+
 // ── CRC32 (IEEE), table-less ────────────────────────────────────────────────────────
 // Forty lines rather than a dependency, in a crate whose whole point is not depending on
 // a storage engine.
 fn crc32(data: &[u8]) -> u32 {
     let mut crc: u32 = 0xFFFF_FFFF;
     for &b in data {
-        crc ^= b as u32;
+        crc ^= u32::from(b);
         for _ in 0..8 {
             let mask = (crc & 1).wrapping_neg();
             crc = (crc >> 1) ^ (0xEDB8_8320 & mask);
@@ -151,14 +169,14 @@ impl Batch {
         &self.ops
     }
 
-    fn encode(&self) -> Vec<u8> {
-        let mut out = Vec::with_capacity(self.ops.len() * 32);
-        out.extend_from_slice(&u32le(self.ops.len() as u32));
+    fn encode(&self) -> Result<Vec<u8>> {
+        let mut out = Vec::new();
+        out.extend_from_slice(&u32le(wire_len(self.ops.len())?));
         for (k, v) in &self.ops {
-            out.extend_from_slice(&u32le(k.len() as u32));
+            out.extend_from_slice(&u32le(wire_len(k.len())?));
             match v {
                 Some(v) => {
-                    out.extend_from_slice(&u32le(v.len() as u32));
+                    out.extend_from_slice(&u32le(value_len(v.len())?));
                     out.extend_from_slice(k);
                     out.extend_from_slice(v);
                 }
@@ -170,7 +188,7 @@ impl Batch {
                 }
             }
         }
-        out
+        Ok(out)
     }
 
     fn decode(buf: &[u8]) -> Option<Vec<(Vec<u8>, Option<Vec<u8>>)>> {
@@ -208,24 +226,23 @@ struct Segment {
 impl Segment {
     fn open(path: &Path, id: u64) -> Result<Self> {
         let mut file = File::open(path)?;
-        let len = file.metadata()?.len();
+        let len = file_size(file.metadata()?.len())?;
         if len < 20 {
             return Err(StoreError::Corrupt(format!("{} is too short", path.display())));
         }
-        let mut tail = vec![0u8; len as usize];
+        let mut tail = vec![0u8; len];
         file.read_exact(&mut tail)?;
-        if &tail[len as usize - 8..] != SEG_MAGIC {
+        if &tail[len - 8..] != SEG_MAGIC {
             return Err(StoreError::Corrupt(format!(
                 "{} has no segment magic — it is not a finished segment",
                 path.display()
             )));
         }
-        let footer_at = rd_u64(&tail, len as usize - 16)
-            .ok_or_else(|| StoreError::Corrupt("footer pointer".into()))?
-            as usize;
-        let stored_crc = rd_u32(&tail, len as usize - 20)
+        let footer_at = file_size(rd_u64(&tail, len - 16)
+            .ok_or_else(|| StoreError::Corrupt("footer pointer".into()))?)?;
+        let stored_crc = rd_u32(&tail, len - 20)
             .ok_or_else(|| StoreError::Corrupt("footer crc".into()))?;
-        if footer_at > len as usize - 20 {
+        if footer_at > len - 20 {
             return Err(StoreError::Corrupt("footer pointer out of range".into()));
         }
         if crc32(&tail[..footer_at]) != stored_crc {
@@ -266,7 +283,10 @@ impl Segment {
             .map(|(_, o)| *o)
             .find(|o| *o > start)
             .unwrap_or(self.data_end);
-        let mut buf = vec![0u8; (end - start) as usize];
+        let size = end
+            .checked_sub(start)
+            .ok_or_else(|| StoreError::Corrupt("invalid block offsets".into()))?;
+        let mut buf = vec![0u8; file_size(size)?];
         #[cfg(unix)]
         self.file.read_exact_at(&mut buf, start)?;
         #[cfg(not(unix))]
@@ -363,17 +383,17 @@ impl Segment {
 }
 
 /// Encode a sorted run into segment bytes.
-fn encode_segment(entries: &[(Vec<u8>, Option<Vec<u8>>)]) -> Vec<u8> {
+fn encode_segment(entries: &[(Vec<u8>, Option<Vec<u8>>)]) -> Result<Vec<u8>> {
     let mut body = Vec::new();
     let mut index: Vec<(Vec<u8>, u64)> = Vec::new();
     for (i, (k, v)) in entries.iter().enumerate() {
         if i % BLOCK == 0 {
             index.push((k.clone(), body.len() as u64));
         }
-        body.extend_from_slice(&u32le(k.len() as u32));
+        body.extend_from_slice(&u32le(wire_len(k.len())?));
         match v {
             Some(v) => {
-                body.extend_from_slice(&u32le(v.len() as u32));
+                body.extend_from_slice(&u32le(value_len(v.len())?));
                 body.extend_from_slice(k);
                 body.extend_from_slice(v);
             }
@@ -385,16 +405,16 @@ fn encode_segment(entries: &[(Vec<u8>, Option<Vec<u8>>)]) -> Vec<u8> {
     }
     let footer_at = body.len() as u64;
     let crc = crc32(&body);
-    body.extend_from_slice(&u32le(index.len() as u32));
+    body.extend_from_slice(&u32le(wire_len(index.len())?));
     for (k, off) in &index {
-        body.extend_from_slice(&u32le(k.len() as u32));
+        body.extend_from_slice(&u32le(wire_len(k.len())?));
         body.extend_from_slice(k);
         body.extend_from_slice(&u64le(*off));
     }
     body.extend_from_slice(&u32le(crc));
     body.extend_from_slice(&u64le(footer_at));
     body.extend_from_slice(SEG_MAGIC);
-    body
+    Ok(body)
 }
 
 /// Helpers the crash tests need to forge on-disk state. Not part of the store's contract.
@@ -402,7 +422,7 @@ pub mod testing {
     /// Build well-formed segment bytes, so a test can plant a segment the manifest does
     /// not name and prove it is ignored.
     pub fn encode_segment(entries: &[(Vec<u8>, Option<Vec<u8>>)]) -> Vec<u8> {
-        super::encode_segment(entries)
+        super::encode_segment(entries).expect("valid test segment")
     }
 }
 
@@ -522,7 +542,7 @@ impl Store {
 
     fn write_manifest(&self) -> Result<()> {
         let mut body = Vec::new();
-        body.extend_from_slice(&u32le(self.segments.len() as u32));
+        body.extend_from_slice(&u32le(wire_len(self.segments.len())?));
         for s in &self.segments {
             body.extend_from_slice(&u64le(s.id));
         }
@@ -590,9 +610,9 @@ impl Store {
         if let Some(hook) = self.hook.as_mut() {
             hook.before_commit(&mut batch).map_err(StoreError::Refused)?;
         }
-        let payload = batch.encode();
+        let payload = batch.encode()?;
         let mut rec = Vec::with_capacity(payload.len() + 8);
-        rec.extend_from_slice(&u32le(payload.len() as u32));
+        rec.extend_from_slice(&u32le(wire_len(payload.len())?));
         rec.extend_from_slice(&u32le(crc32(&payload)));
         rec.extend_from_slice(&payload);
         let written = self.log.metadata().map(|m| m.len()).and_then(|before| {
@@ -634,7 +654,7 @@ impl Store {
             self.mem.iter().map(|(k, v)| (k.clone(), v.clone())).collect();
         let id = self.next_id;
         let name = format!("{id:010}.seg");
-        write_atomic(&self.dir, &name, &encode_segment(&entries))?;
+        write_atomic(&self.dir, &name, &encode_segment(&entries)?)?;
 
         let seg = Segment::open(&self.dir.join(&name), id)?;
         self.segments.push(seg);
@@ -724,5 +744,19 @@ impl Store {
 
     pub fn is_empty(&self) -> bool {
         self.len() == 0
+    }
+}
+
+#[cfg(test)]
+mod length_tests {
+    use super::*;
+
+    #[test]
+    fn reject_reserved_value_and_unrepresentable_lengths() {
+        assert_eq!(value_len(u32::MAX as usize - 1).unwrap(), u32::MAX - 1);
+        assert!(value_len(u32::MAX as usize).is_err());
+        assert!(file_size(u64::MAX).is_err());
+        #[cfg(target_pointer_width = "64")]
+        assert!(wire_len(u32::MAX as usize + 1).is_err());
     }
 }
