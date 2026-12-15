@@ -265,6 +265,28 @@ theorem same_class_same_knowledge (f : Channel Secret Output)
 def allowedKnowledge (f : Channel Secret Output) : Knowledge Secret :=
   { p | ∀ s₁ s₂, obsEquiv f s₁ s₂ → (p s₁ ↔ p s₂) }
 
+/-- Combining predicates that cannot distinguish secrets with equal observations
+    preserves that property. These are the pointwise Heyting operations on
+    predicates, distinct from set operations on collections of predicates. -/
+theorem allowedKnowledge_is_heyting_subalgebra {Secret Output : Type}
+    (f : Channel Secret Output) :
+    ((fun _ : Secret => True) ∈ allowedKnowledge f) ∧
+    ((fun _ : Secret => False) ∈ allowedKnowledge f) ∧
+    (∀ p q, p ∈ allowedKnowledge f → q ∈ allowedKnowledge f →
+      (fun s => p s ∧ q s) ∈ allowedKnowledge f) ∧
+    (∀ p q, p ∈ allowedKnowledge f → q ∈ allowedKnowledge f →
+      (fun s => p s ∨ q s) ∈ allowedKnowledge f) ∧
+    (∀ p q, p ∈ allowedKnowledge f → q ∈ allowedKnowledge f →
+      (fun s => p s → q s) ∈ allowedKnowledge f) ∧
+    (∀ p, p ∈ allowedKnowledge f →
+      (fun s => ¬p s) ∈ allowedKnowledge f) :=
+  ⟨fun _ _ _ => Iff.rfl,
+   fun _ _ _ => Iff.rfl,
+   fun _ _ hp hq a b h => and_congr (hp a b h) (hq a b h),
+   fun _ _ hp hq a b h => or_congr (hp a b h) (hq a b h),
+   fun _ _ hp hq a b h => imp_congr (hp a b h) (hq a b h),
+   fun _ hp a b h => not_congr (hp a b h)⟩
+
 /-- **SOUNDNESS THEOREM (Part 1):**
     Every learnable proposition is in the allowed knowledge.
 
@@ -1552,6 +1574,27 @@ theorem sEquiv_equiv (S : Set (Proposition Secret)) : Equivalence (sEquiv S) whe
   refl _ _ _ := Iff.rfl
   symm h p hp := (h p hp).symm
   trans h₁ h₂ p hp := (h₁ p hp).trans (h₂ p hp)
+
+/-- Refinement preserves distinctions between allowed predicates. -/
+theorem restrictAllowed_injective {E₁ E₂ : ObsLevel Secret} (h : E₁ ≤ E₂) :
+    Function.Injective (restrictAllowed h) :=
+  fun _ _ heq => Subtype.ext (congrArg (fun x : AllowedType E₂ => x.val) heq)
+
+/-- The coarsest observation that distinguishes everything in S. -/
+def predicateObs (S : Set (Proposition Secret)) : ObsLevel Secret :=
+  ⟨sEquiv S, sEquiv_equiv S⟩
+
+/-- An observation refines the one induced by S exactly when it allows all of S. -/
+theorem predicateObs_gc :
+    GaloisConnection (predicateObs (Secret := Secret)) allowedAt :=
+  fun _ _ => ⟨fun h _ hp a b hab => h a b hab _ hp,
+              fun h a b hab _ hp => h hp a b hab⟩
+
+/-- A channel may identify two secrets only if every allowed predicate agrees on them. -/
+theorem channel_refines_sEquiv (f : Channel Secret Output)
+    (S : Set (Proposition Secret)) (hS : S ⊆ allowedKnowledge f) :
+    ∀ a b, obsEquiv f a b → sEquiv S a b :=
+  (predicateObs_gc S (channelObs f)).mpr hS
 
 theorem achievability_lemma [DecidableEq Output]
     (f : Channel Secret Output) (S : Set (Proposition Secret))

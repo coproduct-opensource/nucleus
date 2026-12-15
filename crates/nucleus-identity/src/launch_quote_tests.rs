@@ -196,12 +196,9 @@ async fn a_quote_over_a_different_spki_is_refused() {
 
     VerifiedLaunch::verify(&swapped, ca.trust_bundle())
         .expect("the CA signed it: the CA-only root cannot see the swap");
-    let err = with_policy(|p| VerifiedLaunch::verify_tpm(&swapped, ca.trust_bundle(), QUOTE, p))
-        .expect_err("a quote over another key does not root this leaf");
-    assert!(
-        err.to_string()
-            .contains("not taken over this leaf's key and measurement"),
-        "{err}"
+    crate::assert_refused(
+        with_policy(|p| VerifiedLaunch::verify_tpm(&swapped, ca.trust_bundle(), QUOTE, p)),
+        "not taken over this leaf's key and measurement",
     );
 }
 
@@ -217,13 +214,9 @@ async fn one_byte_of_measurement_drift_is_refused() {
     }
     for drifted in drifts {
         let leaf = leaf(&ca, LEAF_KEY, &drifted, Some(&fixture_digest())).await;
-        let err = with_policy(|p| VerifiedLaunch::verify_tpm(&leaf, ca.trust_bundle(), QUOTE, p))
-            .expect_err("a drifted measurement is not the launch the TPM quoted");
-        assert!(
-            err.to_string()
-                .contains("not taken over this leaf's key and measurement"),
-            "{}: {err}",
-            drifted.to_hex_summary()
+        crate::assert_refused(
+            with_policy(|p| VerifiedLaunch::verify_tpm(&leaf, ca.trust_bundle(), QUOTE, p)),
+            "not taken over this leaf's key and measurement",
         );
     }
 }
@@ -236,18 +229,19 @@ async fn a_document_other_than_the_one_the_leaf_names_is_refused() {
     let mut other = fixture_digest();
     other[0] ^= 0x01;
     let names_other = leaf(&ca, LEAF_KEY, &measured(), Some(&other)).await;
-    let err =
-        with_policy(|p| VerifiedLaunch::verify_tpm(&names_other, ca.trust_bundle(), QUOTE, p))
-            .expect_err("the leaf names another document");
-    assert!(err.to_string().contains("but the leaf names"), "{err}");
+    crate::assert_refused(
+        with_policy(|p| VerifiedLaunch::verify_tpm(&names_other, ca.trust_bundle(), QUOTE, p)),
+        "but the leaf names",
+    );
 
     let real = leaf(&ca, LEAF_KEY, &measured(), Some(&fixture_digest())).await;
     let mut altered = QUOTE.to_vec();
     let at = altered.iter().position(|b| *b == b'{').unwrap();
     altered.insert(at + 1, b' ');
-    let err = with_policy(|p| VerifiedLaunch::verify_tpm(&real, ca.trust_bundle(), &altered, p))
-        .expect_err("a document that is not the named one");
-    assert!(err.to_string().contains("but the leaf names"), "{err}");
+    crate::assert_refused(
+        with_policy(|p| VerifiedLaunch::verify_tpm(&real, ca.trust_bundle(), &altered, p)),
+        "but the leaf names",
+    );
 }
 
 /// A leaf that names no quote has no TPM root, whatever document is offered.
@@ -255,9 +249,10 @@ async fn a_document_other_than_the_one_the_leaf_names_is_refused() {
 async fn a_leaf_naming_no_quote_has_no_tpm_root() {
     let ca = SelfSignedCa::new("test.local").unwrap();
     let unquoted = leaf(&ca, LEAF_KEY, &measured(), None).await;
-    let err = with_policy(|p| VerifiedLaunch::verify_tpm(&unquoted, ca.trust_bundle(), QUOTE, p))
-        .expect_err("no launch quote is named");
-    assert!(err.to_string().contains("names no launch quote"), "{err}");
+    crate::assert_refused(
+        with_policy(|p| VerifiedLaunch::verify_tpm(&unquoted, ca.trust_bundle(), QUOTE, p)),
+        "names no launch quote",
+    );
 }
 
 /// Only `Attested` roots a launch: the same quote with its AK unpinned
@@ -274,35 +269,37 @@ async fn a_quote_that_does_not_appraise_attested_roots_nothing() {
         operator_pins: Vec::new(),
         software_tpm_pins: Vec::new(),
     };
-    let err = VerifiedLaunch::verify_tpm(
-        &leaf,
-        ca.trust_bundle(),
-        QUOTE,
-        &LaunchQuotePolicy {
-            expected_binding: &b,
-            reference: &r,
-            anchors: &unpinned,
-            now: NOW,
-        },
-    )
-    .expect_err("an unanchored AK");
-    assert!(err.to_string().contains("`unattested`"), "{err}");
+    crate::assert_refused(
+        VerifiedLaunch::verify_tpm(
+            &leaf,
+            ca.trust_bundle(),
+            QUOTE,
+            &LaunchQuotePolicy {
+                expected_binding: &b,
+                reference: &r,
+                anchors: &unpinned,
+                now: NOW,
+            },
+        ),
+        "`unattested`",
+    );
 
     let diverges = reference([(0u8, "ff".repeat(32))].into_iter().collect());
     let a = pinned();
-    let err = VerifiedLaunch::verify_tpm(
-        &leaf,
-        ca.trust_bundle(),
-        QUOTE,
-        &LaunchQuotePolicy {
-            expected_binding: &b,
-            reference: &diverges,
-            anchors: &a,
-            now: NOW,
-        },
-    )
-    .expect_err("a boot the reference does not allow");
-    assert!(err.to_string().contains("`contested`"), "{err}");
+    crate::assert_refused(
+        VerifiedLaunch::verify_tpm(
+            &leaf,
+            ca.trust_bundle(),
+            QUOTE,
+            &LaunchQuotePolicy {
+                expected_binding: &b,
+                reference: &diverges,
+                anchors: &a,
+                now: NOW,
+            },
+        ),
+        "`contested`",
+    );
 }
 
 /// The quote speaks for the node's keys: a relying party expecting another
@@ -317,19 +314,20 @@ async fn a_quote_bound_to_another_executor_key_is_refused() {
     };
     let r = reference(Default::default());
     let a = pinned();
-    let err = VerifiedLaunch::verify_tpm(
-        &leaf,
-        ca.trust_bundle(),
-        QUOTE,
-        &LaunchQuotePolicy {
-            expected_binding: &other,
-            reference: &r,
-            anchors: &a,
-            now: NOW,
-        },
-    )
-    .expect_err("another node's executor key");
-    assert!(err.to_string().contains("refused"), "{err}");
+    crate::assert_refused(
+        VerifiedLaunch::verify_tpm(
+            &leaf,
+            ca.trust_bundle(),
+            QUOTE,
+            &LaunchQuotePolicy {
+                expected_binding: &other,
+                reference: &r,
+                anchors: &a,
+                now: NOW,
+            },
+        ),
+        "refused",
+    );
 }
 
 /// A `.1.7` value nobody can read is refused, never read as absent (A-2).
@@ -416,9 +414,8 @@ async fn the_secret_manager_quotes_the_key_each_leaf_carries() {
         profile: crate::SvidProfile::Standard,
     };
     let other = Identity::for_pod("test.local", "unquotable");
-    let err = manager
-        .issue_for_launch(&other, failing)
-        .await
-        .expect_err("no quote, no certificate");
-    assert!(err.to_string().contains("the TPM is unavailable"), "{err}");
+    crate::assert_refused(
+        manager.issue_for_launch(&other, failing).await,
+        "the TPM is unavailable",
+    );
 }

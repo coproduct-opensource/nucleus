@@ -122,7 +122,7 @@ fn test_three_hop_chain() {
         .unwrap();
 
     // Coder → TestRunner
-    let (cert, _test_key) = cert
+    let (cert, holder_key) = cert
         .delegate(
             &PermissionLattice::read_only(),
             "spiffe://test/agent/test-007".into(),
@@ -133,6 +133,25 @@ fn test_three_hop_chain() {
         .unwrap();
 
     assert_eq!(cert.chain_depth(), 3);
+
+    // A round trip can hide a shared mistake in the issuer and verifier.
+    // Reconstruct every link and the holder message independently.
+    let signed_hash = |payload: &[u8], signature: &[u8]| {
+        let mut digest = ring::digest::Context::new(&ring::digest::SHA256);
+        digest.update(payload);
+        digest.update(signature);
+        digest.finish()
+    };
+    let root = cert.authority();
+    let mut hash = signed_hash(&root.signing_payload(), &root.signature);
+    for block in cert.delegation_blocks() {
+        assert_eq!(block.prev_block_hash, hash.as_ref());
+        hash = signed_hash(&block.signing_payload(), &block.signature);
+    }
+    let message = [b"lattice-cert-pop-v1:".as_slice(), hash.as_ref()].concat();
+    ring::signature::UnparsedPublicKey::new(&ring::signature::ED25519, holder_key.public_key())
+        .verify(&message, &cert.final_signature)
+        .expect("holder signature must bind the last signed delegation");
 
     let verified = verify_certificate(&cert, &root_pub, Utc::now(), 10).unwrap();
     assert_eq!(verified.chain_depth, 3);
@@ -244,6 +263,7 @@ fn test_expired_authority_rejected() {
         &rng,
     );
 
+    verify_certificate(&cert, &root_pub, not_after, 10).unwrap();
     let result = verify_certificate(&cert, &root_pub, Utc::now(), 10);
     assert!(matches!(
         result,
@@ -854,7 +874,7 @@ fn test_delegate_rejects_scope_widening() {
             &PermissionLattice::permissive(),
             "agent-1".into(),
             not_after,
-            narrow_scope,
+            narrow_scope.clone(),
             &holder_key,
             &rng,
         )
@@ -869,7 +889,7 @@ fn test_delegate_rejects_scope_widening() {
         &PermissionLattice::permissive(),
         "agent-2".into(),
         not_after,
-        wider_scope,
+        wider_scope.clone(),
         &delegatee_key,
         &rng,
     );
@@ -878,6 +898,45 @@ fn test_delegate_rejects_scope_widening() {
         result,
         Err(CertificateDelegationError::SinkScopeExceedsParent)
     ));
+    let refusal = result.as_ref().expect_err("wider scope").to_string();
+    assert!(refusal.contains("scope") && refusal.contains("parent"));
+
+    // A verifier cannot assume an issuer used the checked builder.
+    let expires = not_after - Duration::hours(1);
+    let (mut chain, leaf) = cert
+        .delegate_with_scope(
+            &PermissionLattice::permissive(),
+            "agent-2".into(),
+            expires,
+            narrow_scope,
+            &delegatee_key,
+            &rng,
+        )
+        .unwrap();
+    let public = root_key.public_key().as_ref();
+    let verified = verify_certificate(&chain, public, expires, 2).unwrap();
+    let trace = format!("{verified:?}");
+    assert!(trace.contains("agent-2") && trace.contains("chain_depth: 2"));
+    assert!(matches!(
+        verify_certificate(&chain, public, expires + Duration::seconds(1), 2),
+        Err(CertificateError::Expired { block_index: 2 })
+    ));
+
+    // Keep the hash link, issuer signature and possession proof valid.
+    let last = &mut chain.blocks[1];
+    last.sink_scope = wider_scope;
+    last.signature = delegatee_key
+        .sign(&last.signing_payload())
+        .as_ref()
+        .to_vec();
+    let pop = LatticeCertificate::pop_payload_for_block_hash(&last.block_hash());
+    chain.final_signature = leaf.sign(&pop).as_ref().to_vec();
+    let error = verify_certificate(&chain, public, expires, 2).unwrap_err();
+    assert!(matches!(
+        error,
+        CertificateError::SinkScopeViolation { block_index: 2 }
+    ));
+    assert!(error.to_string().contains("scope widening") && error.to_string().contains("block 2"));
 }
 
 // ── mint_child (#2432) ───────────────────────────────────────────────
@@ -942,6 +1001,9 @@ fn mint_child_rejects_budget_exceeding_parent() {
         &rng,
     );
 
+    let refusal = result.as_ref().expect_err("over-budget child").to_string();
+    assert!(refusal.contains("lattice") && refusal.contains("budget"));
+    assert!(refusal.contains("1000") && refusal.contains("available $1"));
     assert!(
         matches!(
             result,
@@ -1059,8 +1121,8 @@ fn mint_child_rejects_depth_exceeded() {
         matches!(
             result,
             Err(CertificateMintChildError::Chain(
-                CertificateDelegationError::ChainTooDeep { .. }
-            ))
+                CertificateDelegationError::ChainTooDeep { depth, max }
+            )) if depth == DEFAULT_MAX_CHAIN_DEPTH + 1 && max == DEFAULT_MAX_CHAIN_DEPTH
         ),
         "expected ChainTooDeep, got {result:?}"
     );
