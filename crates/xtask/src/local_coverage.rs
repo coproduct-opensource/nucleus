@@ -88,13 +88,17 @@ fn pin(text: &str, key: &str) -> Option<usize> {
         .ok()
 }
 
-/// The shell gates the probe table names, as `<gate>` (no `.sh`). Read from the table itself:
+/// Shell stems and exact unflagged xtask commands from the probe table:
 /// a parse of the harness's source would be a second decider for the same fact (ADR 0007 G-1).
 fn probed() -> BTreeSet<String> {
-    crate::gates_can_fail::table::probed_shell_gates()
+    use crate::gates_can_fail::table::{Family, probes};
+    probes()
         .into_iter()
-        .filter_map(|g| g.strip_suffix(".sh"))
-        .map(str::to_string)
+        .filter_map(|p| match p.family {
+            Family::Script { gate, .. } => gate.strip_suffix(".sh").map(str::to_owned),
+            Family::Xtask { sub } => Some(format!("xtask {sub}")),
+            Family::XtaskFlagged { .. } | Family::XtaskGenerated { .. } => None,
+        })
         .collect()
 }
 
@@ -356,6 +360,7 @@ mod tests {
     #[test]
     fn the_probe_table_names_its_gates_without_the_suffix() {
         let got = probed();
+        assert!(got.contains("xtask kani-coverage"));
         assert!(got.contains("check-kani-divergence"), "{got:?}");
         assert!(got.contains("check-line-ratchet"), "{got:?}");
         assert!(!got.iter().any(|g| g.ends_with(".sh")), "{got:?}");

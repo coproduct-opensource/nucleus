@@ -1,0 +1,16 @@
+crates/portcullis/src/**
+crates/ck-*/**
+crates/nucleus-ifc-kernel/src/**
+crates/portcullis-core/**
+crates/nucleus-econ-kernels/**
+scripts/kani-bounded.sh
+.kani-minimum-proofs
+.github/workflows/kani-nightly.yml
+ci/scope/kani.paths
+crates/ci-scope/**
+crates/xtask/src/kani_coverage.rs
+crates/xtask/src/kani_coverage/**
+Cargo.toml
+Cargo.lock
+rust-toolchain.toml
+.cargo/**

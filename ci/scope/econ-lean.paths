@@ -1,0 +1,14 @@
+.github/workflows/econ-lean-noop.yml
+.github/workflows/econ-lean.yml
+ci/scope/econ-lean.paths
+crates/ci-scope/**
+crates/nucleus-econ-kernels/**
+crates/nucleus-econ-kernels/lean/**
+crates/nucleus-econ-kernels/tests/golden/**
+crates/xtask/src/lean_action_builds.rs
+crates/xtask/src/lean_axiom_audit/**
+crates/xtask/src/lean_replay/**
+crates/xtask/src/lean_tier.rs
+scripts/check-lean-external-state.py
+scripts/gen-golden-lean.sh
+scripts/lean-axiom-audit.sh

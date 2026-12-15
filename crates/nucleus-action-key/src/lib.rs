@@ -47,10 +47,10 @@
 //!
 //! # The refusal
 //!
-//! A job with no `paths:` filter reads *everything*, and a key over everything
-//! is a key that never hits. [`Refusal::Unfiltered`] says so by name rather
-//! than inventing a filter, because an invented filter is a receipt that lies.
-//! Naming them is the audit; guessing at them is the defect.
+//! A job can declare inputs with a `paths:` filter or its actual
+//! `ci-scope` step. A runtime scope must include the workflow, the scope
+//! manifest and the checked-in scope runner. [`Refusal::Unfiltered`]
+//! leaves jobs without a recognized declaration unkeyed.
 //!
 //! # The assertion this does not take
 //!
@@ -132,7 +132,7 @@ pub struct Inputs {
 /// a safe default that a program could pick.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Refusal {
-    /// The job declares no `paths:` filter, so its read-set is the whole tree.
+    /// The job declares neither a path filter nor a receipt scope.
     Unfiltered { context: String, workflow: String },
     /// No job in any workflow produces this context.
     NoProducer { context: String },
@@ -180,8 +180,8 @@ impl std::fmt::Display for Refusal {
         match self {
             Refusal::Unfiltered { context, workflow } => write!(
                 f,
-                "{context}: {workflow} declares no `paths:` filter, so its read-set is the whole \
-                 tree and a key over it would never hit. Declare what the job reads."
+                "{context}: {workflow} declares neither a path filter nor a receipt scope. \
+                 Declare what the job reads."
             ),
             Refusal::NoProducer { context } => {
                 write!(f, "{context}: no job produces this context")

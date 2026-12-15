@@ -1,6 +1,8 @@
 //! Static Kani scheduling inventory. This does not claim proof success or
 //! compiler reachability; those still require Kani's per-harness results.
 
+mod census;
+pub use census::Census;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 

@@ -1,49 +1,43 @@
 name: Dependency Hygiene Gates
 
-# Closes gap G1 (chariot punch-list): two SAFE, non-breaking dependency gates.
-#
-#  1. Version-duplication ceiling — caps the number of distinct versions of
-#     security-critical crates (ed25519-dalek, sha2) at a documented baseline so
-#     NEW drift fails CI. A ratchet, not a single-version claim: the dalek 2→3
-#     unification is deliberately HELD for a separate tested pass. Lowering a
-#     ceiling (paying down the debt) is itself enforced — a crate that drops
-#     below its ceiling fails until the ceiling is tightened.
-#
-#  2. WASM closure — asserts the recompute SDK's (nucleus-verifier-wasm) wasm32
-#     dependency closure contains no native-only crate (`ring`), which would
-#     break the in-browser recompute that is the whole point of the SDK.
-#
-# Both run today GREEN (see scripts); they exist to catch regressions.
-
 on:
   push:
     branches: ["main"]
     paths:
+      - "**/Cargo.toml"
       - "Cargo.lock"
-      - "Cargo.toml"
-      - "crates/**/Cargo.toml"
-      - "sdks/**/Cargo.toml"
-      - "scripts/check-dep-ceiling.sh"
-      - "scripts/check-wasm-closure.sh"
+      - "sdks/verifier-js/Cargo.lock"
+      - ".cargo/**"
+      - "rust-toolchain.toml"
       - ".github/workflows/dep-hygiene.yml"
+      - "ci/scope/dep-hygiene.paths"
+      - "ci/dependency-ceilings.toml"
+      - "ci/wasm-closure.toml"
+      - "crates/ci-scope/**"
+      - "crates/xtask/**"
+      - "crates/ci-fly-runner/**"
+      - "crates/ci-spec/**"
+      - "crates/ck-kernel/**"
+      - "crates/ck-policy/**"
+      - "crates/ck-types/**"
+      - "crates/nucleus-action-key/**"
+      - "crates/nucleus-ci-verdict/**"
+      - "crates/nucleus-cred-protocol/**"
+      - "crates/nucleus-ifc-kernel/**"
+      - "crates/nucleus-jsonl/**"
+      - "crates/nucleus-node-evidence/**"
+      - "crates/nucleus-oci-rootfs/**"
+      - "crates/nucleus-receipt/**"
+      - "crates/nucleus-spec/**"
+      - "crates/nucleus-yaml/**"
+      - "crates/portcullis/**"
+      - "crates/portcullis-core/**"
   pull_request:
-    paths:
-      - "Cargo.lock"
-      - "Cargo.toml"
-      - "crates/**/Cargo.toml"
-      - "sdks/**/Cargo.toml"
-      - "scripts/check-dep-ceiling.sh"
-      - "scripts/check-wasm-closure.sh"
-      - ".github/workflows/dep-hygiene.yml"
   merge_group:
   workflow_dispatch:
 
 concurrency:
-  # Supersede a PR's older in-flight runs; NEVER cancel anything else.
-  # cancel-in-progress is scoped to pull_request on purpose: cancelling a
-  # merge_group run would abort a queue entry mid-flight, and cancelling a
-  # push to main would drop the signal for a commit that already landed.
-  group: dep-hygiene-real-${{ github.head_ref || github.ref }}
+  group: dep-hygiene-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -56,19 +50,37 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
 
-      - name: Install Rust (with wasm32 target for the closure resolve)
+      # Only PRs can scope out. Every merge group resolves both locked graphs.
+      - name: Determine dependency scope
+        id: relevance
+        env:
+          SCOPE_PATHS: ci/scope/dep-hygiene.paths
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: cargo run -q --locked -p ci-scope
+
+      - name: Install Rust
+        if: github.event_name != 'pull_request' || steps.relevance.outputs.relevant != 'false'
         uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: stable
           targets: wasm32-unknown-unknown
 
       - uses: Swatinem/rust-cache@42dc69e1aa15d09112580998cf2ef0119e2e91ae # v2.9.1
+        if: github.event_name != 'pull_request' || steps.relevance.outputs.relevant != 'false'
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Version-duplication ceiling (ed25519-dalek, sha2)
-        run: bash scripts/check-dep-ceiling.sh
+        if: github.event_name != 'pull_request' || steps.relevance.outputs.relevant != 'false'
+        run: cargo run -q --locked -p xtask -- check-dep-ceiling
 
-      - name: WASM closure (no native-only crates in the recompute SDK)
-        run: bash scripts/check-wasm-closure.sh
+      - name: WASM closure (browser SDK)
+        if: github.event_name != 'pull_request' || steps.relevance.outputs.relevant != 'false'
+        run: cargo run -q --locked -p xtask -- check-wasm-closure

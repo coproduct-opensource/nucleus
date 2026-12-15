@@ -37,10 +37,6 @@ env:
     --file crates/portcullis/src/certificate.rs
     --file crates/portcullis/src/delegation.rs
     --file crates/portcullis/src/trust.rs
-  # The pinned cargo-mutants: the hosted-runner fallback installs it, and the
-  # decision refuses a plan or report made by any other version. The
-  # self-hosted image bakes the same version (docker/Dockerfile.runner).
-  CARGO_MUTANTS_VERSION: "27.1.0"
 
 jobs:
   # Detects which crates changed so the heavy coverage/mutation/proof jobs
@@ -274,6 +270,9 @@ jobs:
   # MUTANTS_PER_SHARD=60 is ~17 min of mutants, ~21 min a shard; the cap of 8
   # shards holds a full 607-mutant run at ~76 a shard.
   mutants-plan:
+    # Keep the tool pin in mutation cache keys only. CARGO_* enters the Rust cache hash.
+    env: &mutation-version
+      CARGO_MUTANTS_VERSION: "27.1.0"
     name: Mutation Testing plan
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -370,6 +369,7 @@ jobs:
           retention-days: 14
 
   mutants-shard:
+    env: *mutation-version
     name: Mutation Testing shard ${{ matrix.shard }}
     # Compile-class: cargo-mutants builds and tests portcullis once per mutant.
     # On the gate pool (0.5 CPU request, 2 CPU limit) it hit the 30-minute
@@ -450,6 +450,7 @@ jobs:
           retention-days: 14
 
   mutants:
+    env: *mutation-version
     name: Mutation Testing
     runs-on: ubuntu-24.04
     timeout-minutes: 20
@@ -517,18 +518,20 @@ jobs:
         run: echo "No crate or CI configuration changes in this diff."
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         if: ${{ needs.changed-crates.outputs.all == 'true' || needs.changed-crates.outputs.crates != '' }}
+      # CI-1 seeds this dependency cache on main. Keep its Cargo profile and
+      # rebuild the local checker from this checkout, even on a cache hit.
+      - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        if: ${{ needs.changed-crates.outputs.all == 'true' || needs.changed-crates.outputs.crates != '' }}
+        with:
+          cache-shared-key: ci-spec
+          cache-save-if: 'false'
+          cache-on-failure: false
       - name: Count Kani proofs
         if: ${{ needs.changed-crates.outputs.all == 'true' || needs.changed-crates.outputs.crates != '' }}
         id: kani-count
-        run: |
-          # One census, counted by scripts/check-kani-proof-count.sh (#2561): the
-          # inlined grep -rc on a DIRECTORY printed per-file lines, the arithmetic
-          # errored, PROOF_COUNT was never set, and the gate passed on "".
-          PROOF_COUNT=$(scripts/check-kani-proof-count.sh --count)
-          MINIMUM=$(tr -d '[:space:]' < .kani-minimum-proofs)
-          echo "count=$PROOF_COUNT" >> "$GITHUB_OUTPUT"
-          echo "minimum=$MINIMUM" >> "$GITHUB_OUTPUT"
-          scripts/check-kani-proof-count.sh --strict
+        env:
+          KANI_EMIT_COUNTS: "true"
+        run: cargo run -q --locked -p xtask -- kani-coverage
       - name: Count verification artifacts
         shell: bash
         if: ${{ needs.changed-crates.outputs.all == 'true' || needs.changed-crates.outputs.crates != '' }}
@@ -548,7 +551,7 @@ jobs:
 
           KANI="${{ steps.kani-count.outputs.count }}"
           KANI_MIN="${{ steps.kani-count.outputs.minimum }}"
-          if [ -n "$KANI" ] && [ "$KANI" -ge "$KANI_MIN" ]; then
+          if [ "${{ steps.kani-count.outcome }}" = success ] && [ -n "$KANI" ] && [ "$KANI" -eq "$KANI_MIN" ]; then
             echo "| Kani BMC harnesses | $KANI | $KANI_MIN | pass |" >> "$GITHUB_STEP_SUMMARY"
           else
             echo "| Kani BMC harnesses | ${KANI:-?} | ${KANI_MIN:-?} | FAIL |" >> "$GITHUB_STEP_SUMMARY"
