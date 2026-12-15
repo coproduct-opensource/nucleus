@@ -511,11 +511,10 @@ impl CapabilityLattice {
         // Extension leq check — excluded from Kani (BTreeMap intractable for BMC)
         #[cfg(not(kani))]
         {
-            if !self.extensions.is_empty() || !other.extensions.is_empty() {
-                for key in self.extensions.keys().chain(other.extensions.keys()) {
-                    if self.extension_level(key) > other.extension_level(key) {
-                        return false;
-                    }
+            // Right-only keys always satisfy Never <= other.
+            for (key, &level) in &self.extensions {
+                if level > other.extension_level(key) {
+                    return false;
                 }
             }
         }
@@ -572,6 +571,24 @@ impl CapabilityLattice {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn extension_display_preserves_the_operation_name() {
+        let op = ExtensionOperation::new("repository.publish");
+        assert_eq!(op.to_string(), "repository.publish");
+    }
+
+    #[test]
+    fn risk_meet_and_join_follow_the_declared_order() {
+        use StateRisk::{Low, Medium, Safe, Uninhabitable};
+        let levels = [Safe, Low, Medium, Uninhabitable];
+        for (i, a) in levels.iter().enumerate() {
+            for (j, b) in levels.iter().enumerate() {
+                assert_eq!(a.meet(b), levels[i.min(j)]);
+                assert_eq!(a.join(b), levels[i.max(j)]);
+            }
+        }
+    }
 
     #[test]
     fn test_capability_level_ordering() {

@@ -374,6 +374,12 @@ mod tests {
         assert_eq!(seqs, (0..64).collect::<Vec<u64>>());
     }
 
+    fn receipt_key() -> [u8; 32] {
+        ring::rand::generate(&ring::rand::SystemRandom::new())
+            .expect("generate test receipt key")
+            .expose()
+    }
+
     /// **The cross-session replay, refused.** A record legitimately signed for
     /// session A must not be accepted into session B's chain. Before the
     /// signature covered the destination, this succeeded: the body verified, and
@@ -385,7 +391,7 @@ mod tests {
     /// meaningful restriction on "whose chain it lands in".
     #[test]
     fn a_record_signed_for_one_session_is_refused_by_another() {
-        let secret = b"node-wide-receipt-secret";
+        let secret = &receipt_key();
         let body = r#"{"event":"decision"}"#;
 
         let sig_for_a = {
@@ -482,7 +488,8 @@ mod tests {
     #[tokio::test]
     async fn an_unsigned_record_is_refused_and_not_stored() {
         let dir = tempfile::tempdir().unwrap();
-        let (code, _) = accept(dir.path(), Some(b"k"), "s1", None, "{}", None).await;
+        let key = receipt_key();
+        let (code, _) = accept(dir.path(), Some(&key), "s1", None, "{}", None).await;
         assert_eq!(code, StatusCode::UNAUTHORIZED);
         assert!(
             !session_log_path(dir.path(), "s1").exists(),
@@ -496,11 +503,12 @@ mod tests {
     #[tokio::test]
     async fn a_wrongly_signed_record_is_refused() {
         let dir = tempfile::tempdir().unwrap();
+        let key = receipt_key();
         let (code, _) = accept(
             dir.path(),
-            Some(b"k"),
+            Some(&key),
             "s1",
-            Some(&sign(b"other", "s1", "{}")),
+            Some(&sign(&receipt_key(), "s1", "{}")),
             "{}",
             None,
         )
@@ -515,11 +523,12 @@ mod tests {
     async fn a_correctly_signed_record_is_stored() {
         let dir = tempfile::tempdir().unwrap();
         let body = "{\"seq\":1}";
+        let key = receipt_key();
         let (code, _) = accept(
             dir.path(),
-            Some(b"k"),
+            Some(&key),
             "s1",
-            Some(&sign(b"k", "s1", body)),
+            Some(&sign(&key, "s1", body)),
             body,
             None,
         )
@@ -555,11 +564,12 @@ mod tests {
     async fn a_traversing_session_id_writes_nothing() {
         let dir = tempfile::tempdir().unwrap();
         let body = "{}";
+        let key = receipt_key();
         let (code, _) = accept(
             dir.path(),
-            Some(b"k"),
+            Some(&key),
             "../escaped",
-            Some(&sign(b"k", "s1", body)),
+            Some(&sign(&key, "s1", body)),
             body,
             None,
         )
@@ -584,11 +594,12 @@ mod tests {
     async fn a_record_naming_the_issued_authority_is_stored() {
         let dir = tempfile::tempdir().unwrap();
         let body = bound_record(Some(&hex::encode(ISSUED)));
+        let key = receipt_key();
         let (code, _) = accept(
             dir.path(),
-            Some(b"k"),
+            Some(&key),
             "s1",
-            Some(&sign(b"k", "s1", &body)),
+            Some(&sign(&key, "s1", &body)),
             &body,
             Some(ISSUED),
         )
@@ -604,11 +615,12 @@ mod tests {
     async fn a_record_naming_another_authority_is_refused() {
         let dir = tempfile::tempdir().unwrap();
         let body = bound_record(Some(&hex::encode([8u8; 32])));
+        let key = receipt_key();
         let (code, reason) = accept(
             dir.path(),
-            Some(b"k"),
+            Some(&key),
             "s1",
-            Some(&sign(b"k", "s1", &body)),
+            Some(&sign(&key, "s1", &body)),
             &body,
             Some(ISSUED),
         )
@@ -623,11 +635,12 @@ mod tests {
     async fn a_record_naming_no_authority_is_refused_when_the_pod_holds_one() {
         let dir = tempfile::tempdir().unwrap();
         let body = bound_record(None);
+        let key = receipt_key();
         let (code, _) = accept(
             dir.path(),
-            Some(b"k"),
+            Some(&key),
             "s1",
-            Some(&sign(b"k", "s1", &body)),
+            Some(&sign(&key, "s1", &body)),
             &body,
             Some(ISSUED),
         )

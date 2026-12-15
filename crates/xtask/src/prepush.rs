@@ -23,6 +23,8 @@ use std::time::{Duration, Instant};
 
 use anyhow::Result;
 
+mod verifier_sdk;
+
 /// The pinned cargo-audit, matching `.github/workflows/audit.yml` and the Fly runner image.
 const AUDIT_INSTALL: &str =
     "cargo +stable install cargo-audit --version 0.22.0 --locked --no-default-features";
@@ -272,6 +274,13 @@ fn affected_tests(root: &Path) -> Verdict {
             ));
         }
     };
+    if scope.contains(&"--workspace") || scope.contains(&"nucleus-verifier-service") {
+        match verifier_sdk::reuse(root) {
+            Ok(true) => println!("prepush: reused pinned verifier SDK artifacts"),
+            Ok(false) => (),
+            Err(err) => eprintln!("prepush: could not reuse verifier SDK artifacts: {err}"),
+        }
+    }
     let mut probe = Command::new("cargo");
     probe.args(["nextest", "--version"]);
     let nextest_available = run_child(probe, root).is_ok_and(|output| output.status.success());

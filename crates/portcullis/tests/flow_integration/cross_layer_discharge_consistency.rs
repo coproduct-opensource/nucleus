@@ -16,7 +16,7 @@
 //! `nucleus-ifc-kernel` nor `portcullis-effects` (the PR acceptance's two
 //! crates) can see the upstream checker — the kernel is dependency-free and
 //! `portcullis-effects` does not depend on `portcullis`. So this guard runs
-//! under `cargo test -p portcullis --test cross_layer_discharge_consistency`,
+//! under `cargo test -p portcullis --test flow_integration -- cross_layer_discharge_consistency::`,
 //! outside the two-crate acceptance set (reported).
 //!
 //! ## Scenario shape (isolating the two lifted obligations)

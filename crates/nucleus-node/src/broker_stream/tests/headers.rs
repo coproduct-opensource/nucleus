@@ -83,8 +83,8 @@ fn pod(base: &str, fixed: &[(&str, &str)], policy: PermissionLattice) -> Pod {
 
 /// A call whose guest proposes its own version, a secret name and an
 /// allowed header.
-fn proposing(nonce: &str) -> StreamRequest {
-    let mut req = open("model-api", nonce);
+fn proposing() -> StreamRequest {
+    let mut req = open("model-api");
     req.headers = BTreeMap::from([
         ("accept".into(), "application/json".into()),
         ("x-api-version".into(), "1999-01-01".into()),
@@ -108,7 +108,7 @@ async fn a_fixed_header_reaches_the_upstream_and_a_guest_cannot_choose_it() {
         &[("x-api-version", VERSION)],
         PermissionLattice::permissive(),
     );
-    let heard = drive(&pod, &proposing("fixed"), b"{}").await;
+    let heard = drive(&pod, &proposing(), b"{}").await;
     assert!(heard.head.granted, "{:?}", heard.head);
     assert_eq!(heard.head.status, 200);
     let hits = hits.lock().unwrap().clone();
@@ -141,7 +141,7 @@ async fn without_the_fixed_header_the_upstream_refuses() {
     // Without a fixed version, the guest's proposal would be an ordinary
     // listed header; unlist it so the call carries no version at all.
     unfixed.upstreams = vec![entry(&base, &[]).with_request_headers(&["accept"])];
-    let heard = drive(&unfixed, &proposing("unfixed"), b"{}").await;
+    let heard = drive(&unfixed, &proposing(), b"{}").await;
     assert!(heard.head.granted, "{:?}", heard.head);
     assert_eq!(heard.head.status, 400);
     let hits = hits.lock().unwrap().clone();
@@ -161,7 +161,7 @@ async fn the_review_shows_the_fixed_header_and_never_the_credential() {
         portcullis::ConsentMode::RequiresApproval,
     );
     let pod = pod(&base, &[("x-api-version", VERSION)], gated);
-    let refused = drive(&pod, &proposing("ask"), b"{}").await;
+    let refused = drive(&pod, &proposing(), b"{}").await;
     assert!(refused.head.reason.starts_with("host approval required:"));
     assert!(hits.lock().unwrap().is_empty());
     let review = {

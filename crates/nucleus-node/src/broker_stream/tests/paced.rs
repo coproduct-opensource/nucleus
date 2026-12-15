@@ -15,7 +15,7 @@ async fn ordinary_http_upload_spans_rate_windows_with_identical_payload() {
         pod.dir.path().to_path_buf(),
         "paced-http".into(),
     );
-    let request = open("model-api", "paced-normal");
+    let request = open("model-api");
     let body = vec![b'x'; 250];
     let start = std::time::Instant::now();
     let heard = drive(&pod, &request, &body).await;
