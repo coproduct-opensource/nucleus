@@ -523,10 +523,11 @@ jobs:
           echo "minimum=$MINIMUM" >> "$GITHUB_OUTPUT"
           scripts/check-kani-proof-count.sh --strict
       - name: Count verification artifacts
+        shell: bash
         if: ${{ needs.changed-crates.outputs.all == 'true' || needs.changed-crates.outputs.crates != '' }}
         id: counts
         run: |
-          CONFORMANCE=$(grep -c 'proptest!' crates/portcullis/tests/lattice_conformance.rs)
+          CONFORMANCE=$(grep -h 'proptest!' crates/portcullis/tests/lattice_conformance.rs crates/portcullis/tests/lattice_conformance/*.rs | wc -l)
           echo "conformance=$CONFORMANCE" >> "$GITHUB_OUTPUT"
           echo "Conformance test suites: $CONFORMANCE"
       - name: Ratchet summary
