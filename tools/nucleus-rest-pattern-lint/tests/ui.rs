@@ -15,7 +15,7 @@
 // To enable: on Linux, run `cargo test --test ui -- --ignored`; the harness prints
 // `Actual stderr saved to <PATH>`; copy that over `ui/main.stderr` and drop the
 // `#[ignore]`. Until then the fixtures are exercised via `cargo dylint` directly,
-// and the ENFORCING check is `scripts/check-rest-pattern-dylint.sh --self-test`,
+// and the ENFORCING check is `cargo xtask dylint-gate rest-pattern --self-test`,
 // which perturbs the real delegation path rather than a fixture.
 #[test]
 #[ignore = "needs a Linux host (macOS SIP blocks the dylib load) and a generated ui/main.stderr baseline"]

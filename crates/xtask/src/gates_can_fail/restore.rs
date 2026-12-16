@@ -3,21 +3,21 @@ use std::path::PathBuf;
 
 /// A perturbed target, restored when this is dropped -- including on the way out of an early
 /// return. An interrupt is handled by `Harness::interrupted`, which restores explicitly.
-pub(super) struct Restore {
+pub(crate) struct Restore {
     path: PathBuf,
     original: Vec<u8>,
     active: bool,
 }
 
 impl Restore {
-    pub(super) fn new(path: PathBuf, original: Vec<u8>) -> Self {
+    pub(crate) fn new(path: PathBuf, original: Vec<u8>) -> Self {
         Self {
             path,
             original,
             active: true,
         }
     }
-    pub(super) fn restore(&mut self) -> std::io::Result<()> {
+    pub(crate) fn restore(&mut self) -> std::io::Result<()> {
         if self.active {
             fs::write(&self.path, &self.original)?;
             self.active = false;

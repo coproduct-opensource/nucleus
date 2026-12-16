@@ -86,7 +86,7 @@ impl Receipt {
     ///
     /// Each part is absorbed tag-separated and length-prefixed, so no two
     /// distinct receipts share a preimage by concatenation, and nothing goes
-    /// through `Debug` — `scripts/check-preimage-dylint.sh` gates that.
+    /// through `Debug` — `cargo xtask dylint-gate preimage` gates that.
     ///
     /// `signature` and `signer_pubkey` are deliberately NOT in it: a signature
     /// cannot cover itself.
