@@ -361,20 +361,23 @@ status = "proved"
 
 [[obligation]]
 function = "portcullis::kernel::Kernel::decide"
-kind = "missing"
-status = "allowlisted"
+kind = "parity"
+status = "proved"
+artifact = "crates/portcullis/tests/decision_parity.rs::direct_decision_precedence_and_consent"
 tracking = "#3310"
 
 [[obligation]]
 function = "portcullis::kernel::Kernel::decide_term"
-kind = "missing"
-status = "allowlisted"
+kind = "parity"
+status = "proved"
+artifact = "crates/portcullis/tests/decision_parity.rs::term_preflight_precedes_runtime_checks"
 tracking = "#3310"
 
 [[obligation]]
 function = "portcullis::kernel::Kernel::decide_term_with_flow"
-kind = "missing"
-status = "allowlisted"
+kind = "parity"
+status = "proved"
+artifact = "crates/portcullis/tests/decision_parity.rs::flow_refusal_precedes_preflight_and_preserves_consent"
 tracking = "#3310"
 
 [[obligation]]
@@ -492,8 +495,9 @@ artifact = "crates/nucleus-control-plane-server/src/auth.rs::small_order_key_is_
 
 [[obligation]]
 function = "nucleus_control_plane_server::routes::require_owner"
-kind = "missing"
-status = "allowlisted"
+kind = "parity"
+status = "proved"
+artifact = "crates/nucleus-control-plane-server/src/routes.rs::every_job_state_hides_non_owners"
 tracking = "#3317"
 
 [[obligation]]
