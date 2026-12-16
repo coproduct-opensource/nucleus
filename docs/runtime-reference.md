@@ -8,8 +8,12 @@ The [scorecard](adr/0007-make-the-defect-unwritable.md) shows the weakest
 defect family. Run `cargo xtask scorecard` to see every family.
 
 [Sealed mediation](../crates/xtask/src/mediate.rs) counts agent-reachable
-HTTP routes and MCP tools whose effects require spending an `Authority`
-issued by preflight. Run `cargo xtask mediation` to see the routes. A checked
+HTTP routes and MCP tools whose effects require spending a preflight
+`Authority` or a verified, operation-specific witness. For approval,
+declassification and escalation, the audit follows the verified value to
+the effect that consumes it by value.
+
+Run `cargo xtask mediation` to see the routes. A checked
 route asks for a decision but can still reach the effect without using that
 decision. An unchecked route has no such decision on the path. This measure
 covers wiring. Policy correctness and VM isolation need separate evidence.

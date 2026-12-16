@@ -62,7 +62,7 @@ They depend on the runtime observing and correctly labeling inputs.
 
 ## 5. Not yet
 
-- Some tool-proxy entry points still lack mandatory, type-enforced authorization.
+- The [mediation audit](docs/runtime-reference.md#reading-the-badges) checks how routes use authorization. It cannot prove every policy decision correct.
 - Command classification is heuristic. The runtime cannot track every byte a shell process reads.
 - The live runtime does not yet enforce every constitutional policy decision.
 - Composite post-quantum workload identities still need independent TLS interoperability testing and cryptographic review.
