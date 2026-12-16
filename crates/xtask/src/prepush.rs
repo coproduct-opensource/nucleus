@@ -104,6 +104,24 @@ fn first_cargo_error(stderr: &str) -> String {
     }
 }
 
+/// Hosted Clippy denies warnings. Reuse rustc diagnostics already emitted by
+/// the all-feature test build, including warnings replayed from Cargo's cache.
+/// Cargo notices, dependency paths and test output are outside this check.
+fn successful_test_build(stderr: &str) -> Verdict {
+    let lines = stderr.lines();
+    for (message, next) in lines.clone().zip(lines.skip(1)) {
+        let Some(location) = next.trim_start().strip_prefix("--> crates/") else {
+            continue;
+        };
+        if message.starts_with("warning: ") && location.contains(".rs:") {
+            return Verdict::Fail(format!(
+                "{message}\n--> crates/{location}\nCI runs Clippy with -D warnings"
+            ));
+        }
+    }
+    Verdict::Pass
+}
+
 fn combined(out: &Output) -> String {
     let mut s = String::from_utf8_lossy(&out.stdout).into_owned();
     s.push_str(&String::from_utf8_lossy(&out.stderr));
@@ -316,8 +334,9 @@ fn affected_tests(root: &Path) -> Verdict {
         "cargo test"
     };
     cmd.args(["--all-features", "--tests"]).args(scope);
+    cmd.env("CARGO_TERM_COLOR", "never");
     match run_child(cmd, root) {
-        Ok(o) if o.status.success() => Verdict::Pass,
+        Ok(o) if o.status.success() => successful_test_build(&String::from_utf8_lossy(&o.stderr)),
         Ok(o) => {
             let failures = String::from_utf8_lossy(&o.stdout)
                 .lines()
@@ -484,6 +503,19 @@ mod tests {
             Verdict::CouldNotRun(_)
         ));
         assert!(matches!(classify_audit(None, ""), Verdict::CouldNotRun(_)));
+    }
+
+    #[test]
+    fn passing_tests_still_report_workspace_compiler_warnings() {
+        let noise = "warning: unused config key\nwarning: dependency\n  --> /cache/dep/src/lib.rs:2:1\nwarning: build script\n  --> crates/tool/Cargo.toml:1:1";
+        assert_eq!(successful_test_build(noise), Verdict::Pass);
+        let diagnostic =
+            "warning: use of deprecated struct\n  --> crates/portcullis/src/guard_tests.rs:55:17";
+        let output = format!("{noise}\n{diagnostic}\nwarning: generated 1 warning\nFinished");
+        let Verdict::Fail(reason) = successful_test_build(&output) else {
+            panic!("workspace warning passed");
+        };
+        assert!(reason.contains("deprecated") && reason.contains("guard_tests.rs:55:17"));
     }
 
     #[test]
