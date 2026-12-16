@@ -1,0 +1,33 @@
+**/Cargo.toml
+Cargo.lock
+sdks/verifier-js/Cargo.lock
+.cargo/**
+rust-toolchain.toml
+.github/workflows/dep-hygiene.yml
+.github/workflows/dep-hygiene-noop.yml
+ci/scope/dep-hygiene.paths
+ci/dependency-ceilings.toml
+ci/wasm-closure.toml
+crates/ci-scope/**
+crates/xtask/**
+# Local normal and build dependencies of the xtask gate.
+crates/ci-fly-runner/**
+crates/ci-spec/**
+crates/ck-kernel/**
+crates/ck-policy/**
+crates/ck-types/**
+crates/nucleus-action-key/**
+crates/nucleus-ci-verdict/**
+crates/nucleus-cred-protocol/**
+crates/nucleus-ifc-kernel/**
+crates/nucleus-jsonl/**
+crates/nucleus-node-evidence/**
+crates/nucleus-oci-rootfs/**
+crates/nucleus-receipt/**
+crates/nucleus-spec/**
+crates/nucleus-yaml/**
+crates/portcullis/**
+crates/portcullis-core/**
+# A reintroduced legacy checker must trigger the replacement checks.
+scripts/check-dep-ceiling.sh
+scripts/check-wasm-closure.sh
