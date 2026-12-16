@@ -164,7 +164,7 @@ fn reconstruct(retry: bool) -> ResultOf<()> {
     for peer in [&client, &server] {
         assert_eq!(
             peer.negotiated_key_exchange_group().unwrap().name(),
-            rustls::NamedGroup::Unknown(0x11ed)
+            rustls::NamedGroup::from(0x11ed_u16)
         );
     }
     let mut offset = 0;
