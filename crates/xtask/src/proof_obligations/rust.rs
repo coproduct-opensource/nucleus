@@ -448,6 +448,7 @@ pub struct Body {
     pub kani: bool,
     /// Carries a `#[test]`-like attribute (`#[test]`, `#[tokio::test]`, …).
     pub test: bool,
+    pub may_ignore: bool,
 }
 
 /// How a body ends, as far as `kani::cover!` goes.
@@ -521,6 +522,22 @@ fn cover_of(block: &syn::Block) -> Cover {
     }
 }
 
+/// A registered test must not opt out on any platform. Inspect only the
+/// attributes after the cfg_attr predicate, including nested cfg_attr lists.
+fn may_ignore(meta: &syn::Meta) -> bool {
+    if !meta.path().is_ident("cfg_attr") {
+        return meta.path().is_ident("ignore");
+    }
+    let syn::Meta::List(list) = meta else {
+        return true;
+    };
+    let parse = syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated;
+    match list.parse_args_with(parse) {
+        Ok(args) => args.iter().skip(1).any(may_ignore),
+        Err(_) => true,
+    }
+}
+
 struct FindFn<'n> {
     name: &'n str,
     found: Vec<Body>,
@@ -544,6 +561,7 @@ impl FindFn<'_> {
             ends_with_cover: cover_of(block),
             kani,
             test: has_attr(attrs, "test"),
+            may_ignore: attrs.iter().any(|a| may_ignore(&a.meta)),
         });
     }
 }

@@ -337,7 +337,11 @@ enum Command {
     /// that the merge queue merges past anyway enforces nothing — it is a red light beside an
     /// open gate. Ratcheted, not driven to zero: whether a given check should be required is a
     /// judgement about cost, and this only makes the gap visible and un-growable.
-    AssuranceRequired,
+    AssuranceRequired {
+        /// Validate the ledger's clauses, evidence, falsifiers, and population pins.
+        #[arg(long)]
+        ledger_only: bool,
+    },
     /// The scan-vs-allowlist family, decided once instead of by five copies of the same
     /// `#[cfg(test)]`-stripping awk program. Adds what the copies cannot say: a pattern that
     /// matches nothing has stopped watching, and an allowlist may only shrink.
@@ -475,6 +479,9 @@ enum Command {
     /// jobs with their longest steps, and setup-vs-work overhead. The number a
     /// CI-optimisation change has to move; run it before and after.
     CiTimings {
+        /// Isolate merge-group workflows on this SHA and include all attempts.
+        #[arg(long)]
+        merge_group: bool,
         /// Commit to report on (default: HEAD).
         #[arg(long)]
         sha: Option<String>,
@@ -824,7 +831,12 @@ fn main() -> Result<()> {
             changed_files,
         } => policy_gate(&base, &candidate, changed_files.as_deref()),
         Command::RerunPlan => rerun_plan_cmd(),
-        Command::CiTimings { sha, top, json } => ci_timings::ci_timings(sha, top, json),
+        Command::CiTimings {
+            sha,
+            top,
+            json,
+            merge_group,
+        } => ci_timings::ci_timings(sha, top, json, merge_group),
         Command::CiEjections { limit, json } => ci_ejections::ci_ejections(limit, json),
         Command::ClippyRatchetDown { actual } => clippy_ratchet_down::run(&repo_root()?, actual),
         Command::MutantsGate(args) => match mutants_gate::run(args)? {
@@ -920,7 +932,14 @@ fn main() -> Result<()> {
             // exited from inside the check, so a unit test calling it survives.
             code => std::process::exit(code),
         },
-        Command::AssuranceRequired => assurance_required::check(&std::env::current_dir()?),
+        Command::AssuranceRequired { ledger_only } => {
+            let root = std::env::current_dir()?;
+            if ledger_only {
+                assurance_required::check_ledger(&root)
+            } else {
+                assurance_required::check(&root)
+            }
+        }
         Command::AllowlistGates { parity } => {
             let root = std::env::current_dir()?;
             if parity {

@@ -9,8 +9,8 @@ schema "a guarded system of equations has a unique solution" (their Thm 17 / Cor
 both *assume* UA). The open question is whether **UA follows from the other GKAT
 axioms**; the authors write they "think this conjecture might be false." Pham (2026)
 proved UA for Thompson automata and reduced completeness to **existence** of a
-provable solution; `GkatFrontierProofs` localized the n=2 case to `LeftDistrib`,
-which `GkatGuardedStringProofs.left_distrib_not_gkat_theorem` shows is *not* a GKAT
+provable solution; the construction in `GkatFrontier.two_cycle_solvable_of_left_distrib` uses `LeftDistrib`,
+which `GkatGS.left_distrib_not_gkat_theorem` shows is *not* a GKAT
 theorem — so the obvious syntactic route to n=2 existence is genuinely blocked.
 
 This file pins down which side of the line the difficulty is on. It proves the

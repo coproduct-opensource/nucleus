@@ -1,0 +1,11 @@
+{
+  "version": 1,
+  "repository": "R_kgDORFVfRA",
+  "branch": "main",
+  "constitutionBlob": "9ef42d41763081241f3ebb9a2506857e4a54539f",
+  "ownerPemSha256": "c71c93ba2801ad06656ea767ae4175b57209a455b25bad0a68b2c98e3204ebb5",
+  "algorithm": "ECDSA-P256-SHA256-DER",
+  "domain": "nucleus.queue-admission.v1",
+  "maximumLifetimeSeconds": 900,
+  "paths": [".github/workflows/ci.yml", "ci/inline-gates.txt", "ci/test-text-gate-verdict.mts"]
+}
