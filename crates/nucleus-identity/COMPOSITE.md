@@ -93,6 +93,16 @@ start at generation 1.
 The subscriber reports which generation and which anchor accepted a chain.
 The public bundle contains concatenated DER roots. An exported copy cannot
 enforce its own expiry. The verifier must use current state on each decision.
+The mutual TLS fixture checks a cached snapshot on one side at a time,
+both during chain validation and when verifying the handshake signature.
+After rotation the cache must refresh even if the old chain is still valid
+during overlap. The subscriber compares the cached DER bytes with the
+publisher's current root and the exact retiring suffix without allocating
+a second bundle. It checks the cache before chain verification and again
+before the final publisher check. A stale or closed cache at either check
+rejects the decision. An identical refresh is accepted. These observations
+do not record intervening updates or revoke an earlier decision.
+Each TLS attempt makes a new connection with resumption disabled.
 
 Remote distribution, durable rollback protection, revocation, production
 authorization and production TLS negotiation are outside this experiment. No on-wire
@@ -104,10 +114,11 @@ Run from the workspace root.
 
 ```text
 cargo test --locked -p nucleus-identity --features experimental-composite-svid --lib composite::
+cargo test --locked -p nucleus-identity --features experimental-composite-svid --test composite_bundle
 cargo run --locked -p nucleus-identity --features experimental-composite-svid --example check_composite_components
 ```
 
-The second command needs OpenSSL with ML-DSA support. On 2026-12-13 UTC,
+The example needs OpenSSL with ML-DSA support. On 2026-12-13 UTC,
 OpenSSL 3.6.3 verified each of the six component signatures on a generated
 chain and rejected each altered signature.
 

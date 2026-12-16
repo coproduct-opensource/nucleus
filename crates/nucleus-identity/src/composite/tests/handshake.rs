@@ -37,13 +37,17 @@ enum Case {
     Valid,
     Transcript,
     RetryTranscript,
+    CacheFor(&'static str),
     WrongClient,
     WrongServer,
     ClientProof(Fault),
     ServerProof(Fault),
     ClassicalOnly,
 }
+type BundleCache = tokio::sync::watch::Sender<super::chain::distribution::Bundle>;
+
 struct Configs {
+    cache: Option<BundleCache>,
     client: Arc<ClientConfig>,
     server: Arc<ServerConfig>,
 }
@@ -60,9 +64,17 @@ fn configure(case: Case) -> ResultOf<(Publisher, Configs)> {
     };
     let client = credentials(&mut ca, &id("client"), valid, client_fault)?;
     let server = credentials(&mut ca, &id("server"), valid, server_fault)?;
-    let peer = |name| {
+    let cache = match case {
+        Case::CacheFor(_) => Some(tokio::sync::watch::channel(roots.subscribe().bundle(now)?).0),
+        _ => None,
+    };
+    let peer = |name: &'static str| {
+        let trust = match &cache {
+            Some(tx) if case == Case::CacheFor(name) => roots.subscribe_with_cache(tx.subscribe()),
+            _ => roots.subscribe(),
+        };
         Arc::new(Peer {
-            trust: roots.subscribe(),
+            trust,
             issuer: ca.certificate().to_vec(),
             expected: id(name),
         })
@@ -110,6 +122,7 @@ fn configure(case: Case) -> ResultOf<(Publisher, Configs)> {
     Ok((
         roots,
         Configs {
+            cache,
             client: Arc::new(cc),
             server: Arc::new(sc),
         },
@@ -219,6 +232,35 @@ fn both_peers_require_both_certificate_verify_components() -> ResultOf<()> {
                 "{role} {fault:?}"
             );
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn either_peer_rejects_a_stale_cache_even_during_overlap() -> ResultOf<()> {
+    for name in ["server", "client"] {
+        let (mut roots, mut configs) = configure(Case::CacheFor(name))?;
+        let reconnect = || {
+            let (client, server) = configs.connections()?;
+            handshake(client, server)
+        };
+        reconnect()?;
+        let now = || i64::try_from(UnixTime::now().as_secs());
+        let at = now()?;
+        roots.rotate(at, at + 300, at + 3600)?;
+        // The exact same certificates still chain to the retiring root.
+        // Only one side consults a cache, and only that snapshot is stale.
+        let err = reconnect().expect_err("accepted a stale bundle during overlap");
+        assert_eq!(err.downcast_ref::<Error>(), Some(&INVALID), "{name}");
+        let current = roots.subscribe().bundle(now()?)?;
+        configs.cache.as_ref().unwrap().send_replace(current);
+        reconnect()?;
+        drop(configs.cache.take());
+        let err = {
+            let (client, server) = configs.connections()?;
+            handshake(client, server).expect_err("accepted a disconnected cache")
+        };
+        assert_eq!(err.downcast_ref::<Error>(), Some(&INVALID), "{name}");
     }
     Ok(())
 }
