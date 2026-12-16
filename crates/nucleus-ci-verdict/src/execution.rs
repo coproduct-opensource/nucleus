@@ -345,6 +345,8 @@ impl std::error::Error for ExecutionError {}
 /// What a signed body says about namespace setup, against what the relying
 /// party independently expects. One decider, exhaustive over both, no `_` arm.
 ///
+/// - Subordinate host IDs describe a local process. Neither side can use
+///   that placement as evidence of protected microVM execution.
 /// - `nucleus.execution.v2` must carry a recorded setup equal to a recorded
 ///   expectation. `unrecorded` on either side refuses.
 /// - `nucleus.execution.v1` predates the field. It verifies, as it did before
@@ -359,18 +361,19 @@ fn namespace_binding(
     expected: NamespaceSetup,
 ) -> Result<(), ExecutionError> {
     let recorded = |setup: NamespaceSetup| match setup {
-        NamespaceSetup::Unrecorded {} => false,
-        NamespaceSetup::SubordinateUser { .. }
-        | NamespaceSetup::Runtime {}
+        NamespaceSetup::SubordinateUser { .. } => Err(ExecutionError::Binding("namespace")),
+        NamespaceSetup::Unrecorded {} => Ok(false),
+        NamespaceSetup::Runtime {}
         | NamespaceSetup::PrivateNetwork {}
         | NamespaceSetup::PrivateUserNetwork {
             outer_uid: _,
             inner_uid: _,
             loopback: _,
-        } => true,
+        } => Ok(true),
     };
-    match (schema, recorded(expected)) {
-        (ExecutionSchema::V1, false) if !recorded(signed) => Ok(()),
+    let signed_recorded = recorded(signed)?;
+    match (schema, recorded(expected)?) {
+        (ExecutionSchema::V1, false) if !signed_recorded => Ok(()),
         (ExecutionSchema::V1, false) => Err(ExecutionError::Binding("namespace")),
         (ExecutionSchema::V1, true) => Err(ExecutionError::Binding("schema")),
         (ExecutionSchema::V2, false) => Err(ExecutionError::Binding("namespace")),
