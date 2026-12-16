@@ -92,7 +92,11 @@ fn transfer(sender: &mut Connection, receiver: &mut Connection) -> ResultOf<()> 
     Ok(())
 }
 
+#[path = "components.rs"]
+mod components;
+
 fn check(
+    external: bool,
     roots: &Publisher,
     receiver: &Connection,
     role: &str,
@@ -133,6 +137,23 @@ fn check(
         key.verify_strict(&signed(other, prior), b"", signature)
             .is_err()
     );
+    if external {
+        let mut changed = input.clone();
+        *changed.last_mut().unwrap() ^= 1;
+        let reflected = signed(other, prior);
+        let raw = unrewritten.map(|t| signed(role, t));
+        let mut invalid = vec![reflected.as_slice(), changed.as_slice()];
+        if let Some(bytes) = raw.as_deref() {
+            invalid.push(bytes);
+        }
+        let (_, cert) = x509_parser::parse_x509_certificate(leaf)?;
+        components::check(
+            &cert.public_key().subject_public_key.data,
+            &input,
+            signature,
+            &invalid,
+        )?;
+    }
     *input.last_mut().unwrap() ^= 1;
     assert!(key.verify_strict(&input, b"", signature).is_err());
     Ok(())
@@ -140,11 +161,18 @@ fn check(
 
 #[test]
 fn reconstruct_mutual_certificate_verify() -> ResultOf<()> {
-    reconstruct(false)?;
-    reconstruct(true)
+    reconstruct(false, false)?;
+    reconstruct(true, false)
 }
 
-fn reconstruct(retry: bool) -> ResultOf<()> {
+#[test]
+#[ignore = "requires OpenSSL with ML-DSA-87 and context-string support"]
+fn openssl_mutual_certificate_verify_components() -> ResultOf<()> {
+    reconstruct(false, true)?;
+    reconstruct(true, true)
+}
+
+fn reconstruct(retry: bool, external: bool) -> ResultOf<()> {
     MESSAGES.take();
     let (roots, mut client, mut server) = connect(if retry {
         Case::RetryTranscript
@@ -182,6 +210,7 @@ fn reconstruct(retry: bool) -> ResultOf<()> {
         if kind == 15 {
             let (peer, role) = signers.next().unwrap();
             check(
+                external,
                 &roots,
                 peer,
                 role,
