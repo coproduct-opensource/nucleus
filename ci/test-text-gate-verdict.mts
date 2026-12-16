@@ -152,7 +152,7 @@ assert(!("continue-on-error" in bite[0]));
 assert(live.steps.indexOf(bite[0]) < live.steps.indexOf(probes[0]));
 const pins = text.steps.filter((s) => s.id === "sandbox_trusted_base");
 assert.equal(pins.length, 1);
-assert.equal(pins[0].run, "scripts/check-sandbox-trusted-base.sh");
+assert.equal(pins[0].run, "cargo run --locked -q -p xtask -- sandbox-trusted-base");
 assert.equal(pins[0].if, undefined);
 const tests = report("test");
 for (const [key, id] of Object.entries({ TESTS: "tests", SDK: "sdk", DOCS: "doctests" })) {

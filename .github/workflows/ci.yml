@@ -148,7 +148,7 @@ jobs:
       - name: cargo fmt
         run: cargo fmt-check
 
-  # ── The grep-only gates, ONCE per pod ─────────────────────────────────────
+  # ── Read-only source checks, once per checkout ───────────────────────────
   #
   # Eleven jobs that each took a pod to run ONE `scripts/check-*.sh` over the
   # checked-out tree. Measured on #2848, across its pull_request and
@@ -160,8 +160,8 @@ jobs:
   #
   # WHAT MAY RIDE ALONG
   #
-  # Read-only text gates only. Every script here was checked: none writes to
-  # the tree. A gate that PERTURBS files cannot share a pod with gates that
+  # Read-only checks of tracked files. The sandbox inventory builds xtask
+  # under target/. A gate that PERTURBS files cannot share a pod with gates that
   # read them — that is why `check-gates-can-fail.sh` runs last inside
   # `live-path-gates` and not here.
   #
@@ -170,7 +170,8 @@ jobs:
   # expose individual contexts for branch protection.
   text-gates:
     name: Sandbox trusted-base gate
-    runs-on: ubuntu-slim
+    # Build xtask on the same hosted image as the ci-spec cache writer.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     outputs:
       verify_strict: ${{ steps.verify_strict.outcome }}
@@ -189,10 +190,6 @@ jobs:
         id: verify_strict
         continue-on-error: true
         run: scripts/check-verify-strict.sh
-      - name: Every pin names a real test; the unpinned set may only shrink
-        id: sandbox_trusted_base
-        continue-on-error: true
-        run: scripts/check-sandbox-trusted-base.sh
       - name: Forbid a verifier that reports success where it cannot check
         id: failclosed
         continue-on-error: true
@@ -236,6 +233,15 @@ jobs:
         run: scripts/check-declassify-governor-keys-sealed.sh
       - name: Test the text gate verdict
         run: node ci/test-text-gate-verdict.mts
+      - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
+        with:
+          cache-shared-key: ci-spec
+          cache-save-if: 'false'
+          cache-on-failure: false
+      - name: Verify sandbox test declarations and the unpinned ceiling
+        id: sandbox_trusted_base
+        continue-on-error: true
+        run: cargo run --locked -q -p xtask -- sandbox-trusted-base
       - name: Outcomes
         if: always()
         run: |
