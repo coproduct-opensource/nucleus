@@ -2381,7 +2381,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ccc2776f0c61eca1ca32528f85548abd1a4be8fb53d1b21c013e4f18da1e7090"
 dependencies = [
  "data-encoding",
- "syn 1.0.109",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -6036,7 +6036,7 @@ dependencies = [
  "nucleus-receipt",
  "serde",
  "serde_json",
- "serde_json_canonicalizer",
+ "serde_json_canonicalizer 0.4.1",
  "sha2 0.11.0",
  "tempfile",
  "thiserror 2.0.21",
@@ -6460,7 +6460,7 @@ dependencies = [
  "rustls",
  "serde",
  "serde_json",
- "serde_json_canonicalizer",
+ "serde_json_canonicalizer 0.4.1",
  "sha2 0.11.0",
  "spiffe",
  "tempfile",
@@ -6757,7 +6757,7 @@ dependencies = [
  "hex",
  "serde",
  "serde_json",
- "serde_json_canonicalizer",
+ "serde_json_canonicalizer 0.4.1",
  "thiserror 2.0.21",
 ]
 
@@ -6835,6 +6835,8 @@ dependencies = [
  "chrono",
  "hex",
  "nucleus-identity",
+ "olog-ledger",
+ "olog-store",
  "serde",
  "serde_json",
  "sha2 0.10.9",
@@ -6917,7 +6919,7 @@ dependencies = [
  "proptest",
  "serde",
  "serde_json",
- "serde_json_canonicalizer",
+ "serde_json_canonicalizer 0.4.1",
  "sha2 0.11.0",
  "thiserror 2.0.21",
  "uuid",
@@ -7397,6 +7399,27 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "12f40cff3dde1b6087cc5d5f5d4d65712f34016a03ed60e9c08dcc392736b5b7"
 dependencies = [
  "asn1-rs",
+]
+
+[[package]]
+name = "olog-ledger"
+version = "0.1.0"
+dependencies = [
+ "base64 0.22.1",
+ "hex",
+ "olog-store",
+ "serde",
+ "serde_json",
+ "serde_json_canonicalizer 0.3.2",
+ "sha2 0.10.9",
+ "tempfile",
+]
+
+[[package]]
+name = "olog-store"
+version = "0.1.0"
+dependencies = [
+ "tempfile",
 ]
 
 [[package]]
@@ -9479,6 +9502,17 @@ dependencies = [
  "serde",
  "serde_core",
  "zmij",
+]
+
+[[package]]
+name = "serde_json_canonicalizer"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "fe52319a927259afbfa5180c5157cd8167edfd3e8c254f9558c7fef44c5649f2"
+dependencies = [
+ "ryu-js",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
