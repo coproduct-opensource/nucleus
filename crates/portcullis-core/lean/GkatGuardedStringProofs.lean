@@ -29,10 +29,9 @@ the `InLoop` unrolling, W2 is a structural induction on the loop proof (the
 productivity side condition `E(e) ≡ 0` forces each iteration to consume ≥1 step.
 
 Combining `sound` with `left_distrib_fails` gives `left_distrib_not_gkat_theorem`:
-**`LeftDistrib` is not a GKAT theorem** — fully self-contained, no citation. So the
-completeness-frontier obstruction (`GkatFrontierProofs.two_cycle_solvable_of_left_distrib`,
-reducing n=2 existence to exactly this law) rests on a law GKAT genuinely cannot
-have, not one merely left unused.
+**`LeftDistrib` is not a GKAT theorem** — fully self-contained, no citation. The cyclic
+construction in `GkatFrontier.two_cycle_solvable_of_left_distrib` therefore
+cannot assume this law in general.
 
 Everything here is machine-checked: the model, its full soundness, the refutation,
 and their combination. Axioms: `[propext, Quot.sound]`.
@@ -502,10 +501,8 @@ theorem left_distrib_fails :
 /-- **`LeftDistrib` is not a GKAT theorem** — fully self-contained, no citation.
     If GKAT proved `p·(1 +_c 0) ≡ (p·1) +_c (p·0)`, then by machine-checked
     `sound`ness its two sides would denote equal languages in the guarded-string
-    model — contradicting `left_distrib_fails`. Hence the completeness-frontier
-    obstruction (`GkatFrontierProofs.two_cycle_solvable_of_left_distrib`, which
-    reduces n=2 existence to exactly this law) rests on a law GKAT genuinely
-    cannot have. Depends only on `[propext, Quot.sound]`. -/
+    model — contradicting `left_distrib_fails`. This rules out unrestricted
+    distribution in `GkatFrontier.two_cycle_solvable_of_left_distrib`. Depends only on `[propext, Quot.sound]`. -/
 theorem left_distrib_not_gkat_theorem :
     ¬ Equiv (.seq (.act ()) (.ite (.prim ()) (.test .one) (.test .zero)) : Exp Unit Unit)
             (.ite (.prim ()) (.seq (.act ()) (.test .one))
