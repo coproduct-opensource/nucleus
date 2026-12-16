@@ -8,6 +8,54 @@
 use super::*;
 use std::path::PathBuf;
 
+#[test]
+fn extension_exposure_label_preserves_the_audit_name() {
+    let label = ExtensionExposureLabel::new("tenant:billing/export");
+    assert_eq!(label.to_string(), "tenant:billing/export");
+}
+
+#[test]
+fn delegation_ceiling_is_distinct_from_enforced_policy() {
+    let policy = PermissionLattice::supervised();
+    assert!(policy.is_uninhabitable_enforced());
+    assert!(!policy.as_ceiling().is_uninhabitable_enforced());
+}
+
+// Compare growth during execution with growth before check. Vary only the
+// test-only enforcement switch, keeping the approval obligation intact.
+#[cfg(feature = "testing")]
+#[test]
+fn exposure_growth_recheck_agrees_with_fresh_check_on_both_guards() {
+    fn compare<G: ToolCallGuard>(make: impl Fn(PermissionLattice) -> G) {
+        for enforce in [true, false] {
+            let mut policy = toctou_perms();
+            if !enforce {
+                policy = policy.with_uninhabitable_disabled();
+            }
+            assert!(policy.requires_approval(Operation::RunBash));
+            let act = Act::untargeted(Operation::RunBash);
+            let fresh = make(policy.clone());
+            grow_two_legs(&fresh);
+            assert_eq!(fresh.check(&act).is_err(), enforce);
+
+            let racing = make(policy);
+            let proof = racing.check(&act).expect("allowed when clean");
+            let result = racing.execute_and_record(proof, || {
+                grow_two_legs(&racing);
+                Ok::<_, String>(())
+            });
+            if enforce {
+                assert!(matches!(result, Err(ExecuteError::TocTouDenied { .. })));
+            } else {
+                result.expect("same decision as the fresh check");
+            }
+            assert_eq!(racing.accumulated_risk(), StateRisk::Uninhabitable);
+        }
+    }
+    compare(|p| RuntimeStateGuard::new(p, "[]"));
+    compare(|p| GradedExposureGuard::new(p, "[]"));
+}
+
 // ── the proof names what was checked (ADR 0006, C2.2) ───────────────
 
 /// A proof answers "a read of *what*?".
