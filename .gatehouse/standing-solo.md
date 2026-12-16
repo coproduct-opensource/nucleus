@@ -1,6 +1,6 @@
 # Bounded standing review for verified effects
 
-This proposal replaces the uninstalled two-effect draft. It is valid only if
+This proposal replaces the uninstalled serial drafts. It is valid only if
 no other epoch-three policy has been installed, signed for activation or used.
 Reject any such history. Never reinterpret a narrower signature under these
 domains. Require separate existing-owner review of this entire replacement.
@@ -37,8 +37,9 @@ revocation, then prove epoch two unused across all stores and seal it as
 retired on the same witness before activation. Reject any use, conflicting
 record, unresolved attempt or missing history. Disable all older writers.
 The epoch-two exception cannot carry over. Use epoch three once, with one
-shared counter, at most 200 charges, at most seven days and one outstanding
-submission. No automatic renewal. Any expansion or successor requires
+shared counter, at most 200 charges and at most seven days. Start with
+one outstanding submission. Permit up to four only after the checks below.
+No automatic renewal. Any expansion or successor requires
 another hardware decision and a higher epoch.
 
 ## Admissible changes
@@ -139,13 +140,47 @@ Reject mixed domains, unknown fields, duplicates and noncanonical encoding.
 ## Dispatch and recovery
 
 Require all v1 checks again immediately before charging and sending. Require
-a clear queue, exact current trial, verified publishers, passing required
-checks, no competing intent and no outstanding review or objection. Record
+an exact witnessed prefix, exact current trial, verified publishers, passing
+required checks, no competing intent and no outstanding review or objection. Record
 the solo decision in every receipt. Serialize charges, claims, stops and
 merge confirmations against the private witness using the recovery and
 dispatch rules of the single-operator pilot. Witness each charge before
 sending. Never charge a PR twice or refund a failed attempt. Dispatch once
 by normal expected-head enqueue. Revalidate the actual merge group and
-require witnessed exact single-parent settlement before another charge.
+require witnessed exact single-parent settlement before releasing a slot.
 Stop on expiry, rollback, revocation, drift, conflicting state or uncertainty.
 Recovered state cannot dispatch. Retain history for reconciliation.
+
+## Bounded queue prefix
+
+The first two submissions require an empty queue and separate successful
+settlements under this grant. Stay serial until the witness also records
+successful disposable expiry, revocation, replay, drift and lost-response
+tests for the installed checker and writer. A failed test freezes dispatch.
+Bind these limits and the protocol digest into the constitution and grant
+using the new domains. Append maximumOutstanding 4 and serialSettlements 2
+as two LF-terminated lines in that order to both messages. Earlier signatures
+are invalid. Increasing the limit requires a successor and new hardware review.
+
+Serialize all mutations with witness generation compare-and-swap. At most
+one reservation or send may await acknowledgement. Count it against the
+outstanding limit along with every acknowledged but unsettled entry.
+Admission of another head requires an exact ordered match of the whole
+live queue against prior witnessed entries from this grant, including entry
+IDs, heads, positions and trial trees. Reject foreign or missing entries.
+Bind the current main commit and tree, ordered predecessor receipts, each
+intermediate tree, final integrated tree, measured obligations and evidence
+into the canonical trial digest. Reproduce the complete prefix and verify
+joint effects with every predecessor even for a single new obligation.
+Require fresh measurements and any required exact owner manifest for that
+trial. Check the complete prefix again at claim and verify the appended
+position and identity on acknowledgement. Never send after a lost response.
+
+Settle only the oldest entry, against its exact parent and result tree.
+Authenticate every intermediate single-parent commit if several have landed.
+Advance only through that verified prefix. Unexplained movement, removal,
+reordering, changed inputs or ambiguous outcomes freeze new submissions.
+Invalidate dependent trials, retain all charges and require witnessed
+reconciliation. No automatic cancellation, resubmission or refund.
+The expiry and revocation rules prevent further dispatch. They cannot
+recall entries already accepted by GitHub.
