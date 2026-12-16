@@ -330,16 +330,13 @@ jobs:
   # The CI assurance ledger (docs/assurance/ci-assurance.md): every claim ADR
   # 0002 makes about the pipeline names a clause of its sentence verbatim, a
   # status from a closed vocabulary, evidence that dereferences, and the gate
-  # that catches regression; the population is pinned both ways. Pure grep.
+  # that catches regression; the population is pinned both ways.
   ci-assurance-ledger:
     name: The CI assurance ledger cannot outrun its wiring
     runs-on: ubuntu-24.04
     timeout-minutes: 5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - name: Every row is verbatim, dereferenced, wired, and pinned
-        shell: bash
-        run: scripts/check-ci-assurance-ledger.sh
       - name: Restore Rust dependencies for the assurance ledger
         timeout-minutes: 1
         continue-on-error: true
@@ -348,6 +345,9 @@ jobs:
           cache-shared-key: ci-spec
           cache-save-if: 'false'
           cache-on-failure: false
+      - name: Every row is verbatim, dereferenced, wired, and pinned
+        shell: bash
+        run: scripts/check-ci-assurance-ledger.sh
       # The second half of "a gate CI does not run enforces nothing": a gate CI RUNS,
       # that goes red, and that the merge queue merges past anyway also enforces nothing.
       # The remaining population is pinned in ci/assurance-required-ratchet.txt.
@@ -606,6 +606,9 @@ jobs:
   live-path-gates:
     # Publish CI-4 directly. The final verdict requires all four outcomes.
     name: Gates must fail on their own subject
+    env:
+      # Recompile only the C1 proxy test incrementally across the baseline, mutation and restoration.
+      C1_PROXY_INCREMENTAL: "1"
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # This job scopes its own probes from Git. Change detection is separately required.
@@ -652,16 +655,15 @@ jobs:
           scripts/cross-pod-scoped-check.sh
       # C1 ("cannot learn the secrets Nucleus holds on its behalf") is proven
       # over the seven inbound channels in Lean, but the RUNTIME must withhold
-      # for that to hold on the live path: the workload always runs as a
-      # distinct unprivileged uid, any unclassified NUCLEUS_* key is refused at
+      # for that to hold on the live path. Test uid separation or explicit
+      # refusal, the bare-host opt-in, reserved NUCLEUS_* key rejection at
       # admission, no per-pod secret rides the guest cmdline. Runs cargo tests
       # in tool-proxy, node and the IFC kernel — compile-class, so it lives on
       # this pod (it was 10 gate-pool minutes per PR on a 2-CPU runner).
       - name: uid distinctness, reserved-namespace, and cmdline fences hold (C1)
         id: c1
         continue-on-error: true
-        shell: bash
-        run: scripts/check-c1-inbound-fences.sh
+        run: cargo run -q --locked -p xtask -- c1-inbound-fences
       # Cheap half first. Every perturbation below must still CHANGE its target;
       # one that has gone stale makes its probe test nothing. That question is a
       # `sed` and a `cmp` per probe -- about ten seconds for all of them -- while

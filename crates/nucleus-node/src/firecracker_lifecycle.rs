@@ -55,14 +55,20 @@ impl FirecrackerPod {
         // the VMM (and the node's capacity) alive. Stage node, 2026-10-13: a cancel
         // after an unresolved model call held the VMM for 23+ minutes with every
         // listener join already bounded (`teardown_bound`).
-        if tokio::time::timeout(IDENTITY_DRAIN, self.cleanup_identity())
+        // A stuck listener must not consume the time needed to evict the
+        // certificate. Keep the overall deadline and give unused time back
+        // to registry/cache removal. Never retry a partially completed release.
+        let deadline = tokio::time::Instant::now() + IDENTITY_DRAIN;
+        let release_reserve = (IDENTITY_DRAIN / 5).min(std::time::Duration::from_secs(1));
+        if tokio::time::timeout_at(deadline - release_reserve, self.drain_identity_services())
             .await
             .is_err()
         {
-            tracing::error!(
-                bound_ms = u64::try_from(IDENTITY_DRAIN.as_millis()).unwrap_or(u64::MAX),
-                "identity cleanup passed its bound after revocation; stopping the VMM anyway"
-            );
+            tracing::error!("identity service drain timed out; proceeding to identity release");
+        }
+        let released = tokio::time::timeout_at(deadline, self.release_identity()).await;
+        if released.is_err() {
+            tracing::error!("identity release timed out; stopping the VMM anyway");
         }
         if let Some(proxy) = self.signed_proxy.lock().await.take() {
             proxy.shutdown().await;
@@ -78,7 +84,8 @@ impl FirecrackerPod {
         if let Some(handle) = self.drift_monitor.lock().await.take() {
             handle.abort();
         }
-        self.stopped(stop).await?.cleanup().await
+        self.stopped(stop).await?.cleanup().await?;
+        released.map_err(|_| ApiError::Driver("pod identity release timed out".into()))
     }
 }
 
@@ -168,7 +175,7 @@ mod tests {
             drift_stop: Arc::default(),
             identity: None,
             identity_manager: None,
-            identity_registry_key: None,
+            identity_registry_key: Mutex::new(None),
             workload_api_bridge: Mutex::new(None),
             broker: Mutex::new(None),
             decide: Mutex::new(None),
@@ -177,6 +184,65 @@ mod tests {
             snapshot: None,
         };
         (pod, pool)
+    }
+
+    #[tokio::test]
+    async fn cleanup_after_cancel_does_not_unregister_a_replacement() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut pod, _) = fixture(dir.path()).await;
+        let manager = crate::identity::IdentityManager::new(
+            "example.org",
+            std::time::Duration::from_secs(3600),
+        )
+        .unwrap();
+        let id = uuid::Uuid::new_v4();
+        let identity = manager.identity_for_pod(id, "default", "agent");
+        manager.register_pod(id.to_string(), identity.clone()).await;
+        pod.identity = Some(identity);
+        pod.identity_manager = Some(manager.clone());
+        *pod.identity_registry_key.get_mut() = Some(id.to_string());
+
+        pod.teardown(Stop::Kill).await.unwrap();
+        assert!(!manager.unregister_pod(&id.to_string()).await);
+        let replacement = manager.identity_for_pod(id, "default", "replacement");
+        manager.register_pod(id.to_string(), replacement).await;
+        pod.teardown(Stop::AlreadyExited).await.unwrap();
+        assert!(manager.unregister_pod(&id.to_string()).await);
+    }
+
+    #[tokio::test]
+    async fn a_stuck_listener_does_not_skip_identity_release() {
+        let dir = tempfile::tempdir().unwrap();
+        let (mut pod, pool) = fixture(dir.path()).await;
+        let manager = crate::identity::IdentityManager::new(
+            "drain.local",
+            std::time::Duration::from_secs(3600),
+        )
+        .unwrap();
+        let id = uuid::Uuid::new_v4();
+        let identity = manager.pod_identity(id);
+        manager.register_pod(id.to_string(), identity.clone()).await;
+        manager
+            .issue_unmeasured_certificate(&identity, nucleus_identity::UnmeasuredTier::Local)
+            .await
+            .unwrap();
+        let cache = manager.secret_manager();
+        assert!(cache.cached_identities().await.contains(&identity));
+        pod.identity = Some(identity.clone());
+        pod.identity_manager = Some(manager.clone());
+        *pod.identity_registry_key.get_mut() = Some(id.to_string());
+
+        // Stall after bridge shutdown, before the final registry/cache cleanup.
+        let held = pod.egress_proxy.lock().await;
+        tokio::time::timeout(std::time::Duration::from_secs(5), pod.teardown(Stop::Kill))
+            .await
+            .unwrap()
+            .unwrap();
+        drop(held);
+        assert!(matches!(pod.status().await, PodState::Exited { .. }));
+        assert_eq!(pool.available_permits(), 1);
+        assert!(!cache.cached_identities().await.contains(&identity));
+        assert!(!manager.unregister_pod(&id.to_string()).await);
     }
 
     /// A drain that never ends still reaches the VMM kill. The broker's mutex is

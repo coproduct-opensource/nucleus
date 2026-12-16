@@ -286,10 +286,9 @@ pub fn production_region(src: &str) -> String {
     let mut pending = false;
 
     for line in src.lines() {
-        let opens = line.matches('{').count();
-        let closes = line.matches('}').count();
-
         if skipping {
+            let opens = line.matches('{').count();
+            let closes = line.matches('}').count();
             depth = depth.saturating_add(opens).saturating_sub(closes);
             if depth == 0 {
                 skipping = false;
@@ -301,7 +300,9 @@ pub fn production_region(src: &str) -> String {
             continue;
         }
         if pending {
+            let opens = line.matches('{').count();
             if opens > 0 {
+                let closes = line.matches('}').count();
                 skipping = true;
                 depth = opens.saturating_sub(closes);
                 pending = false;
@@ -390,9 +391,15 @@ pub enum FindingKind {
 /// without a checkout.
 pub fn decide(manifest: &Manifest, corpus: &BTreeMap<String, String>) -> Vec<Finding> {
     let mut findings = Vec::new();
+    // A snapshot lives for one decision only. Mutation probes must see edits
+    // and restorations even when a path and its timestamp stay the same.
+    let regions: BTreeMap<_, _> = corpus
+        .iter()
+        .map(|(path, src)| (path.as_str(), production_region(src)))
+        .collect();
 
     for row in &manifest.rows {
-        let Some(declaring) = corpus.get(&row.file) else {
+        let Some(declaring) = regions.get(row.file.as_str()) else {
             findings.push(Finding {
                 mechanism: row.mechanism.clone(),
                 kind: FindingKind::MissingFile {
@@ -401,7 +408,7 @@ pub fn decide(manifest: &Manifest, corpus: &BTreeMap<String, String>) -> Vec<Fin
             });
             continue;
         };
-        if !production_region(declaring).contains(&row.decl_anchor) {
+        if !declaring.contains(&row.decl_anchor) {
             findings.push(Finding {
                 mechanism: row.mechanism.clone(),
                 kind: FindingKind::Stale {
@@ -413,15 +420,15 @@ pub fn decide(manifest: &Manifest, corpus: &BTreeMap<String, String>) -> Vec<Fin
         }
 
         let mut sites = Vec::new();
-        for (path, src) in corpus {
+        for (&path, region) in &regions {
             // The domain rule lives HERE, with the decision, not only in the
             // corpus builder. A caller that hands over a wider corpus — a
             // future refactor, a test — must not be able to widen what counts
             // as production by accident.
-            if path == &row.file || !is_production_path(path) {
+            if path == row.file || !is_production_path(path) || !region.contains(&row.use_anchor) {
                 continue;
             }
-            for (i, line) in production_region(src).lines().enumerate() {
+            for (i, line) in region.lines().enumerate() {
                 if line.contains(&row.use_anchor) {
                     sites.push(format!("{path}:{}", i + 1));
                 }
@@ -592,6 +599,32 @@ mod tests {
             ("crates/b/src/lib.rs", "fn unrelated() {}"),
         ]);
         assert!(decide(&m, &c).is_empty());
+    }
+
+    #[test]
+    fn a_second_decision_observes_both_the_mutation_and_its_restoration() {
+        let manifest = parse(ONE_ROW).unwrap();
+        let path = "crates/b/src/lib.rs";
+        let clean = "// MeetCap(x)\nfn run() {}\n";
+        let mut corpus = corpus_of(&[
+            ("crates/a/src/lib.rs", "pub struct MeetCap;"),
+            (path, clean),
+        ]);
+        assert!(decide(&manifest, &corpus).is_empty());
+        corpus.insert(
+            path.into(),
+            "fn run() {\n    MeetCap(x);\n    MeetCap(y);\n}".into(),
+        );
+        let findings = decide(&manifest, &corpus);
+        assert_eq!(findings.len(), 1);
+        assert_eq!(
+            findings[0].kind,
+            FindingKind::NowWired {
+                sites: vec![format!("{path}:2"), format!("{path}:3")],
+            }
+        );
+        corpus.insert(path.into(), clean.into());
+        assert!(decide(&manifest, &corpus).is_empty());
     }
 
     #[test]

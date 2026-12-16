@@ -280,7 +280,7 @@ impl Index {
                     out.extend(self.pkgs.iter().map(|(_, d)| format!("{d}/")));
                 }
             }
-            for cap in regex!(r"xtask -- ([a-z][a-z-]*)").captures_iter(line) {
+            for cap in super::wiring::XTASK_COMMAND.captures_iter(line) {
                 out.extend(self.xtask_inputs(&cap[1]));
             }
         }
@@ -341,6 +341,15 @@ impl Index {
             };
             let lits = self.rust_literals(&m, &text);
             out.extend(self.resolve(lits.iter().map(String::as_str)));
+            // Rust gates can invoke Cargo with a literal package selected in a
+            // different function from the -p argument. Include its path closure.
+            if lits.contains("cargo") && (lits.contains("-p") || lits.contains("--package")) {
+                for (name, _) in &self.pkgs {
+                    if lits.contains(name) {
+                        out.extend(self.pkg_dirs(name).into_iter().map(|d| format!("{d}/")));
+                    }
+                }
+            }
             let mods: BTreeSet<String> = regex!(r"(crate|super)::([a-z_]+)")
                 .captures_iter(&text)
                 .map(|c| c[2].to_string())
@@ -581,6 +590,22 @@ pub fn first_hit(inputs: &BTreeSet<String>, changed: &[String]) -> Option<(Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn c1_tracks_all_three_test_targets_and_their_dependencies() -> Result<()> {
+        let index = Index::new(&crate::repo_root()?)?;
+        assert!(
+            super::super::wiring::xtask_domain(&crate::repo_root()?).contains("c1-inbound-fences")
+        );
+        let inputs = index.xtask_inputs("c1-inbound-fences");
+        for pkg in ["nucleus-tool-proxy", "nucleus-node", "nucleus-ifc-kernel"] {
+            assert!(inputs.contains(&format!("crates/{pkg}/")));
+            for dir in index.pkg_dirs(pkg) {
+                assert!(inputs.contains(&format!("{dir}/")), "{dir}");
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn norm_collapses_dot_and_dotdot() {

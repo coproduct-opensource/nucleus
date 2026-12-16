@@ -35,6 +35,12 @@ struct Cli {
 
 #[derive(Subcommand)]
 enum Command {
+    /// Run a Dylint gate, or verify its positive control in a disposable checkout.
+    DylintGate {
+        pass: dylint_gate::Pass,
+        #[arg(long)]
+        self_test: bool,
+    },
     /// Write a node reference manifest (expected boot and IMA measurements)
     /// from build outputs, for `nucleus-node-evidence` appraisal.
     NodeReferenceManifest(Box<node_reference::Args>),
@@ -46,6 +52,8 @@ enum Command {
     /// digest-checked stage into the release directory.
     #[command(subcommand)]
     GuestKernelMirror(guest_kernel_mirror::Args),
+    /// Verify the live C1 workload and command-line admission tests.
+    C1InboundFences,
     /// Verify host broker journals after a real guest transaction on Linux/KVM.
     HostEvidenceLive {
         #[arg(long)]
@@ -337,7 +345,11 @@ enum Command {
     /// that the merge queue merges past anyway enforces nothing — it is a red light beside an
     /// open gate. Ratcheted, not driven to zero: whether a given check should be required is a
     /// judgement about cost, and this only makes the gap visible and un-growable.
-    AssuranceRequired,
+    AssuranceRequired {
+        /// Validate the ledger's clauses, evidence, falsifiers, and population pins.
+        #[arg(long)]
+        ledger_only: bool,
+    },
     /// The scan-vs-allowlist family, decided once instead of by five copies of the same
     /// `#[cfg(test)]`-stripping awk program. Adds what the copies cannot say: a pattern that
     /// matches nothing has stopped watching, and an allowlist may only shrink.
@@ -659,6 +671,7 @@ mod alg;
 mod allowlist_gates;
 mod assurance_required;
 mod bound;
+mod c1_inbound_fences;
 mod ci_ejections;
 mod ci_otel;
 mod ci_spec;
@@ -668,6 +681,7 @@ mod clippy_ratchet_down;
 mod command_grammar;
 mod convergence;
 mod coverage_floor;
+mod dylint_gate;
 mod econ_boundary;
 mod egress_census;
 mod escape_lane;
@@ -719,9 +733,11 @@ mod workspace_members;
 
 fn main() -> Result<()> {
     match Cli::parse().command {
+        Command::DylintGate { pass, self_test } => dylint_gate::run(&repo_root()?, pass, self_test),
         Command::NodeReferenceManifest(args) => node_reference::run(&args),
         Command::ReleaseReferenceManifest(args) => release_reference::run(&args),
         Command::GuestKernelMirror(args) => guest_kernel_mirror::run(&args),
+        Command::C1InboundFences => c1_inbound_fences::run(&repo_root()?),
         Command::HostEvidenceLive { bin_dir, sudo } => {
             host_evidence_live::run(&repo_root()?, &bin_dir, sudo)
         }
@@ -923,7 +939,14 @@ fn main() -> Result<()> {
             // exited from inside the check, so a unit test calling it survives.
             code => std::process::exit(code),
         },
-        Command::AssuranceRequired => assurance_required::check(&std::env::current_dir()?),
+        Command::AssuranceRequired { ledger_only } => {
+            let root = std::env::current_dir()?;
+            if ledger_only {
+                assurance_required::check_ledger(&root)
+            } else {
+                assurance_required::check(&root)
+            }
+        }
         Command::AllowlistGates { parity } => {
             let root = std::env::current_dir()?;
             if parity {

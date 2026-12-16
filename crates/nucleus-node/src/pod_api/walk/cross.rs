@@ -239,7 +239,7 @@ impl Run {
             egress_link: Mutex::new(None),
             drift_stop: Arc::default(),
             identity: Some(identity.clone()),
-            identity_registry_key: Some(p.to_string()),
+            identity_registry_key: Mutex::new(Some(p.to_string())),
             identity_manager: Some(manager.clone()),
             workload_api_bridge: Mutex::new(Some(bridge)),
             broker: Mutex::new(None),

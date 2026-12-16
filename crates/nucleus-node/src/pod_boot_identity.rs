@@ -164,7 +164,7 @@ impl Drop for PreparedIdentity {
         if let Some(IdentityParts {
             identity,
             manager,
-            registry_key,
+            mut registry_key,
             bridge,
         }) = self.parts.take()
         {
@@ -173,10 +173,9 @@ impl Drop for PreparedIdentity {
                     bridge.shutdown().await;
                 }
                 if let (Some(identity), Some(manager)) = (identity, manager) {
-                    manager
-                        .release_pod(registry_key.as_deref(), &identity)
-                        .await;
-                    if let Some(key) = registry_key {
+                    let released = manager.release_registration(&mut registry_key).await;
+                    manager.forget_certificate(&identity).await;
+                    if let Some(key) = released {
                         manager.forget_attestation(&key).await;
                     }
                 }
@@ -408,8 +407,8 @@ pub(crate) async fn prepare(inputs: Inputs<'_>) -> Result<PreparedIdentity, ApiE
 }
 
 impl FirecrackerPod {
-    /// Cleans up identity resources (unregister from VM registry, forget certificate).
-    pub(super) async fn cleanup_identity(&self) {
+    /// Drain identity-backed services before releasing the pod's registration.
+    pub(super) async fn drain_identity_services(&self) {
         // Revoke effects before waiting for any other identity service to drain.
         if let Some(listener) = self.broker.lock().await.as_ref() {
             listener.revoke();
@@ -439,16 +438,21 @@ impl FirecrackerPod {
         if let Some(proxy) = self.egress_proxy.lock().await.take() {
             proxy.shutdown().await;
         }
+    }
 
+    /// Keep this step reachable even when a listener consumes its entire budget.
+    pub(super) async fn release_identity(&self) {
         // A let-chain (edition 2024) rather than a tuple of Options: it says the
         // same thing without building a throwaway tuple, and the explicit `ref`
         // bindings the tuple form needed are gone.
         if let Some(identity) = &self.identity
             && let Some(manager) = &self.identity_manager
         {
-            manager
-                .release_pod(self.identity_registry_key.as_deref(), identity)
-                .await;
+            {
+                let mut key = self.identity_registry_key.lock().await;
+                let _ = manager.release_registration(&mut key).await;
+            }
+            manager.forget_certificate(identity).await;
         }
     }
 }
