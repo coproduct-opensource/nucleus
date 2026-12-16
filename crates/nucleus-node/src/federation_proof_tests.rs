@@ -23,7 +23,8 @@ async fn request_proof_real_tls_exchange_then_mtls_api() {
         .unwrap()
         .self_signed(&tls_key)
         .unwrap();
-    let config = rustls::ServerConfig::builder()
+    let config = nucleus_tls_provider::configured(rustls::ServerConfig::builder_with_provider)
+        .unwrap()
         .with_no_client_auth()
         .with_single_cert(
             vec![tls_cert.der().clone()],

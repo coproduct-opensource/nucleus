@@ -326,7 +326,7 @@ fn establish(mut client: Connection, mut server: Connection) -> ResultOf<(Connec
                 );
                 assert_eq!(
                     side.negotiated_key_exchange_group().unwrap().name(),
-                    rustls::NamedGroup::Unknown(0x11ed)
+                    rustls::NamedGroup::from(0x11ed_u16)
                 );
                 assert_eq!(
                     side.negotiated_cipher_suite().unwrap().suite(),

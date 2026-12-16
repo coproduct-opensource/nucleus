@@ -102,7 +102,8 @@ pub(crate) fn operator_tls(
         .map_err(|e| format!("{flag}-cert {}: {e}", cert.display()))?;
     let key = PrivateKeyDer::from_pem_file(key)
         .map_err(|e| format!("{flag}-key {}: {e}", key.display()))?;
-    rustls::ServerConfig::builder()
+    nucleus_tls_provider::configured(rustls::ServerConfig::builder_with_provider)
+        .map_err(|e| format!("{flag} TLS configuration: {e}"))?
         .with_no_client_auth()
         .with_single_cert(chain, key)
         .map_err(|e| format!("{flag} listener certificate: {e}"))
@@ -130,9 +131,12 @@ pub(crate) async fn server_config(
                     .map_err(|e| format!("{flag} listener certificate: {e}"))?,
             );
             crate::http_serve::spawn_certificate_rotation(state, resolver.clone());
-            Ok(rustls::ServerConfig::builder()
-                .with_no_client_auth()
-                .with_cert_resolver(resolver))
+            Ok(
+                nucleus_tls_provider::configured(rustls::ServerConfig::builder_with_provider)
+                    .map_err(|e| format!("{flag} TLS configuration: {e}"))?
+                    .with_no_client_auth()
+                    .with_cert_resolver(resolver),
+            )
         }
         _ => Err(format!("{flag}-cert and {flag}-key go together")),
     }
