@@ -55,7 +55,7 @@ publisher must wait until the first publisher and **all** its intermediates
 drop, including retired intermediates. Subscribers hold only public material.
 An attempted competing open fails. Do not initialize another file to retry.
 This excludes concurrent writers to that file. It cannot coordinate distinct
-registries for one domain or detect a copied or restored file.
+registries for one domain. ID-only recovery accepts copied or restored files.
 Reopening creates a fresh root. Provision its anchor independently. The
 registry stores no private keys. In format v2, startup and rotation each
 commit a strictly increasing generation number before announcing the root.
@@ -84,6 +84,45 @@ portion of #3766. Key exchange allocations, detection of a restored or cloned
 database with the same ID, and continuous trust across restarts remain open.
 The process-exit test exercises recovery after commit on a live filesystem.
 It does not simulate a power failure.
+
+### Planned shutdown with a separately pinned checkpoint
+
+For the experimental durable publisher, stop issuance and drop every
+intermediate, including retired issuers. Call `Publisher::shutdown_checkpoint`
+once. This consumes the publisher even on error. A memory-only publisher or
+a remaining issuer prevents checkpoint creation. The operation scans the
+complete fingerprint table once, outside the issuance path.
+
+Retain the returned 64 bytes alongside the expected registry ID and trust
+domain in independently protected storage. On the next start, call
+`SigningRegistry::open_checkpoint` with that exact record. The check covers
+the domain, ID, generation and ordered set of signing fingerprints in one
+logical snapshot. A different history fails even at the same generation
+and entry count. A newer database also fails. Never fall back to ID-only
+recovery if this check fails.
+
+The caller must serialize shutdown and restart, durably record the latest
+checkpoint, and consume it before permitting new writes. A missing, stale
+or uncertain handoff requires independent recovery review. A byte-identical copy can
+still satisfy the check. This cannot ensure single-writer ownership across
+machines, detect rollback of the external pin or recover a crash between
+checkpoints. The ID-only opener retains its existing semantics.
+
+For a single-host handoff, use `Publisher::shutdown_to` with a fresh path in
+a private, independently protected directory outside the registry restore
+set. It holds the registry lock until the pending digest and directory entry
+are synced. Keep the expected ID, domain and selected pin path independently.
+Call `Publisher::resume_from` with those inputs. Under an exclusive pin
+writer, the transaction removes the pending digest, validates the locked
+registry and commits before allocating a new root. Validation failure rolls
+back removal. Losing the reply after commit burns the pin. Each subsequent
+shutdown needs a new path. Never delete and recreate a pin to retry.
+
+The single-use guarantee assumes a stable file identity and working exclusive
+locks. Copying or restoring the pin file, using another opener or choosing an
+older handoff is outside the model. This experimental adapter provides no
+hardware rollback protection or distributed coordination. Treat any failure
+as a stop condition. Never fall back to an unchecked opener.
 
 All callers must supply trusted Unix seconds. A shared high-water mark rejects
 backdated observations. A clock jump forward can therefore cause an outage.

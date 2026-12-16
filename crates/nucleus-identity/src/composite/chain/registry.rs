@@ -1,6 +1,8 @@
 //! Optional, single-host signing history. The caller owns a trusted, stable
 //! directory and pins the registry ID outside it. Never roll back or clone
-//! the database. This layer cannot detect restoration of an older valid file.
+//! the database. ID-only recovery cannot detect an older valid file.
+mod checkpoint;
+mod handoff;
 use super::{Error, Identity};
 use redb::{Database, Durability, ReadableDatabase, ReadableTable, TableDefinition};
 use ring::rand::{SecureRandom, SystemRandom};
@@ -13,6 +15,28 @@ use std::{
 const META: TableDefinition<&str, &[u8]> = TableDefinition::new("svid-v2");
 const GENERATION: TableDefinition<&str, u64> = TableDefinition::new("publisher-generation-v2");
 const USED: TableDefinition<&[u8], ()> = TableDefinition::new("signing-components-v1");
+
+fn create_store(path: &Path) -> Result<(Database, File), Error> {
+    let parent = path
+        .parent()
+        .filter(|p| !p.as_os_str().is_empty())
+        .unwrap_or(Path::new("."));
+    let dir = storage(File::open(parent))?;
+    let file = storage(
+        OpenOptions::new()
+            .mode(0o600)
+            .read(true)
+            .write(true)
+            .create_new(true)
+            .open(path),
+    )?;
+    let db = storage(
+        Database::builder()
+            .set_concurrency_mode(redb::ConcurrencyMode::ExclusiveWriter)
+            .create_with_backend(redb::backends::FileBackend::new(file)),
+    )?;
+    Ok((db, dir))
+}
 
 fn storage<T, E>(result: Result<T, E>) -> Result<T, Error> {
     result.map_err(|_| Error::Registry)
@@ -41,24 +65,7 @@ impl SigningRegistry {
         SystemRandom::new()
             .fill(&mut id)
             .map_err(|_| Error::Entropy)?;
-        let parent = path
-            .parent()
-            .filter(|p| !p.as_os_str().is_empty())
-            .unwrap_or(Path::new("."));
-        let dir = storage(File::open(parent))?;
-        let file = storage(
-            OpenOptions::new()
-                .mode(0o600)
-                .read(true)
-                .write(true)
-                .create_new(true)
-                .open(path),
-        )?;
-        let db = storage(
-            Database::builder()
-                .set_concurrency_mode(redb::ConcurrencyMode::ExclusiveWriter)
-                .create_with_backend(redb::backends::FileBackend::new(file)),
-        )?;
+        let (db, dir) = create_store(path)?;
         let tx = transaction(&db)?;
         {
             let mut meta = storage(tx.open_table(META))?;
