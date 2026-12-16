@@ -6,6 +6,8 @@ on:
     paths:
       - "deploy/k8s/ci-runner/**"
       - "ci/fly-runner/**"
+      - "crates/ci-fly-runner/**"
+      - "ci/fly-pools-drift.txt"
       - "docker/Dockerfile.runner"
       - ".github/workflows/runner-smoke.yml"
 

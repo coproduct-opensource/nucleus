@@ -1523,6 +1523,7 @@ dependencies = [
 name = "ci-fly-runner"
 version = "1.0.0"
 dependencies = [
+ "anyhow",
  "base64 0.23.1",
  "serde",
  "serde_json",
@@ -12269,7 +12270,6 @@ dependencies = [
  "anyhow",
  "base64 0.23.1",
  "chrono",
- "ci-fly-runner",
  "ci-spec",
  "ck-kernel",
  "ck-types",

@@ -1,5 +1,5 @@
 # How many (pool, field) pairs ci/fly-runner/README.md and ci/fly-runner/manager.toml still
-# disagree on. Checked by `cargo xtask fly-pools`. Shrink-only.
+# disagree on. Checked by `cargo test -p ci-fly-runner --test committed_pools`. Shrink-only.
 #
 # The README is how anyone learns what the pools ARE — it is the first file a reader opens — and
 # the gate referenced it ZERO times until 2026-09-11, checking only that the TOML parses and that
