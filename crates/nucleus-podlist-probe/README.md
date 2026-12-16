@@ -4,7 +4,7 @@ The C2 cross-pod backstop, checked on the **real** guest.
 
 `pod_api::caller_may_manage` is pinned by an exhaustive parity test to the Lean
 `PodCrossView` relation (a test, not a proof: the predicate is restated in Rust)
-and host-unit-tested, and `scripts/cross-pod-scoped-check.sh` exercises the same
+and host-unit-tested, and `cargo xtask cross-pod-local --self-test` exercises the same
 auth+filter composition KVM-free. What none of that checks is that a **booted**
 pod, calling the scoped `POD_LIST` over its **own real vsock socket**, is served
 a listing confined to its lineage. This binary runs as the workload inside pod A

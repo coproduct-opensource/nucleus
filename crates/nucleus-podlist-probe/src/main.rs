@@ -2,7 +2,7 @@
 //!
 //! The cross-pod non-interference filter (`pod_api::caller_may_manage`) is proved
 //! against the Lean `PodCrossView` relation and host-unit-tested, and
-//! `scripts/cross-pod-scoped-check.sh` exercises the identical auth+filter
+//! `cargo xtask cross-pod-local --self-test` exercises the identical auth+filter
 //! composition KVM-free over the local-driver env path. What none of that checks
 //! is that a *booted* pod, calling the scoped `POD_LIST` over its OWN real
 //! workload-API vsock socket, is served a listing confined to its lineage. This
@@ -22,7 +22,7 @@
 //! A probe running inside A can only ever see A's OWN scoped view over A's own
 //! socket. It structurally cannot observe the operator view that proves a sibling
 //! B genuinely exists, nor can it know B's id. So the split is deliberate and
-//! load-bearing (it mirrors `cross-pod-scoped-check.py`): the probe emits the raw
+//! load-bearing (it mirrors the local C2 check): the probe emits the raw
 //! id set it was served, and the host harness — which holds the ids of A, its
 //! child C, and sibling B — asserts the actual property:
 //!
