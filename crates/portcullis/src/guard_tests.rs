@@ -52,6 +52,7 @@ fn exposure_growth_recheck_agrees_with_fresh_check_on_both_guards() {
             assert_eq!(racing.accumulated_risk(), StateRisk::Uninhabitable);
         }
     }
+    #[expect(deprecated, reason = "the legacy guard has its own recheck")]
     compare(|p| RuntimeStateGuard::new(p, "[]"));
     compare(|p| GradedExposureGuard::new(p, "[]"));
 }
