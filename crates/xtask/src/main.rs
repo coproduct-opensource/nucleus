@@ -672,7 +672,6 @@ mod clippy_ratchet_down;
 mod command_grammar;
 mod convergence;
 mod coverage_floor;
-mod dependency_hygiene;
 mod econ_boundary;
 mod egress_census;
 mod escape_lane;
@@ -695,6 +694,7 @@ mod life;
 mod line_ratchet;
 mod live_boot_evidence;
 mod local_coverage;
+mod locked_dependencies;
 mod lockfiles;
 mod mediate;
 mod microvm_host_context;
@@ -850,8 +850,8 @@ fn main() -> Result<()> {
             self_pin::Outcome::Clean => Ok(()),
         },
         Command::PinParity => pin_parity::check(&std::env::current_dir()?),
-        Command::CheckDepCeiling => dependency_hygiene::workspace(),
-        Command::CheckWasmClosure => dependency_hygiene::wasm(),
+        Command::CheckDepCeiling => locked_dependencies::workspace(),
+        Command::CheckWasmClosure => locked_dependencies::wasm(),
         Command::PnpmLockFloors => pnpm_lock_floors::check(&repo_root()?),
         Command::ScheduleLiveness {
             repo,
