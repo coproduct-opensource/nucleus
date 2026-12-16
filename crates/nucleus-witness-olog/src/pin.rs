@@ -145,7 +145,6 @@ fn verify_checkpoint_sig(c: &SignedCheckpoint, vk: &VerifyingKey) -> Result<(), 
 /// the fact's leaf value (e.g. an `AccumulationManifest`'s canonical bytes); it is
 /// hashed by `ct-merkle` with the RFC 6962 leaf prefix, the same way the log built
 /// the tree.
-#[allow(clippy::too_many_arguments)]
 pub fn accept_fact(
     pinned: &PinnedLog,
     presented: &SignedCheckpoint,

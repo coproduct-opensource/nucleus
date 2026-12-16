@@ -135,7 +135,6 @@ pub fn canonical_manifest_bytes(m: &AccumulationManifest) -> Vec<u8> {
 /// [`VerifiedRung`] (which `Gov` carried through from the witness), so the
 /// manifest commits to exactly the evidence that rung was derived from — and
 /// states no rung of its own.
-#[allow(clippy::too_many_arguments)]
 pub fn manifest_from_fact(
     agent_id: impl Into<String>,
     node: &WitnessNode,
