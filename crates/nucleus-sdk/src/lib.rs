@@ -57,6 +57,19 @@
 //! - **`identity`** — Enable SPIFFE identity support via `nucleus-identity`.
 //!   Adds mTLS client configuration and workload certificate management.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo
+    )
+)]
+
 pub mod auth;
 pub mod client;
 pub mod error;
