@@ -24,8 +24,11 @@ If you find a gap this document doesn't disclose, please file an issue.
 
 The curated Lean definitions include all 13 capability fields, including
 `spawn_agent`. The [whole-crate workflow](../.github/workflows/aeneas.yml)
-can report drift as a warning. Check the scoped extraction and the specific
-theorem before treating a Rust function as covered.
+requires four nonempty outputs. Its [Lean layout check](../crates/portcullis-core/lean/ExtractionShape.lean)
+compares the ordered field names and types against the Rust source and both
+curated Lean copies. Other differences produce warnings. A partial translation
+can pass this check, so verify the scoped extraction and the specific theorem
+before treating a Rust function as covered.
 
 ### 2. Exposure tracker (Lean 4)
 
