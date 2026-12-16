@@ -1,0 +1,17 @@
+# Inputs to the CK policy extraction, proof, replay and Rust parity checks.
+crates/ck-policy/**
+crates/ck-types/**
+scripts/check-lean-external-state.py
+scripts/lean-axiom-audit.sh
+.github/workflows/ck-policy-aeneas.yml
+.github/actions/setup-aeneas/action.yml
+.github/actions/hydrate-mathlib/action.yml
+crates/xtask/src/lean_replay/**
+crates/xtask/src/lean_action_builds.rs
+crates/xtask/src/lean_tier.rs
+ci/scope/ck-policy-aeneas.paths
+crates/ci-scope/**
+.cargo/**
+Cargo.toml
+Cargo.lock
+rust-toolchain.toml
