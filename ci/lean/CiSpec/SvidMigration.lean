@@ -176,4 +176,80 @@ example : rotate [5, 6] 1 2 3 = some [1, 2, 3, 5, 6] := by decide
 example : rotate [5, 6] 1 2 5 = none := by decide
 example : rotate [5, 6] 1 2 1 = none := by decide
 
+/-- The TLS stack supplies the role-specific CertificateVerify input and the
+    verified leaf public key independently of the signature evidence.
+    Binding.message identifies the entire signed input, including the role. -/
+structure PeerPolicy where
+  policy : Release
+  binding : Binding
+
+def PeerPolicy.accept (p : PeerPolicy) (e : Evidence) : Bool :=
+  production p.policy e && decide (e.certificateVerify.expected = p.binding)
+
+def acceptMutual (client server : PeerPolicy) (c s : Evidence) : Bool :=
+  decide (client.binding.message ≠ server.binding.message) &&
+  client.accept c && server.accept s
+
+theorem peer_components (p : PeerPolicy) (e : Evidence) (h : p.accept e = true) :
+    e.certificateVerify.mlDsa87 = some p.binding ∧
+    e.certificateVerify.p521 = some p.binding := by
+  simp only [PeerPolicy.accept, Bool.and_eq_true, decide_eq_true_eq] at h
+  rw [← h.2]
+  exact no_partial_chain p.policy e h.1 e.certificateVerify (by simp)
+
+theorem mutual_components (client server : PeerPolicy) (c s : Evidence)
+    (h : acceptMutual client server c s = true) :
+    (c.certificateVerify.mlDsa87 = some client.binding ∧
+     c.certificateVerify.p521 = some client.binding) ∧
+    (s.certificateVerify.mlDsa87 = some server.binding ∧
+     s.certificateVerify.p521 = some server.binding) := by
+  simp only [acceptMutual, Bool.and_eq_true] at h
+  exact ⟨peer_components client c h.1.2, peer_components server s h.2⟩
+
+/-- For any two accepted verifications, changing the signed input or the leaf
+    key changes both verified bindings. This concerns verifier evidence, not
+    signature bytes or replay of an identical binding. -/
+theorem distinct_components (p q : PeerPolicy) (a b : Evidence)
+    (ha : p.accept a = true) (hb : q.accept b = true)
+    (changed : p.binding ≠ q.binding) :
+    a.certificateVerify.mlDsa87 ≠ b.certificateVerify.mlDsa87 ∧
+    a.certificateVerify.p521 ≠ b.certificateVerify.p521 := by
+  obtain ⟨ap, ae⟩ := peer_components p a ha
+  obtain ⟨bp, be⟩ := peer_components q b hb
+  rw [ap, ae, bp, be]
+  have distinct : some p.binding ≠ some q.binding :=
+    fun eq => changed (Option.some.inj eq)
+  exact ⟨distinct, distinct⟩
+
+theorem no_reflection (client server : PeerPolicy) (c s : Evidence)
+    (h : acceptMutual client server c s = true) :
+    c.certificateVerify.mlDsa87 ≠ s.certificateVerify.mlDsa87 ∧
+    c.certificateVerify.p521 ≠ s.certificateVerify.p521 := by
+  simp only [acceptMutual, Bool.and_eq_true, decide_eq_true_eq] at h
+  exact distinct_components client server c s h.1.2 h.2
+    (fun eq => h.1.1 (congrArg Binding.message eq))
+
+private def clientPolicy : PeerPolicy := ⟨release, good.expected⟩
+private def serverPolicy : PeerPolicy := ⟨{release with expectedPeer := 5}, ⟨6, 7⟩⟩
+private def serverEvidence : Evidence :=
+  { valid with peer := 5, certificateVerify :=
+    ⟨⟨6, 7⟩, some ⟨6, 7⟩, some ⟨6, 7⟩, true, true⟩ }
+
+example : acceptMutual clientPolicy serverPolicy valid serverEvidence = true := by decide
+example : acceptMutual clientPolicy clientPolicy valid valid = false := by decide
+-- The reflected proof passes the single-peer rule in isolation.
+example : production serverPolicy.policy {serverEvidence with certificateVerify := good} =
+    true := by decide
+example : acceptMutual clientPolicy serverPolicy valid
+    {serverEvidence with certificateVerify := good} = false := by decide
+
+-- Isolate each coordinate. The old evidence still passes production alone.
+example : clientPolicy.accept valid = true := by decide
+example : PeerPolicy.accept ⟨release, ⟨1, 7⟩⟩ valid = false := by decide
+example : PeerPolicy.accept ⟨release, ⟨6, 2⟩⟩ valid = false := by decide
+-- A fresh verification with the rotated leaf key can succeed.
+example : PeerPolicy.accept ⟨release, ⟨1, 7⟩⟩
+    { valid with certificateVerify :=
+      ⟨⟨1, 7⟩, some ⟨1, 7⟩, some ⟨1, 7⟩, true, true⟩ } = true := by decide
+
 end CiSpec.SvidMigration
