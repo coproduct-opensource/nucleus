@@ -704,7 +704,7 @@ struct FirecrackerPod {
     /// strings, so `HashMap::remove` never matched and no pod was EVER removed
     /// from the identity registry. Two derivations of one key is the bug; there
     /// is now one value, produced once and carried to the removal.
-    identity_registry_key: Option<String>,
+    identity_registry_key: Mutex<Option<String>>,
     /// Workload API vsock bridge for this pod
     workload_api_bridge: Mutex<Option<workload_api_vsock::WorkloadApiVsockBridge>>,
     /// The credential broker listening for this pod, when the rollout serves one.
@@ -2889,7 +2889,7 @@ async fn spawn_firecracker_pod(
             egress_link: Mutex::new(egress_link),
             drift_stop,
             identity: pod_identity,
-            identity_registry_key: identity_registry_key.clone(),
+            identity_registry_key: Mutex::new(identity_registry_key),
             identity_manager,
             workload_api_bridge: Mutex::new(workload_api_bridge),
             broker: Mutex::new(broker),
