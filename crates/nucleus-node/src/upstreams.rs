@@ -1172,6 +1172,24 @@ mod parity_tests;
 mod tests {
     use super::*;
 
+    #[test]
+    fn unexpected_acceptance_never_formats_the_registry() {
+        let failure = std::panic::catch_unwind(|| rejection(ONE)).unwrap_err();
+        assert_eq!(
+            failure.downcast_ref::<&str>().copied(),
+            Some("invalid upstream configuration was accepted")
+        );
+    }
+
+    // A failing negative test must never dump a parsed registry or its input.
+    #[track_caller]
+    fn rejection(text: &str) -> String {
+        match UpstreamRegistry::from_toml_str(text) {
+            Err(reason) => reason,
+            Ok(_) => panic!("invalid upstream configuration was accepted"),
+        }
+    }
+
     const ONE: &str = r#"
 [[upstream]]
 name = "model-api"
@@ -1293,10 +1311,10 @@ policy_id = "example-policy-0001"
             r#"["refs/heads/studio*"]"#,
             r#"["refs/**/x"]"#,
         ] {
-            let err = UpstreamRegistry::from_toml_str(&with(bad)).unwrap_err();
+            let err = rejection(&with(bad));
             assert!(
                 err.contains("git-remote") && err.contains("push_refs"),
-                "{bad}: {err}"
+                "push ref rejection must identify the upstream and field"
             );
         }
     }
@@ -1334,11 +1352,10 @@ policy_id = "example-policy-0001"
             "private-token",
             "host",
         ] {
-            let err = UpstreamRegistry::from_toml_str(&with(&format!("[{refused:?}]")))
-                .expect_err(refused);
+            let err = rejection(&with(&format!("[{refused:?}]")));
             assert!(
                 err.contains("request_headers may not list") && err.contains(refused),
-                "{err}"
+                "header rejection must identify the forbidden request header"
             );
         }
 
@@ -1408,8 +1425,8 @@ policy_id = "example-policy-0001"
             ("fixed_headers = { \"x-v\" = \"a\\nb\" }", "not a"),
             ("secret_headers = [\"x bind\"]", "not a header name"),
         ] {
-            let err = UpstreamRegistry::from_toml_str(&with(extra)).expect_err(extra);
-            assert!(err.contains(refused), "{extra}: {err}");
+            let err = rejection(&with(extra));
+            assert!(err.contains(refused), "expected header rule {refused}");
         }
 
         let unvalidated = RegistryEntry::env(reg.entries()[0].clone())
@@ -1522,13 +1539,12 @@ requested_token_type = "urn:ietf:params:oauth:token-type:access_token"
     /// not supported yet, and nothing else is.
     #[test]
     fn a_client_certificate_subject_is_reserved_and_refused() {
-        let err = UpstreamRegistry::from_toml_str(CLIENT_CERTIFICATE)
-            .expect_err("the client-certificate subject is not served");
-        assert!(err.contains(NOT_YET), "{err}");
-        assert!(err.contains("object-store"), "{err}");
+        let err = rejection(CLIENT_CERTIFICATE);
+        assert!(err.contains(NOT_YET));
+        assert!(err.contains("object-store"));
         let node = CLIENT_CERTIFICATE.replace("\"pod-svid\"", "\"node-svid\"");
-        let err = UpstreamRegistry::from_toml_str(&node).expect_err("not served either");
-        assert!(err.contains(NOT_YET), "{err}");
+        let err = rejection(&node);
+        assert!(err.contains(NOT_YET));
     }
 
     /// The reserved form is validated in full, so each of these is refused
@@ -1583,11 +1599,10 @@ requested_token_type = "urn:ietf:params:oauth:token-type:access_token"
             ),
         ];
         for (text, what) in cases {
-            let err = UpstreamRegistry::from_toml_str(&text)
-                .expect_err(&format!("{what} must refuse to load"));
+            let err = rejection(&text);
             assert!(
                 !err.contains(NOT_YET),
-                "{what} was refused only as unsupported: {err}"
+                "{what} was refused only as unsupported"
             );
         }
         // An assertion-subject entry may not name a client certificate.
@@ -1719,18 +1734,18 @@ requested_token_type = "urn:ietf:params:oauth:token-type:access_token"
             (r#"{ basic = { username = "token\nuser" } }"#, "control"),
             (long.as_str(), "longer"),
         ] {
-            let err = UpstreamRegistry::from_toml_str(&encoded(encoding)).expect_err(encoding);
+            let err = rejection(&encoded(encoding));
             assert!(
                 err.contains("model-api") && err.contains(why),
-                "{encoding}: {err}"
+                "expected encoding rejection for {why}"
             );
         }
         let with_prefix = ONE.replace(
             "[upstream.credential",
             "value_encoding = { basic = { username = \"token-user\" } }\n\n[upstream.credential",
         );
-        let err = UpstreamRegistry::from_toml_str(&with_prefix).expect_err("prefix + basic");
-        assert!(err.contains("value_prefix"), "{err}");
+        let err = rejection(&with_prefix);
+        assert!(err.contains("value_prefix"));
         for unknown in [
             r#""bearer""#,
             r#"{ digest = { username = "token-user" } }"#,
@@ -1739,7 +1754,7 @@ requested_token_type = "urn:ietf:params:oauth:token-type:access_token"
         ] {
             assert!(
                 UpstreamRegistry::from_toml_str(&encoded(unknown)).is_err(),
-                "{unknown} loaded"
+                "unrecognized credential encoding loaded"
             );
         }
         // The shipped git-remote example loads, and encodes as Basic.

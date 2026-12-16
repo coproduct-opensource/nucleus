@@ -440,6 +440,86 @@ fn test_meet_is_associative() {
 }
 
 #[test]
+fn preset_budget_limits_are_explicit() {
+    let high = PermissionLattice::permissive().budget;
+    let low = PermissionLattice::restrictive().budget;
+    assert_eq!(high.max_cost_usd, Decimal::from(10));
+    assert_eq!(high.max_input_tokens, 500_000);
+    assert_eq!(high.max_output_tokens, 50_000);
+    assert_eq!(low.max_cost_usd, Decimal::new(5, 1));
+    assert_eq!(low.max_input_tokens, 10_000);
+    assert_eq!(low.max_output_tokens, 1_000);
+}
+
+#[test]
+fn budget_exhaustion_invalidates_a_live_policy_without_expiring_it() {
+    let live = PermissionLattice::restrictive();
+    let mut spent = live.clone();
+    spent.budget.consumed_usd = spent.budget.max_cost_usd;
+    let mut expired = live.clone();
+    let now = Utc::now();
+    expired.time = TimeLattice::between(now - Duration::hours(2), now - Duration::hours(1));
+    for (policy, valid, elapsed) in [
+        (live, true, false),
+        (spent, false, false),
+        (expired, false, true),
+    ] {
+        assert_eq!(policy.is_valid(), valid);
+        assert_eq!(policy.is_expired(), elapsed);
+        let effective = EffectivePermissions::new(policy);
+        assert!(effective.verify_integrity());
+        assert_eq!(effective.is_valid(), valid);
+        assert_eq!(effective.is_expired(), elapsed);
+    }
+}
+
+#[test]
+fn policy_builder_keeps_paths_and_join_uses_the_weaker_isolation_floor() {
+    let paths = PathLattice::with_work_dir("/workspace");
+    let caps = CapabilityLattice::restrictive();
+    let parent = PermissionLattice::builder()
+        .autonomous(caps.permitted_operations())
+        .capabilities(caps)
+        .paths(paths.clone())
+        .minimum_isolation(IsolationLattice::microvm())
+        .build()
+        .unwrap();
+    assert_eq!(parent.paths, paths);
+    assert_eq!(parent.minimum_isolation, Some(IsolationLattice::microvm()));
+    for (floor, expected) in [
+        (
+            IsolationLattice::sandboxed(),
+            Some(IsolationLattice::sandboxed()),
+        ),
+        (IsolationLattice::localhost(), None),
+    ] {
+        let other = parent.clone().with_minimum_isolation(floor);
+        assert_eq!(parent.join(&other).minimum_isolation, expected);
+        assert_eq!(other.join(&parent).minimum_isolation, expected);
+    }
+}
+
+#[test]
+fn delegation_preserves_provenance_and_stronger_isolation() {
+    let floor = IsolationLattice::microvm();
+    let parent = PermissionLattice::permissive().with_minimum_isolation(floor);
+    let request = PermissionLattice::restrictive();
+    let start = Utc::now();
+    let child = parent.delegate_to(&request, "inspect change").unwrap();
+    assert_ne!(child.id, parent.id);
+    assert_ne!(child.id, request.id);
+    assert_ne!(
+        child.id,
+        parent.delegate_to(&request, "inspect change").unwrap().id
+    );
+    assert_eq!(child.derived_from, Some(parent.id));
+    assert_eq!(child.created_by, "delegation");
+    assert_eq!(child.description, "inspect change");
+    assert!((start..=Utc::now()).contains(&child.created_at));
+    assert_eq!(child.effective_minimum_isolation(), floor);
+}
+
+#[test]
 fn test_delegation_monotonicity() {
     let parent = PermissionLattice::permissive();
     let requested = PermissionLattice::supervised().with_capabilities(
@@ -462,8 +542,33 @@ fn test_delegation_fails_when_parent_expired() {
     let mut parent = PermissionLattice::supervised();
     parent.time.valid_until = Utc::now() - Duration::hours(1);
 
-    let result = parent.delegate_to(&PermissionLattice::supervised(), "test");
-    assert!(matches!(result, Err(DelegationError::ParentExpired)));
+    let error = parent
+        .delegate_to(&PermissionLattice::supervised(), "test")
+        .unwrap_err();
+    assert!(matches!(error, DelegationError::ParentExpired));
+    assert_eq!(error.to_string(), "Parent permission has expired");
+}
+
+#[test]
+fn permission_expiry_distinguishes_pending_active_and_elapsed_windows() {
+    let now = Utc::now();
+    for (start, end, valid, expired) in [
+        (1, 2, false, false),
+        (-1, 1, true, false),
+        (-2, -1, false, true),
+    ] {
+        let mut lattice = PermissionLattice::supervised();
+        lattice.time = TimeLattice {
+            valid_from: now + Duration::hours(start),
+            valid_until: now + Duration::hours(end),
+        };
+        assert_eq!(lattice.is_expired(), expired, "lattice {start}..{end}");
+        assert_eq!(lattice.is_valid(), valid, "lattice {start}..{end}");
+
+        let effective = EffectivePermissions::new(lattice);
+        assert_eq!(effective.is_expired(), expired, "sealed {start}..{end}");
+        assert_eq!(effective.is_valid(), valid, "sealed {start}..{end}");
+    }
 }
 
 #[test]

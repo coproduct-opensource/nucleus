@@ -55,7 +55,7 @@ pub(super) async fn pod_at(base: &str, policy: PermissionLattice) -> Pod {
 /// The model call: an upstream response, which taints the host's view of the
 /// pod before a byte of it reaches the guest.
 pub(super) async fn model_call(pod: &Pod) {
-    let heard = drive(pod, &open("model-api", "model-call"), b"{}").await;
+    let heard = drive(pod, &open("model-api"), b"{}").await;
     assert!(heard.head.granted, "{:?}", heard.head);
 }
 
@@ -119,11 +119,11 @@ async fn after_a_model_call_a_push_is_held_approved_once_and_declassified() {
     model_call(&pod).await;
 
     // The advertisement carries nothing up: a read, not held.
-    let adv = drive(&pod, &advertise("git-receive-pack", "adv"), b"").await;
+    let adv = drive(&pod, &advertise("git-receive-pack"), b"").await;
     assert!(adv.head.granted, "{:?}", adv.head);
 
     // The pack is held, not refused, and without an approval it never leaves.
-    let unapproved = drive(&pod, &receive_pack("pack"), b"0000PACK").await;
+    let unapproved = drive(&pod, &receive_pack(), b"0000PACK").await;
     assert!(!unapproved.head.granted);
     assert!(
         unapproved
@@ -135,12 +135,12 @@ async fn after_a_model_call_a_push_is_held_approved_once_and_declassified() {
     );
     assert_eq!(hits.lock().unwrap().len(), 1, "only the advertisement left");
     let pack = declassifying(grant_pending(&pod));
-    let pushed = drive(&pod, &receive_pack("pack-approved"), b"0000PACK").await;
+    let pushed = drive(&pod, &receive_pack(), b"0000PACK").await;
     assert!(pushed.head.granted, "{:?}", pushed.head);
     assert_eq!(pushed.body, RESULT);
 
     // The same request again: its approval is spent, so it is held afresh.
-    let reused = drive(&pod, &receive_pack("pack-reused"), b"0000PACK").await;
+    let reused = drive(&pod, &receive_pack(), b"0000PACK").await;
     assert!(
         !reused.head.granted,
         "a spent approval released a second push"
@@ -185,7 +185,7 @@ async fn after_a_model_call_a_push_is_held_approved_once_and_declassified() {
 #[tokio::test]
 async fn an_untainted_push_records_no_declassification() {
     let (pod, _hits) = one_pod(PermissionLattice::permissive()).await;
-    let asked = drive(&pod, &receive_pack("clean"), b"0000PACK").await;
+    let asked = drive(&pod, &receive_pack(), b"0000PACK").await;
     assert!(asked.head.reason.starts_with("host approval required:"));
     let review = grant_pending(&pod);
     assert_eq!(
@@ -193,7 +193,7 @@ async fn an_untainted_push_records_no_declassification() {
         crate::host_decide::effects::ApprovalCategory::Ordinary,
         "an untainted push is not a declassification"
     );
-    let pushed = drive(&pod, &receive_pack("clean-approved"), b"0000PACK").await;
+    let pushed = drive(&pod, &receive_pack(), b"0000PACK").await;
     assert!(pushed.head.granted, "{:?}", pushed.head);
     let records = records(&pod);
     assert_eq!(records.len(), 1);
@@ -210,7 +210,7 @@ async fn under_never_a_push_after_a_model_call_is_refused_before_leaving() {
     never.capabilities.git_push = portcullis::CapabilityLevel::Never;
     let (pod, hits) = one_pod(never).await;
     model_call(&pod).await;
-    let heard = drive(&pod, &receive_pack("never-pack"), b"0000PACK").await;
+    let heard = drive(&pod, &receive_pack(), b"0000PACK").await;
     assert!(!heard.head.granted, "{:?}", heard.head);
     assert!(!heard.head.reason.starts_with("host approval required:"));
     assert!(hits.lock().unwrap().is_empty());
