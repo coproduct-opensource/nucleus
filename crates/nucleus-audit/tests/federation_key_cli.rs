@@ -281,3 +281,38 @@ fn after_the_cloud_vtpms_boot_state_moved_nothing_passes() {
         stderr(&out)
     );
 }
+
+/// Each capture contains a public challenge covered by its original TPM quote.
+/// A fresh challenge must make that same otherwise valid quote stale.
+#[test]
+fn a_different_challenge_refuses_both_recorded_boot_quotes() {
+    for set in [SWTPM, VTPM] {
+        let dir = tempfile::tempdir().unwrap();
+        let evidence = fixture_in(set, "evidence.json");
+        let keys = fixture_in(set, "federation-keys.json");
+        let doc: serde_json::Value =
+            serde_json::from_slice(&std::fs::read(&evidence).unwrap()).unwrap();
+        let nonce =
+            hex::decode(doc["freshness"]["challenge"]["eat_nonce"].as_str().unwrap()).unwrap();
+        // verify_in supplies a repeated byte. Check this fixture invariant before
+        // varying only that byte, leaving the quote and key attestation intact.
+        assert_eq!(nonce, [nonce[0]; 32], "{set}");
+        let current = verify_in(set, dir.path(), &evidence, nonce[0], &keys);
+        assert!(current.status.success(), "{set}: {}", stderr(&current));
+        let valid = stdout_json(&current);
+        assert_eq!(
+            valid["ear"]["submods"]["node"]["nucleus.appraisal"]["freshness"], "fresh",
+            "{set}"
+        );
+
+        let stale = verify_in(set, dir.path(), &evidence, nonce[0] ^ 1, &keys);
+        assert_eq!(stale.status.code(), Some(1), "{set}");
+        let report = stdout_json(&stale);
+        let node = &report["ear"]["submods"]["node"];
+        assert_eq!(node["ear.status"], "warning", "{set}");
+        assert_eq!(
+            node["nucleus.appraisal"]["freshness"]["stale"], "nonce_mismatch",
+            "{set}"
+        );
+    }
+}

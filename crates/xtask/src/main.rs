@@ -337,7 +337,11 @@ enum Command {
     /// that the merge queue merges past anyway enforces nothing — it is a red light beside an
     /// open gate. Ratcheted, not driven to zero: whether a given check should be required is a
     /// judgement about cost, and this only makes the gap visible and un-growable.
-    AssuranceRequired,
+    AssuranceRequired {
+        /// Validate the ledger's clauses, evidence, falsifiers, and population pins.
+        #[arg(long)]
+        ledger_only: bool,
+    },
     /// The scan-vs-allowlist family, decided once instead of by five copies of the same
     /// `#[cfg(test)]`-stripping awk program. Adds what the copies cannot say: a pattern that
     /// matches nothing has stopped watching, and an allowlist may only shrink.
@@ -923,7 +927,14 @@ fn main() -> Result<()> {
             // exited from inside the check, so a unit test calling it survives.
             code => std::process::exit(code),
         },
-        Command::AssuranceRequired => assurance_required::check(&std::env::current_dir()?),
+        Command::AssuranceRequired { ledger_only } => {
+            let root = std::env::current_dir()?;
+            if ledger_only {
+                assurance_required::check_ledger(&root)
+            } else {
+                assurance_required::check(&root)
+            }
+        }
         Command::AllowlistGates { parity } => {
             let root = std::env::current_dir()?;
             if parity {

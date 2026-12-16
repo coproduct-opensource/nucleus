@@ -1,0 +1,16 @@
+{
+  "version": 1,
+  "repository": "R_kgDORFVfRA",
+  "repositoryId": 1146445636,
+  "branch": "main",
+  "constitutionSha256": "68da084c823676b2a6196b555dba3d1e426270d25d838a32f229b8a66bdee380",
+  "specificationSha256": "202c3cdaf88d8076ce9f439493be22972ee85fd1c61b186f8931d94e0f642560",
+  "ownerPemSha256": "c71c93ba2801ad06656ea767ae4175b57209a455b25bad0a68b2c98e3204ebb5",
+  "algorithm": "ECDSA-P256-SHA256-DER",
+  "constitutionDomain": "nucleus.effects.constitution.v1",
+  "grantDomain": "cyberdyne.activation.v2",
+  "backlogDomain": "nucleus.effects.backlog.v1",
+  "maximumLifetimeSeconds": 604800,
+  "maximumReservations": 200,
+  "delegable": ["documentation", "additiveProof", "additionalTests", "performance", "schedulingOrCache", "dependency", "strengthening"]
+}
