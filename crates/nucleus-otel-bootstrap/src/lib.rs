@@ -34,6 +34,19 @@
 //! Runtime resource metrics are collected every five seconds on Linux when export is enabled.
 //! Drop the guard at process shutdown — it flushes pending spans and metrics.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo
+    )
+)]
+
 mod memory;
 mod resources;
 
@@ -67,16 +80,16 @@ pub fn register_runtime_metrics(provider: &opentelemetry_sdk::metrics::SdkMeterP
 pub fn runtime_metrics_view(
     instrument: &opentelemetry_sdk::metrics::Instrument,
 ) -> Option<opentelemetry_sdk::metrics::Stream> {
-    matches!(
+    if !matches!(
         instrument.scope().name(),
         "nucleus.memory" | "nucleus.resources"
-    )
-    .then(|| {
-        opentelemetry_sdk::metrics::Stream::builder()
-            .with_cardinality_limit(4096)
-            .build()
-            .expect("constant runtime metric stream is valid")
-    })
+    ) {
+        return None;
+    }
+    opentelemetry_sdk::metrics::Stream::builder()
+        .with_cardinality_limit(4096)
+        .build()
+        .ok()
 }
 
 /// Process-lifetime guard. Dropping it flushes pending spans to the
@@ -127,8 +140,7 @@ pub fn init(service_name: &str) -> Result<OtelGuard> {
         .unwrap_or_else(|_| EnvFilter::new(format!("{service_name}=info,info")));
     let fmt_layer = tracing_subscriber::fmt::layer().with_writer(std::io::stderr);
 
-    let endpoint = std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT").ok();
-    if endpoint.is_none() {
+    let Ok(endpoint) = std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT") else {
         // Local-only mode: just fmt + env filter.
         tracing_subscriber::registry()
             .with(env_filter)
@@ -137,8 +149,7 @@ pub fn init(service_name: &str) -> Result<OtelGuard> {
             .context("install tracing subscriber (fmt-only)")?;
         tracing::info!("OTLP exporter disabled (set OTEL_EXPORTER_OTLP_ENDPOINT to enable)");
         return Ok(OtelGuard::disabled());
-    }
-    let endpoint = endpoint.unwrap();
+    };
 
     let (layer, guard) = build_otel_layer(service_name, &endpoint)?;
 
