@@ -37,8 +37,8 @@
 # `exemplar metrics ratchet`, is already decided locally: the gate-of-gates probe table carries
 # it (`probe_xtask_generated scoreboard-ratchet`), and `--baseline-only` runs that probe green
 # on the tree as it stands -- which is exactly the run that went red on every merge group.
-# PINNED = 55
-# NOT-LOCAL = 15
+# PINNED = 56
+# NOT-LOCAL = 16
 
 # --- decided locally, in the fast gauntlet -----------------------------------
 Tests <- prepush: cargo test
@@ -115,3 +115,4 @@ lake build Ck (monotonicity-gate soundness proofs) <- prepush: lake build (crate
 lake build Nucleus (econ proofs + golden seal) <- prepush: lake build (crates/nucleus-econ-kernels/lean)
 lake build Nucleus (rubric scoring proofs) <- prepush: lake build (crates/nucleus-rubric/lean)
 a real nucleus pod boots and is enforced (x86_64) <- NOT-LOCAL: real guest boot requires x86_64 KVM and vsock
+lake build + sorry-ban (proven tier) <- NOT-LOCAL: full hosted kernel replay and per-theorem axiom audit
