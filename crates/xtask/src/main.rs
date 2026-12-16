@@ -550,6 +550,19 @@ enum Command {
         #[command(subcommand)]
         cmd: CiSpecCmd,
     },
+    /// How many of the broker's egress decisions have an Aeneas-extracted Lean
+    /// theorem stating a `Pa.Egress.1` law and a Rust–Lean parity test? Reads
+    /// ci/egress-decisions.toml against the tracked tree and prints
+    /// `{"decisions": N, "proved": M, "pct": P}`; an obligation that is present
+    /// but does not hold is refused. `--check` holds the count to
+    /// ci/egress-proofs.json in both directions. See docs/egress-as-olog.md.
+    EgressProofs {
+        #[arg(long)]
+        check: bool,
+        /// Print the Shields endpoint JSON for the measured count.
+        #[arg(long)]
+        badge: bool,
+    },
     /// What network egress do live-boot pods make today, and through which
     /// path? Reads downloaded `live-boot-evidence` bundles (one directory per
     /// run) and reports declared egress, the guest's direct connects and their
@@ -688,6 +701,7 @@ mod coverage_floor;
 mod dylint_gate;
 mod econ_boundary;
 mod egress_census;
+mod egress_proofs;
 mod escape_lane;
 mod exemplar_scoreboard;
 mod fly_pools;
@@ -1023,6 +1037,9 @@ fn main() -> Result<()> {
             0 => Ok(()),
             code => std::process::exit(code),
         },
+        Command::EgressProofs { check, badge } => {
+            egress_proofs::run(&std::env::current_dir()?, check, badge)
+        }
         Command::ExemplarScoreboard { out } => exemplar_scoreboard::run(&out),
         Command::ScoreboardRatchet { current, baseline } => {
             scoreboard::scoreboard_ratchet(current.as_deref(), &baseline)
