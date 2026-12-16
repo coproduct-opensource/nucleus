@@ -592,6 +592,70 @@ mod broker_tests {
             true
         }
     }
+    /// #3312. Compare the returned disposition and the complete ordered
+    /// evidence stream, including the second event when a grant is used.
+    #[test]
+    fn mapped_decision_and_recorded_evidence_agree() {
+        use VerdictOutcome::{Allow, Deny, RequiresApproval};
+        use portcullis::ConsentMode;
+        for allowed in [false, true] {
+            for required in [false, true] {
+                for granted in [false, true] {
+                    let mut policy = PermissionLattice::permissive();
+                    let op = Operation::WriteFiles;
+                    policy.declare(
+                        op,
+                        if required {
+                            ConsentMode::RequiresApproval
+                        } else {
+                            ConsentMode::Autonomous
+                        },
+                    );
+                    if !allowed {
+                        policy.capabilities.write_files = CapabilityLevel::Never;
+                    }
+                    let sink = Sink::default();
+                    let result = decide_and_record(
+                        MediationEnv {
+                            sink: &sink,
+                            actor: ActorIdentity::Unknown,
+                            transport: "http",
+                            grants: if granted { &GuestGrant } else { &NoGrants },
+                            shadow: &crate::host_decide::HostDecide::Off,
+                        },
+                        &mut Kernel::new(policy),
+                        &FlowGraph::new(),
+                        op,
+                        "notes.txt",
+                    );
+                    let events = sink.0.lock().unwrap();
+                    match (allowed, required, granted) {
+                        (false, _, _) => {
+                            assert!(matches!(events.as_slice(), [Deny { .. }]));
+                            assert!(matches!(result, Err(d) if d.reason.is_some()));
+                        }
+                        (true, false, _) => {
+                            assert!(matches!(events.as_slice(), [Allow]));
+                            assert!(result.is_ok());
+                        }
+                        (true, true, false) => {
+                            assert!(matches!(events.as_slice(), [RequiresApproval { .. }]));
+                            assert!(matches!(result, Err(d) if d.reason.is_none()
+                                && matches!(d.error, ApiError::Nucleus(NucleusError::ApprovalRequired { .. }))));
+                        }
+                        (true, true, true) => {
+                            assert!(matches!(
+                                events.as_slice(),
+                                [RequiresApproval { .. }, Allow]
+                            ));
+                            assert!(result.is_ok());
+                        }
+                    }
+                }
+            }
+        }
+    }
+
     fn submit(
         policy: PermissionLattice,
         graph: &FlowGraph,
