@@ -34,7 +34,8 @@
 //!   resolve its operands and return to the spelled primitive types, without a call, coercion
 //!   or dependency on an external constant. Use Aeneas regen-diff for non-leaf functions.
 //! * `parity`, `typestate-fault-injection` — the artifact is a `#[test]` function
-//!   (`<file>::<name>`) whose body names the function.
+//!   (`<file>::<name>`) whose body names the function. A direct or conditional
+//!   `ignore` on that test cannot discharge the row. Execution remains a CI check.
 //! * `missing` — no artifact; the row must be `allowlisted` with a `tracking` issue, and no
 //!   other row may cover the same function (an allowlist entry for a covered function is
 //!   stale).
@@ -361,12 +362,21 @@ fn check_test(tree: &Tree, row: &Row, artifact: &str) -> Result<Vec<String>> {
         return Ok(vec![format!("`{artifact}` is not <file>::<test>")]);
     };
     let bodies = rust::bodies(tree.root, &file, name)?;
-    let Some(body) = bodies.iter().find(|b| b.test) else {
+    let mut tests = bodies.iter().filter(|b| b.test);
+    let Some(body) = tests.next() else {
         return Ok(vec![format!(
             "no #[test] fn `{name}` in {}",
             file.display()
         )]);
     };
+    if tests.next().is_some() {
+        return Ok(vec![format!("ambiguous test artifact `{artifact}`")]);
+    }
+    if body.may_ignore {
+        return Ok(vec![format!(
+            "test `{artifact}` may be ignored, check ignore and cfg_attr attributes"
+        )]);
+    }
     let leaf = rust::leaf(&row.function);
     Ok(if body.idents.contains(leaf) {
         Vec::new()
