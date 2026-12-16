@@ -503,9 +503,9 @@ mod tests {
         SigningKey::from_bytes(&[seed; 32])
     }
 
-    const N0: [u8; 16] = [0u8; 16];
-    const N1: [u8; 16] = [1u8; 16];
-    const N2: [u8; 16] = [2u8; 16];
+    fn nonce(fill: u8) -> [u8; 16] {
+        [fill; 16]
+    }
 
     fn root_scope() -> TokenScope {
         TokenScope::new(
@@ -515,7 +515,7 @@ mod tests {
     }
 
     fn root_token(issuer: &SigningKey) -> SignedTaskRef {
-        SignedTaskRef::issue("task-1", root_scope(), N0, 1_000, 500, issuer)
+        SignedTaskRef::issue("task-1", root_scope(), nonce(0), 1_000, 500, issuer)
     }
 
     // 1. A valid, honestly-signed token verifies under the issuer key.
@@ -525,7 +525,7 @@ mod tests {
         let vk = issuer.verifying_key().to_bytes();
         let token = root_token(&issuer);
         let scope = token
-            .verify(&vk, 1_200, &N0)
+            .verify(&vk, 1_200, &nonce(0))
             .expect("honest token must verify");
         assert_eq!(scope, &root_scope());
     }
@@ -797,7 +797,7 @@ mod tests {
         let token = SignedTaskRef::issue_under_authority(
             "task-1",
             root_scope(),
-            N0,
+            nonce(0),
             1_000,
             500,
             &issuer,
@@ -832,7 +832,7 @@ mod tests {
         let token = SignedTaskRef::issue_under_authority(
             "task-1",
             root_scope(),
-            N0,
+            nonce(0),
             1_000,
             500,
             &issuer,
@@ -840,7 +840,7 @@ mod tests {
         );
         let mut child = token.attenuate(
             TokenScope::new(vec![Operation::ReadFiles], vec!["src/**".to_string()]),
-            N1,
+            nonce(1),
             1_100,
             300,
             &key(2),
@@ -852,7 +852,7 @@ mod tests {
             .to_bytes()
             .to_vec();
         assert_eq!(
-            child.verify(&vk, 1_200, &N1),
+            child.verify(&vk, 1_200, &nonce(1)),
             Err(TokenError::AuthoritySwitched { block: 1 })
         );
     }
