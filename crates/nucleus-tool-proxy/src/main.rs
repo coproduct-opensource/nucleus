@@ -1975,6 +1975,7 @@ async fn main() -> Result<(), ApiError> {
         )
         .route("/v1/health", get(health))
         .route("/v1/read", post(read_file))
+        .route("/v1/policy", post(pod_policy))
         .route("/v1/artifact", post(artifact::read))
         .route("/v1/write", post(write_file))
         .route("/v1/run", post(run_command))
@@ -2675,6 +2676,43 @@ pub(crate) fn ingest_content_hash(bytes: &[u8]) -> nucleus_ifc_kernel::ContentHa
     hasher.update(bytes);
     let digest: [u8; 32] = hasher.finalize().into();
     nucleus_ifc_kernel::ContentHash::from_bytes(digest)
+}
+
+// Project only the certified policy into the inspection handler.
+pub(crate) struct PodPolicyView(PermissionLattice);
+
+impl axum::extract::FromRef<AppState> for PodPolicyView {
+    fn from_ref(state: &AppState) -> Self {
+        Self(state.runtime.policy().clone())
+    }
+}
+
+/// Inspect the effective command rules, paths and named compartments.
+/// A command-rule match never grants permission to spawn a process or
+/// replaces effect authorization.
+pub(crate) async fn pod_policy(
+    State(PodPolicyView(policy)): State<PodPolicyView>,
+    body: Option<Json<serde_json::Value>>,
+) -> Json<serde_json::Value> {
+    let verdict = body.as_ref().and_then(|Json(b)| b.get("argv")).map(|argv| {
+        argv.as_array()
+            .and_then(|a| {
+                a.iter()
+                    .map(serde_json::Value::as_str)
+                    .collect::<Option<Vec<_>>>()
+            })
+            .is_some_and(|words| policy.commands.can_execute_argv(&words))
+    });
+    let compartments: Vec<String> = portcullis::cert_compartment::named_of(&policy.capabilities)
+        .into_iter()
+        .map(|k| k.0)
+        .collect();
+    Json(serde_json::json!({
+        "commands": policy.commands,
+        "paths": policy.paths,
+        "compartments": compartments,
+        "allowed": verdict,
+    }))
 }
 
 async fn read_file(

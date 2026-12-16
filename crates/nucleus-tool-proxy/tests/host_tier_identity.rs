@@ -38,7 +38,7 @@ impl Drop for Proxy {
 
 /// Start the proxy as a host-tier launcher does: the socket, a public approval
 /// key, the session task token, and the run's minted identity. Nothing else.
-async fn launch(root: &Path) -> (Proxy, std::path::PathBuf) {
+async fn launch(root: &Path, profile: &str) -> (Proxy, std::path::PathBuf) {
     let ws = root.join("workspace");
     std::fs::create_dir_all(&ws).unwrap();
     std::fs::write(ws.join("notes.txt"), CONTENTS).unwrap();
@@ -47,7 +47,7 @@ async fn launch(root: &Path) -> (Proxy, std::path::PathBuf) {
         &spec_path,
         serde_json::to_vec(&json!({
             "apiVersion":"nucleus/v1", "kind":"Pod", "metadata":{"name":"host-tier-identity"},
-            "spec":{"work_dir":ws,"policy":{"type":"profile","name":"permissive"}}
+            "spec":{"work_dir":ws,"policy":{"type":"profile","name":profile}}
         }))
         .unwrap(),
     )
@@ -134,7 +134,7 @@ async fn launch(root: &Path) -> (Proxy, std::path::PathBuf) {
 async fn a_host_tier_proxy_is_proven_by_its_minted_identity() {
     let _ = nucleus_tls_provider::ring_provider().install_default();
     let root = tempfile::tempdir().unwrap();
-    let (_proxy, socket) = launch(root.path()).await;
+    let (_proxy, socket) = launch(root.path(), "permissive").await;
     let client = reqwest::Client::builder()
         .unix_socket(socket)
         .build()
@@ -167,4 +167,69 @@ async fn a_host_tier_proxy_is_proven_by_its_minted_identity() {
     let body = response.text().await.unwrap();
     assert_eq!(status, 200, "{body}");
     assert!(body.contains(CONTENTS), "{body}");
+}
+
+/// The policy query describes command rules only. Even a matching rule
+/// cannot grant a missing RunBash capability or widen the read-only task.
+#[tokio::test]
+async fn a_command_rule_match_does_not_grant_execution() -> Result<(), Box<dyn std::error::Error>> {
+    let _ = nucleus_tls_provider::ring_provider().install_default();
+    let root = tempfile::tempdir()?;
+    let (_proxy, socket) = launch(root.path(), "read_only").await;
+    let client = reqwest::Client::builder()
+        .unix_socket(socket)
+        .timeout(Duration::from_secs(10))
+        .build()?;
+    let policy = nucleus_spec::PolicySpec::Profile {
+        name: "read_only".into(),
+    }
+    .resolve()?;
+    assert_eq!(
+        policy.capabilities.run_bash,
+        portcullis::CapabilityLevel::Never
+    );
+    let url = "http://localhost/v1/policy";
+    let view: Value = client
+        .post(url)
+        .send()
+        .await?
+        .error_for_status()?
+        .json()
+        .await?;
+    assert_eq!(view.get("allowed"), Some(&Value::Null));
+    assert_eq!(view["commands"], json!(policy.commands));
+    assert_eq!(view["paths"], json!(policy.paths));
+    assert!(view["compartments"].is_array());
+    assert!(policy.commands.can_execute("ls"));
+    for (argv, expected) in [
+        (json!(["ls"]), true),
+        (json!([]), false),
+        (json!(["ls", 1]), false),
+    ] {
+        let mut response: Value = client
+            .post(url)
+            .json(&json!({"argv":argv}))
+            .send()
+            .await?
+            .error_for_status()?
+            .json()
+            .await?;
+        assert_eq!(response["allowed"].take(), expected);
+        assert_eq!(response, view);
+    }
+    let denied = client
+        .post("http://localhost/v1/run")
+        .json(&json!({"args":["ls"]}))
+        .send()
+        .await?;
+    assert_eq!(denied.status().as_u16(), 403);
+    let malformed = client
+        .post(url)
+        .header("content-type", "application/json")
+        .body("{")
+        .send()
+        .await?;
+    assert_eq!(malformed.status().as_u16(), 400);
+    assert_eq!(client.get(url).send().await?.status().as_u16(), 405);
+    Ok(())
 }

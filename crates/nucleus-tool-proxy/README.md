@@ -2,6 +2,18 @@
 
 HTTP JSON tool proxy that runs inside a pod (VM) and enforces nucleus policies.
 
+## Inspecting the pod’s policy
+
+`POST /v1/policy` returns the effective command rules, path rules and active
+named compartments. With no proposal, `allowed` is null. With a JSON proposal
+such as `{"argv":["ls"]}`, `allowed` reports only whether the argument list
+matches the command rules. An empty list or a non-string argument returns false.
+
+**A match grants no permission to execute.** A read-only pod can match
+`ls` while its execution capability is disabled. Send each operation through
+its normal authorized interface. Never use this response to launch a process
+directly or skip an approval.
+
 ## Ordinary HTTP clients
 
 `nucleus-egress-http` exposes the pod's declared broker upstreams on guest

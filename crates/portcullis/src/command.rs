@@ -209,6 +209,13 @@ impl CommandLattice {
         }
     }
 
+    /// Check a proposed argument vector using the same quoting and rule order
+    /// as the command-string policy. This does not grant execution authority.
+    #[must_use]
+    pub fn can_execute_argv(&self, argv: &[&str]) -> bool {
+        !argv.is_empty() && self.can_execute(&shell_words::join(argv))
+    }
+
     /// Check if a command is allowed.
     ///
     /// A command is allowed if:
@@ -955,6 +962,25 @@ mod tests {
         let json = serde_json::to_string(&patterns).unwrap();
         let back: Vec<ArgPattern> = serde_json::from_str(&json).unwrap();
         assert_eq!(back, patterns);
+    }
+
+    #[test]
+    fn argv_inspection_preserves_command_boundaries() {
+        let policy = CommandLattice::default();
+        assert!(!policy.can_execute_argv(&[]));
+        assert!(policy.can_execute_argv(&["cargo", "test"]));
+        assert!(!policy.can_execute_argv(&["cargo test"]));
+        for argv in [
+            &["cargo", "test", "two words"][..],
+            &["cargo", "test", ""],
+            &["git", "status", "a'b"],
+            &["rm", "-rf", "/"],
+        ] {
+            assert_eq!(
+                policy.can_execute_argv(argv),
+                policy.can_execute(&shell_words::join(argv))
+            );
+        }
     }
 
     #[test]

@@ -76,6 +76,10 @@ pub const NOT_AN_EFFECT: &[(&str, &str)] = &[
         "liveness probe: names no path, host or command",
     ),
     (
+        "http /v1/policy",
+        "reads the pod’s own certified policy and evaluates a proposed argv without executing it",
+    ),
+    (
         "http /v1/workload/result",
         "the pod's own workload outcome, written by the supervisor; takes no agent-named resource",
     ),
@@ -651,6 +655,7 @@ mod tests {
                 fn main() {
                     Router::new()
                         .route("/v1/health", get(health))
+                        .route("/v1/policy", post(pod_policy))
                         .route("/v1/read", post(read_file))
                         .route("/v1/glob", post(glob_search))
                         .route("/v1/memory/write", post(memory_write))
@@ -663,6 +668,7 @@ mod tests {
                         .route("/v1/raw", post(raw));
                 }
                 async fn health() {}
+                async fn pod_policy() {}
                 async fn result() {}
                 async fn approve() {}
                 const T: &str = "AuthTier::ApprovalEd25519Drand";
@@ -710,8 +716,8 @@ mod tests {
         assert_eq!(tier("http /v1/approve"), Tier::Checked, "own authority");
         assert_eq!(tier("http /v1/raw"), Tier::Unchecked);
         let c = census_of(&es);
-        // 12 entries, 4 declared not-an-effect, 2 sealed.
-        assert_eq!((c.population, c.discharged, c.undeclared), (8, 2, 4));
+        // 13 entries, 5 declared not-an-effect, 2 sealed.
+        assert_eq!((c.population, c.discharged, c.undeclared), (8, 2, 5));
     }
 
     /// The anti-over-claim rule: an own-authority row whose evidence is gone
