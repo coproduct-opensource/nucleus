@@ -6,7 +6,7 @@
 #
 # Prerequisites:
 #   - Nix with flakes enabled, OR:
-#   - Charon (https://github.com/AeneasVerif/charon) with nightly-2026-02-07
+#   - Charon (https://github.com/AeneasVerif/charon) with nightly-2026-11-25
 #   - Aeneas (https://github.com/AeneasVerif/aeneas) OCaml build
 #
 # Usage:
@@ -31,10 +31,10 @@ echo "Step 1: Extracting Rust MIR with Charon..."
 cd "$CORE_DIR"
 
 if command -v charon &>/dev/null; then
-    charon --cargo --crate portcullis-core
+    charon cargo --preset aeneas
 elif command -v nix &>/dev/null; then
     echo "  (using nix run for charon)"
-    nix run github:aeneasverif/aeneas#charon -- --cargo --crate portcullis-core
+    nix run github:AeneasVerif/aeneas/b89ab1eb38812ae8d668fae9974bbb92ca3eb37f#charon -- cargo --preset aeneas
 else
     echo "ERROR: Neither 'charon' nor 'nix' found in PATH."
     echo "Install Nix: https://nixos.org/download.html"
@@ -42,7 +42,7 @@ else
     exit 1
 fi
 
-LLBC_FILE="$CORE_DIR/portcullis-core.llbc"
+LLBC_FILE="$CORE_DIR/portcullis_core.llbc"
 if [ ! -f "$LLBC_FILE" ]; then
     echo "ERROR: Charon did not produce $LLBC_FILE"
     exit 1
@@ -58,7 +58,7 @@ if command -v aeneas &>/dev/null; then
     aeneas -backend lean "$LLBC_FILE" -dest "$OUTPUT_DIR"
 elif command -v nix &>/dev/null; then
     echo "  (using nix run for aeneas)"
-    nix run github:aeneasverif/aeneas -- -backend lean "$LLBC_FILE" -dest "$OUTPUT_DIR"
+    nix run github:AeneasVerif/aeneas/b89ab1eb38812ae8d668fae9974bbb92ca3eb37f -- -backend lean "$LLBC_FILE" -dest "$OUTPUT_DIR"
 else
     echo "ERROR: Neither 'aeneas' nor 'nix' found in PATH."
     exit 1

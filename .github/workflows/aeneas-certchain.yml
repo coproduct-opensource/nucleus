@@ -43,8 +43,8 @@ permissions:
   contents: read
 
 env:
-  AENEAS_RELEASE: nightly-2026.06.10
-  CHARON_NIGHTLY: nightly-2026-06-01
+  AENEAS_RELEASE: nightly-2026.12.14-b89ab1e
+  CHARON_NIGHTLY: nightly-2026-11-25
   EXTRACT_ROOT: portcullis_core::certchain::chain_attenuates
 
 jobs:
@@ -122,10 +122,10 @@ jobs:
           done
           for pair in "Types.lean:Types.lean" "Funs.lean:Funs.lean" "FunsExternal_Template.lean:FunsExternal.lean"; do
             src="${pair%%:*}"; dst="${pair##*:}"
-            if ! diff -q <(sed 's/^import PortcullisCoreCertChain\./import PortcullisCore./; s/^-- Filled from FunsExternal_Template.lean:.*$/-- This is a template file: rename it to "FunsExternal.lean" and fill the holes./' "$DST/$dst") "$SRC/$src" > /dev/null 2>&1; then
+            if ! diff -q <(sed 's/^\(public \)\{0,1\}import PortcullisCoreCertChain\./\1import PortcullisCore./; s/^-- Filled from FunsExternal_Template.lean:.*$/-- This is a template file: rename it to "FunsExternal.lean" and fill the holes./' "$DST/$dst") "$SRC/$src" > /dev/null 2>&1; then
               echo "::warning::generated-certchain $dst drifted from the committed copy — building against the fresh canonical extraction"
             fi
-            sed 's/^import PortcullisCore\./import PortcullisCoreCertChain./; s/^-- This is a template file: rename it to "FunsExternal.lean" and fill the holes.$/-- Filled from FunsExternal_Template.lean: the one external, '"\`Iter::fold\`"', stays an axiom (see CertChainMonotoneExtracted.lean)./' "$SRC/$src" > "$DST/$dst"
+            sed 's/^\(public \)\{0,1\}import PortcullisCore\./\1import PortcullisCoreCertChain./; s/^-- This is a template file: rename it to "FunsExternal.lean" and fill the holes.$/-- Filled from FunsExternal_Template.lean: the one external, '"\`Iter::fold\`"', stays an axiom (see CertChainMonotoneExtracted.lean)./' "$SRC/$src" > "$DST/$dst"
           done
           echo "generated-certchain/ canonicalized from the fresh extraction; theorem builds against it."
 
@@ -156,12 +156,39 @@ jobs:
           package: crates/portcullis-core/lean
           # Both Lean targets import Aeneas. Fetch the upstream modules used by its pinned library.
           modules: |
-            Mathlib.Algebra.Algebra.ZMod
-            Mathlib.RingTheory.Int.Basic
-            Mathlib.Data.Nat.Bitwise
-            Mathlib.Data.BitVec
             Batteries.Data.BitVec.Lemmas
+            Mathlib.Algebra.Algebra.ZMod
+            Mathlib.Algebra.Group.Basic
+            Mathlib.Algebra.Order.Floor.Div
+            Mathlib.Algebra.Order.Ring.Canonical
+            Mathlib.Algebra.Order.Sub.Basic
+            Mathlib.Algebra.Order.Sub.Defs
             Mathlib.Control.Monad.Cont
+            Mathlib.Data.BitVec
+            Mathlib.Data.Fin.Basic
+            Mathlib.Data.Int.Cast.Basic
+            Mathlib.Data.Int.GCD
+            Mathlib.Data.Int.Init
+            Mathlib.Data.List.GetD
+            Mathlib.Data.List.Monad
+            Mathlib.Data.Nat.Basic
+            Mathlib.Data.Nat.Bitwise
+            Mathlib.Data.Nat.Cast.Basic
+            Mathlib.Data.Nat.Log
+            Mathlib.Data.ZMod.Basic
+            Mathlib.Order.Basic
+            Mathlib.Order.FixedPoints
+            Mathlib.RingTheory.Int.Basic
+            Mathlib.Tactic.Attr.Register
+            Mathlib.Tactic.Basic
+            Mathlib.Tactic.Core
+            Mathlib.Tactic.DefEqTransformations
+            Mathlib.Tactic.Linarith
+            Mathlib.Tactic.OfNat
+            Mathlib.Tactic.Ring
+            Mathlib.Tactic.Ring.RingNF
+            Mathlib.Tactic.Simproc.ExistsAndEq
+            Mathlib.Tactic.Tauto
 
       - name: Build Lean project with cached artifacts
         uses: leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee # v1

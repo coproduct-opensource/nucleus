@@ -98,8 +98,8 @@ theorem pinned_admits_only_equality (floor measure : Nat) :
     base is still refused, which is the property a loose bound would lose. -/
 theorem derived_floor_catches_a_regression {base branch : Nat}
     (h : branch < base) : passesDerived base branch = false := by
-  simp [passesDerived, boundedBelow, derivedFloor]
-  omega
+  apply decide_eq_false
+  exact Nat.not_le.mpr h
 
 /-- **And an improvement is admitted.** This is the case that failed twice on
     2026-09-21. -/
@@ -115,10 +115,10 @@ theorem derived_floor_admits_an_improvement {base branch : Nat}
 theorem derived_floor_is_confluent {base a b m : Nat}
     (ha : passesDerived base a = true) (hb : passesDerived base b = true)
     (hm : a ≤ m ∨ b ≤ m) : passesDerived base m = true := by
-  simp [passesDerived, boundedBelow, derivedFloor] at ha hb ⊢
+  apply decide_eq_true
   cases hm with
-  | inl h => omega
-  | inr h => omega
+  | inl h => exact Nat.le_trans (of_decide_eq_true ha) h
+  | inr h => exact Nat.le_trans (of_decide_eq_true hb) h
 
 /-- **The pinned rule is not confluent.** Two branches each pinned at their own
     measurement, and a merge measuring more than both: the merge fails against

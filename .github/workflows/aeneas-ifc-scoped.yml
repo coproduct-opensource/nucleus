@@ -67,9 +67,9 @@ permissions:
 env:
   # Pin to the Aeneas prebuilt nightly that generated the committed generated-ifc/.
   # Update this AND regenerate generated-ifc/ together.
-  AENEAS_RELEASE: nightly-2026.06.10
+  AENEAS_RELEASE: nightly-2026.12.14-b89ab1e
   # Charon needs a specific nightly for rustc-dev components.
-  CHARON_NIGHTLY: nightly-2026-06-01
+  CHARON_NIGHTLY: nightly-2026-11-25
   # The scoped extraction roots — name them exactly as Charon sees the paths.
   EXTRACT_ROOTS: "nucleus_ifc_kernel::extracted::ifc_integrity::iflows_to,nucleus_ifc_kernel::extracted::ifc_integrity::imeet,nucleus_ifc_kernel::extracted::ifc_integrity::irun_step,nucleus_ifc_kernel::extracted::ifc_confidentiality::cflows_to,nucleus_ifc_kernel::extracted::ifc_confidentiality::cjoin,nucleus_ifc_kernel::extracted::ifc_confidentiality::crun_step,nucleus_ifc_kernel::extracted::ifc_authority::aflows_to,nucleus_ifc_kernel::extracted::ifc_authority::ameet,nucleus_ifc_kernel::extracted::ifc_authority::arun_step,nucleus_ifc_kernel::extracted::ifc_derivation::djoin,nucleus_ifc_kernel::extracted::ifc_derivation::dleq,nucleus_ifc_kernel::extracted::ifc_derivation::drun_step,nucleus_ifc_kernel::extracted::ifc_provenance::punion,nucleus_ifc_kernel::extracted::ifc_provenance::psubset,nucleus_ifc_kernel::extracted::ifc_provenance::prun_step,nucleus_ifc_kernel::extracted::mediation::scope_admits,nucleus_ifc_kernel::extracted::mediation::opcode,nucleus_ifc_kernel::extracted::mediation::sinkcode,nucleus_ifc_kernel::extracted::mediation::med_step,nucleus_ifc_kernel::extracted::mediation::med_idle,nucleus_ifc_kernel::extracted::credential::sinkrank,nucleus_ifc_kernel::extracted::credential::sink_ceiling,nucleus_ifc_kernel::extracted::credential::cred_may_deliver,nucleus_ifc_kernel::extracted::credential::credential_may_reach,nucleus_ifc_kernel::extracted::egress::netmask,nucleus_ifc_kernel::extracted::egress::in_cidr,nucleus_ifc_kernel::extracted::egress::rule_matches,nucleus_ifc_kernel::extracted::egress::rule_admits,nucleus_ifc_kernel::extracted::capability_quantale::caprank,nucleus_ifc_kernel::extracted::capability_quantale::capunit,nucleus_ifc_kernel::extracted::capability_quantale::capbot,nucleus_ifc_kernel::extracted::capability_quantale::capmeet,nucleus_ifc_kernel::extracted::capability_quantale::capjoin,nucleus_ifc_kernel::extracted::capability_quantale::capleq,nucleus_ifc_kernel::extracted::capability_quantale::capresidual,nucleus_ifc_kernel::extracted::identity::matcode,nucleus_ifc_kernel::extracted::identity::prinrank,nucleus_ifc_kernel::extracted::identity::mat_label,nucleus_ifc_kernel::extracted::identity::principal_ceiling,nucleus_ifc_kernel::extracted::identity::ident_may_deliver,nucleus_ifc_kernel::extracted::identity::identity_reaches_workload,nucleus_ifc_kernel::extracted::channel::chanrank,nucleus_ifc_kernel::extracted::channel::is_public,nucleus_ifc_kernel::extracted::channel::channel_admits,nucleus_ifc_kernel::extracted::channel::channel_reaches_workload,nucleus_ifc_kernel::extracted::declassify::mask_admits,nucleus_ifc_kernel::extracted::declassify::effective_conf,nucleus_ifc_kernel::extracted::declassify::declass_release_ok,nucleus_ifc_kernel::extracted::declassify::declass_fresh,nucleus_ifc_kernel::extracted::declassify::declass_step,nucleus_ifc_kernel::extracted::declassify::value_authorized"
 
@@ -191,7 +191,7 @@ jobs:
 
       # --- Canonicalize: build the theorem against the FRESH extraction ---
       # The freshly-generated scoped slice IS the canonical Aeneas output of the
-      # current pinned toolchain (charon 0.1.210 / aeneas nightly-2026.06.02), so
+      # current pinned toolchain, so
       # we install it as generated-ifc/ and build the theorem against it. Drift vs
       # the previously-committed copy is a reproducibility note (logged as a
       # warning), NOT a validity failure — the committed copy is genuine Aeneas
@@ -211,7 +211,7 @@ jobs:
             if [ ! -f "$SRC/$f" ]; then
               echo "ERROR: Aeneas did not emit $f (scoped extraction failed)"; exit 1
             fi
-            if ! diff -q <(sed 's/^import PortcullisCore[A-Za-z]*\.Types$/import NucleusIfcKernel.Types/' "$DST/$f") "$SRC/$f" > /dev/null 2>&1; then
+            if ! diff -q <(sed 's/^\(public \)\{0,1\}import PortcullisCore[A-Za-z]*\.Types$/import NucleusIfcKernel.Types/' "$DST/$f") "$SRC/$f" > /dev/null 2>&1; then
               echo "::warning::generated $f drifted from the committed copy — building against the fresh canonical extraction"
             fi
           done
@@ -259,7 +259,7 @@ jobs:
             if [ ! -f "$SRC/$f" ]; then
               echo "ERROR: Aeneas did not emit $f (scoped extraction failed)"; exit 1
             fi
-            if ! diff -q <(sed 's/^import PortcullisCore[A-Za-z]*\.Types$/import NucleusIfcKernel.Types/' "$DST/$f") "$SRC/$f" > /dev/null 2>&1; then
+            if ! diff -q <(sed 's/^\(public \)\{0,1\}import PortcullisCore[A-Za-z]*\.Types$/import NucleusIfcKernel.Types/' "$DST/$f") "$SRC/$f" > /dev/null 2>&1; then
               echo "::warning::generated-egress $f drifted from the committed copy — building against the fresh canonical extraction"
             fi
           done
@@ -276,7 +276,7 @@ jobs:
             if [ ! -f "$SRC/$f" ]; then
               echo "ERROR: Aeneas did not emit $f (scoped extraction failed)"; exit 1
             fi
-            if ! diff -q <(sed 's/^import PortcullisCore[A-Za-z]*\.Types$/import NucleusIfcKernel.Types/' "$DST/$f") "$SRC/$f" > /dev/null 2>&1; then
+            if ! diff -q <(sed 's/^\(public \)\{0,1\}import PortcullisCore[A-Za-z]*\.Types$/import NucleusIfcKernel.Types/' "$DST/$f") "$SRC/$f" > /dev/null 2>&1; then
               echo "::warning::generated-credential $f drifted from the committed copy — building against the fresh canonical extraction"
             fi
           done
@@ -306,7 +306,7 @@ jobs:
             if [ ! -f "$SRC/$f" ]; then
               echo "ERROR: Aeneas did not emit $f (scoped extraction failed)"; exit 1
             fi
-            if ! diff -q <(sed 's/^import PortcullisCore[A-Za-z]*\.Types$/import NucleusIfcKernel.Types/' "$DST/$f") "$SRC/$f" > /dev/null 2>&1; then
+            if ! diff -q <(sed 's/^\(public \)\{0,1\}import PortcullisCore[A-Za-z]*\.Types$/import NucleusIfcKernel.Types/' "$DST/$f") "$SRC/$f" > /dev/null 2>&1; then
               echo "::warning::generated-cap-quantale $f drifted from the committed copy — building against the fresh canonical extraction"
             fi
           done
@@ -327,7 +327,7 @@ jobs:
             if [ ! -f "$SRC/$f" ]; then
               echo "ERROR: Aeneas did not emit $f (scoped extraction failed)"; exit 1
             fi
-            if ! diff -q <(sed 's/^import PortcullisCore[A-Za-z]*\.Types$/import NucleusIfcKernel.Types/' "$DST/$f") "$SRC/$f" > /dev/null 2>&1; then
+            if ! diff -q <(sed 's/^\(public \)\{0,1\}import PortcullisCore[A-Za-z]*\.Types$/import NucleusIfcKernel.Types/' "$DST/$f") "$SRC/$f" > /dev/null 2>&1; then
               echo "::warning::generated-identity $f drifted from the committed copy — building against the fresh canonical extraction"
             fi
           done
@@ -347,7 +347,7 @@ jobs:
             if [ ! -f "$SRC/$f" ]; then
               echo "ERROR: Aeneas did not emit $f (scoped extraction failed)"; exit 1
             fi
-            if ! diff -q <(sed 's/^import PortcullisCore[A-Za-z]*\.Types$/import NucleusIfcKernel.Types/' "$DST/$f") "$SRC/$f" > /dev/null 2>&1; then
+            if ! diff -q <(sed 's/^\(public \)\{0,1\}import PortcullisCore[A-Za-z]*\.Types$/import NucleusIfcKernel.Types/' "$DST/$f") "$SRC/$f" > /dev/null 2>&1; then
               echo "::warning::generated-channel $f drifted from the committed copy — building against the fresh canonical extraction"
             fi
           done
@@ -370,7 +370,7 @@ jobs:
             if [ ! -f "$SRC/$f" ]; then
               echo "ERROR: Aeneas did not emit $f (scoped extraction failed)"; exit 1
             fi
-            if ! diff -q <(sed 's/^import PortcullisCore[A-Za-z]*\.Types$/import NucleusIfcKernel.Types/' "$DST/$f") "$SRC/$f" > /dev/null 2>&1; then
+            if ! diff -q <(sed 's/^\(public \)\{0,1\}import PortcullisCore[A-Za-z]*\.Types$/import NucleusIfcKernel.Types/' "$DST/$f") "$SRC/$f" > /dev/null 2>&1; then
               echo "::warning::generated-declass $f drifted from the committed copy — building against the fresh canonical extraction"
             fi
           done

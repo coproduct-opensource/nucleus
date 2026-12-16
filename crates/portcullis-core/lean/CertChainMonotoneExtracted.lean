@@ -41,9 +41,8 @@
   the fold SHAPE, hand-written over `List L`; its single step is proven equal
   by `rfl` (`foldAttenuates_step_eq_extracted`) to the GENUINELY EXTRACTED
   closure body `call_mut` — the `if ok then leq next prev else false` and the
-  clone — not a re-typed `leq`. Checked with the pinned toolchain
-  (charon 0.1.223 / aeneas d71d2e3): `Iter::fold` is still external there, so
-  the pure-core-plus-parity pattern stays the honest one (#2452).
+  clone. The checked-in extraction still declares `Iter::fold` externally.
+  The audit below checks that all four proofs use only standard Lean axioms.
 
   # Hypotheses
 
@@ -51,6 +50,8 @@
   about what the walk CHECKED, so it holds for any `leq`, lawful or not.
 -/
 
+import Lean.Elab.Command
+import Lean.Util.CollectAxioms
 import PortcullisCoreCertChain.Types
 import PortcullisCoreCertChain.Funs
 
@@ -59,7 +60,7 @@ open Aeneas Aeneas.Std Result ControlFlow Error
 namespace CertChainMonotoneExtracted
 
 abbrev Step {L : Type} (inst : portcullis_core.category.Lattice L) :=
-  portcullis_core.certchain.chain_attenuates.closure.Insts.CoreOpsFunctionFnMutPairPairBoolLSharedLPairBoolL.call_mut
+  portcullis_core.certchain.chain_attenuates.closure.Insts.CoreOpsFunctionFnMutPairPairBoolLShared2LPairBoolL.call_mut
     inst ()
 
 /-- The extracted closure's step, unwrapped: literally the generated body,
@@ -115,10 +116,10 @@ theorem foldAttenuates_false_stays_false (prev : L) (l : List L) (b : Bool) (las
   induction l generalizing prev with
   | nil =>
     simp only [foldAttenuates] at h
-    exact (Prod.mk.inj (ok.inj h)).1.symm
+    exact (Prod.mk.inj (Result.ok_injective h)).1.symm
   | cons x xs ih =>
     rw [foldAttenuates_step_eq_extracted, call_mut_eq] at h
-    simp only [Bool.false_eq_true, ↓reduceIte, bind_tc_ok, hclone x] at h
+    simp only [Bool.false_eq_true, ↓reduceIte, hclone x, bind_ok] at h
     exact ih x h
 
 /-- **The theorem.** A walk that returns `true` checked every hop. -/
@@ -129,41 +130,46 @@ theorem foldAttenuates_true_implies_chain (prev : L) (l : List L) (last : L)
   | cons x xs ih =>
     rw [foldAttenuates_step_eq_extracted, call_mut_eq] at h
     simp only [↓reduceIte] at h
-    cases hleq : inst.leq x prev with
-    | ok step =>
-      rw [hleq] at h
-      simp only [bind_tc_ok, hclone x] at h
+    cases hleq : inst.leq x prev using Result.cases with
+    | ret step =>
+      simp only [hleq, hclone x, bind_ok] at h
       cases step with
       | true => exact ⟨hleq, ih x h⟩
       | false =>
         have := foldAttenuates_false_stays_false hclone x xs true last h
         exact absurd this (by decide)
-    | fail e => rw [hleq] at h; simp at h
-    | div => rw [hleq] at h; simp at h
+    | vis effect continuation => simp [hleq] at h
+    | div => simp [hleq] at h
 
 /-- Stated on the walk itself: `chain_attenuates` answering `true` means no
     hop of the chain escalates, for a chain of any length. -/
 theorem chain_attenuates_monotone (root : L) (l : List L)
     (h : chainAttenuates inst root l = ok true) : ChainLeq inst root l := by
   unfold chainAttenuates at h
-  cases hf : foldAttenuates inst (true, root) l with
-  | ok p =>
+  cases hf : foldAttenuates inst (true, root) l using Result.cases with
+  | ret p =>
     obtain ⟨b, last⟩ := p
-    rw [hf] at h
-    simp only [bind_tc_ok] at h
-    have hb : b = true := ok.inj h
+    have hb : b = true := by simpa [hf] using h
     subst hb
     exact foldAttenuates_true_implies_chain hclone root l last hf
-  | fail e => rw [hf] at h; simp at h
-  | div => rw [hf] at h; simp at h
+  | vis effect continuation => simp [hf] at h
+  | div => simp [hf] at h
 
 end
 
 end CertChainMonotoneExtracted
 
--- Axiom audit (read by CI from the build log): expected `[propext, Quot.sound]`
--- for the two inductive theorems and NO axioms for the two `rfl` bridges. No
--- `sorryAx`; the opaque `Iter::fold` axiom is never invoked by any proof here.
+-- Check the transitive dependencies in Lean, including those of the two `rfl`
+-- bridges through the extracted result type. Keep the printed lists as CI evidence.
+run_cmd do
+  let allowed := #[``propext, ``Classical.choice, ``Quot.sound]
+  for theoremName in #[``CertChainMonotoneExtracted.chain_attenuates_monotone,
+      ``CertChainMonotoneExtracted.foldAttenuates_true_implies_chain,
+      ``CertChainMonotoneExtracted.foldAttenuates_step_eq_extracted,
+      ``CertChainMonotoneExtracted.call_mut_eq] do
+    for dep in ← Lean.collectAxioms theoremName do
+      unless allowed.contains dep do
+        throwError "{theoremName} depends on unapproved axiom {dep}"
 #print axioms CertChainMonotoneExtracted.chain_attenuates_monotone
 #print axioms CertChainMonotoneExtracted.foldAttenuates_true_implies_chain
 #print axioms CertChainMonotoneExtracted.foldAttenuates_step_eq_extracted

@@ -71,12 +71,30 @@ statement's export is unchanged by them. -/
 
 /-- A trusted start, a trusted source, then one adversarial one: adversarial,
 and it does not flow to `Untrusted`. -/
-example : run [.Trusted, .Adversarial, .Trusted] .Trusted = ok .Adversarial := rfl
-example : extracted.ifc_integrity.iflows_to .Adversarial .Untrusted = ok false := rfl
+example : run [.Trusted, .Adversarial, .Trusted] .Trusted = ok .Adversarial := by
+  simp +decide only [run, ite_true, ite_false,
+      extracted.ifc_integrity.irun_step,
+      extracted.ifc_integrity.imeet,
+      extracted.ifc_integrity.irank,
+      bind_ok]
+example : extracted.ifc_integrity.iflows_to .Adversarial .Untrusted = ok false := by
+  simp only [extracted.ifc_integrity.iflows_to,
+      extracted.ifc_integrity.irank,
+      bind_ok]
+  rfl
 
 /-- With no adversarial source, an untrusted session still flows to
 `Untrusted`: the claim's hypothesis is what refuses the shell. -/
-example : run [.Trusted, .Untrusted] .Trusted = ok .Untrusted := rfl
-example : extracted.ifc_integrity.iflows_to .Untrusted .Untrusted = ok true := rfl
+example : run [.Trusted, .Untrusted] .Trusted = ok .Untrusted := by
+  simp +decide only [run, ite_true, ite_false,
+      extracted.ifc_integrity.irun_step,
+      extracted.ifc_integrity.imeet,
+      extracted.ifc_integrity.irank,
+      bind_ok]
+example : extracted.ifc_integrity.iflows_to .Untrusted .Untrusted = ok true := by
+  simp only [extracted.ifc_integrity.iflows_to,
+      extracted.ifc_integrity.irank,
+      bind_ok]
+  rfl
 
 end Statements.S0010

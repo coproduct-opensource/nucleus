@@ -68,7 +68,7 @@ Extraction + proofs build on Linux CI (`aeneas-oidc-spiffe.yml`) and locally:
 
 ```bash
 # 1. scoped Charon→Aeneas extraction (regenerates generated/)
-RUSTUP_TOOLCHAIN=nightly-2026-02-07 \
+RUSTUP_TOOLCHAIN=nightly-2026-11-25 \
   charon cargo --preset aeneas \
     --start-from nucleus_github_oidc::extracted::oidc_spiffe::sanitize_bytes \
     --start-from nucleus_github_oidc::extracted::oidc_spiffe::derive_spiffe_bytes \
@@ -82,5 +82,5 @@ aeneas -backend lean -split-files nucleus_github_oidc.llbc -dest lean/generated/
 cd lean && lake exe cache get && lake build NucleusGithubOidc OidcSpiffeProofs JwtSvidClaimsProofs
 ```
 
-Pins: aeneas `nightly-2026.06.10` (commit `2a12be13…`), Charon nightly
-`nightly-2026-02-07`, Lean `v4.30.0` + mathlib `v4.30.0`.
+Use Aeneas `nightly-2026.12.14-b89ab1e`, the bundled Charon with Rust
+`nightly-2026-11-25`, Lean `v4.36.0` and Mathlib `v4.36.0`.

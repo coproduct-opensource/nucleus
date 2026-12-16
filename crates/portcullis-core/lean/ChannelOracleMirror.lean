@@ -49,7 +49,10 @@ def mirrorIsPublic (m : Material) : Bool :=
 /-- **Faithfulness of the public predicate.** -/
 theorem is_public_faithful (m : Material) :
     ok (mirrorIsPublic m) = extracted.channel.is_public m := by
-  cases m <;> rfl
+  cases m <;>
+    simp only [extracted.channel.is_public,
+      extracted.identity.mat_label,
+      bind_ok] <;> rfl
 
 /-- Plain-Lean mirror of the v1/v2 delivery decision, restated here so this file
     stands alone (it agrees with `ConfidentialityOracleMirror.mirrorMayDeliver`
@@ -73,7 +76,19 @@ def mirrorChannelAdmits (c : Chan) (m : Material) (p : Principal) : Bool :=
     231 cases, all checked by the kernel. -/
 theorem channel_admits_faithful (c : Chan) (m : Material) (p : Principal) :
     ok (mirrorChannelAdmits c m p) = extracted.channel.channel_admits c m p := by
-  cases c <;> cases m <;> cases p <;> rfl
+  cases c <;> cases m <;> cases p <;>
+    simp only [extracted.channel.channel_admits,
+      ← is_public_faithful,
+      extracted.identity.ident_may_deliver,
+      extracted.identity.mat_label,
+      extracted.identity.principal_ceiling,
+      extracted.ifc_confidentiality.cflows_to,
+      extracted.ifc_confidentiality.crank,
+      mirrorIsPublic,
+      Bool.false_eq_true,
+      ite_false,
+      ite_true,
+      bind_ok] <;> rfl
 
 /-! ## The two structural facts the v3 machine needs -/
 

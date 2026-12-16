@@ -213,8 +213,7 @@ def Slots.fits (s : Slots) : Bool := s.peak ≤ s.budget
     pass has a slot for the replacement its update needs. -/
 theorem T9_fits_leaves_room (s : Slots) (h : s.fits = true) :
     s.elsewhere + s.pooled + s.inflight + 1 ≤ s.budget := by
-  simp [Slots.fits, Slots.peak] at h
-  omega
+  exact of_decide_eq_true h
 
 /-- **T10 (at the cap, nothing starts).** A pool whose machines and neighbours
     already fill the budget cannot carry out a pass with any launch in it — and
@@ -224,7 +223,8 @@ theorem T9_fits_leaves_room (s : Slots) (h : s.fits = true) :
 theorem T10_at_cap_cannot_launch (s : Slots)
     (hcap : s.budget ≤ s.elsewhere + s.pooled + 1) (hlaunch : 0 < s.inflight) :
     s.fits = false := by
-  simp [Slots.fits, Slots.peak]
+  apply decide_eq_false
+  change ¬ (s.elsewhere + s.pooled + s.inflight + 1 ≤ s.budget)
   omega
 
 /-- **T11 (giving machines back restores it).** Shrinking the pool by at least
@@ -233,7 +233,9 @@ theorem T10_at_cap_cannot_launch (s : Slots)
 theorem T11_shrink_restores_fit (s : Slots) (k : Nat)
     (hk : s.peak ≤ s.budget + k) (hle : k ≤ s.pooled) :
     ({ s with pooled := s.pooled - k } : Slots).fits = true := by
-  simp [Slots.fits, Slots.peak] at *
+  apply decide_eq_true
+  change s.elsewhere + (s.pooled - k) + s.inflight + 1 ≤ s.budget
+  change s.elsewhere + s.pooled + s.inflight + 1 ≤ s.budget + k at hk
   omega
 
 end CiSpec

@@ -69,7 +69,9 @@ def rankN : CL → Nat
 theorem cjoin_ok (a b : CL) :
     nucleus_ifc_kernel.extracted.ifc_confidentiality.cjoin a b
       = ok (if rankN b ≤ rankN a then a else b) := by
-  cases a <;> cases b <;> rfl
+  cases a <;> cases b <;>
+    norm_num [nucleus_ifc_kernel.extracted.ifc_confidentiality.cjoin,
+      nucleus_ifc_kernel.extracted.ifc_confidentiality.crank, rankN]
 
 /-- **Local step monotonicity**, over the GENERATED `cjoin`. A single fold step
     can only RAISE (never lower) the running confidentiality rank. Dual of
@@ -89,8 +91,8 @@ def crun : List CL → CL → CL
   | [], eff => eff
   | src :: rest, eff =>
       crun rest
-        (match nucleus_ifc_kernel.extracted.ifc_confidentiality.crun_step eff src with
-         | ok r => r
+        (match (nucleus_ifc_kernel.extracted.ifc_confidentiality.crun_step eff src).match with
+         | .ok r => r
          | _ => eff)
 
 /-- The generated `crun_step` reduces to the generated `cjoin` result. -/
@@ -102,9 +104,9 @@ theorem crun_step_ok (eff src : CL) :
 
 /-- One `crun` cons step raises the rank, via the GENERATED step. -/
 theorem crun_cons_step_monotone (eff src : CL) :
-    rankN eff ≤ rankN (match nucleus_ifc_kernel.extracted.ifc_confidentiality.crun_step eff src with
-           | ok r => r | _ => eff) := by
-  rw [crun_step_ok]
+    rankN eff ≤ rankN (match (nucleus_ifc_kernel.extracted.ifc_confidentiality.crun_step eff src).match with
+           | .ok r => r | _ => eff) := by
+  simp only [crun_step_ok, Result.match.ok]
   show rankN eff ≤ rankN (if rankN src ≤ rankN eff then eff else src)
   split <;> omega
 
@@ -119,8 +121,8 @@ theorem crun_monotone :
   | cons src rest ih =>
       intro eff
       simp only [crun]
-      have h_tail := ih (match nucleus_ifc_kernel.extracted.ifc_confidentiality.crun_step eff src with
-                         | ok r => r | _ => eff)
+      have h_tail := ih (match (nucleus_ifc_kernel.extracted.ifc_confidentiality.crun_step eff src).match with
+                         | .ok r => r | _ => eff)
       have h_step := crun_cons_step_monotone eff src
       omega
 
@@ -130,7 +132,9 @@ theorem crun_monotone :
 theorem cflows_to_ok (a ceiling : CL) :
     nucleus_ifc_kernel.extracted.ifc_confidentiality.cflows_to a ceiling
       = ok (decide (rankN a ≤ rankN ceiling)) := by
-  cases a <;> cases ceiling <;> rfl
+  cases a <;> cases ceiling <;>
+    norm_num [nucleus_ifc_kernel.extracted.ifc_confidentiality.cflows_to,
+      nucleus_ifc_kernel.extracted.ifc_confidentiality.crank, rankN]
 
 /-- Admission holds iff the generated `cflows_to` returns `ok true`. -/
 def cadmitted (eff ceiling : CL) : Prop :=

@@ -44,15 +44,15 @@ stated over these definitions yet.
 
 ## How it was produced
 
-Pinned to what `.github/workflows/aeneas-*.yml` use: the prebuilt Aeneas
-release `nightly-2026.06.10` (its bundled Charon reports `0.1.212`), Rust
-`nightly-2026-06-01` for Charon, Lean `v4.30.0`, and the Aeneas Lean library
-at `5138c03b` (the commit behind that release). The 2026-11-18 run used the
+Use Aeneas `nightly-2026.12.14-b89ab1e`, the bundled Charon with Rust
+`nightly-2026-11-25`, Lean `v4.36.0` and Mathlib `v4.36.0`.
+
+The historical 2026-11-18 run used Aeneas `nightly-2026.06.10` and that
 release's `aeneas-macos-aarch64.tar.gz`, whose SHA-256 was checked against
 the release's published digest
 (`eeeac99f622252b7d518456fcd0bf6e6b55d68c1a4b8e835ff874a7be3d34014`).
 
-From `crates/nucleus-cred-protocol`, with the release's `charon` and
+From `crates/nucleus-cred-protocol`, with the current release’s `charon` and
 `aeneas` on `PATH`:
 
 ```text

@@ -56,27 +56,28 @@ abbrev CL := nucleus_ifc_kernel.extracted.capability_quantale.CapLevel
     algebra) under meet. -/
 theorem residuation_adjunction (a b c : CL) :
     (do let m ← capmeet a b; capleq m c) = (do let r ← capresidual a c; capleq b r) := by
-  cases a <;> cases b <;> cases c <;> rfl
+  cases a <;> cases b <;> cases c <;>
+    norm_num [capmeet, capleq, capresidual, caprank]
 
 /-- The residual is **sound** (the counit): `a ⊗ (a ⊸ c) ≤ c`. The greatest `b`
     the adjunction admits is itself admissible. -/
 theorem residual_below_ceiling (a c : CL) :
     (do let r ← capresidual a c; let m ← capmeet a r; capleq m c) = ok true := by
-  cases a <;> cases c <;> rfl
+  cases a <;> cases c <;> norm_num [capmeet, capleq, capresidual, caprank]
 
 /-- Quantale unit: `a ⊗ ⊤ = a` (`⊤ = capunit = Always`). -/
 theorem capunit_right (a : CL) :
     (do let u ← capunit; capmeet a u) = ok a := by
-  cases a <;> rfl
+  cases a <;> norm_num [capunit, capmeet, caprank]
 
 /-- Quantale `⊥`-annihilation: `a ⊗ ⊥ = ⊥` (`⊥ = capbot = Never`). -/
 theorem capbot_annihilates (a : CL) :
     (do let z ← capbot; capmeet a z) = capbot := by
-  cases a <;> rfl
+  cases a <;> norm_num [capbot, capmeet, caprank]
 
 /-- Meet idempotence: `a ⊗ a = a`. -/
 theorem capmeet_idem (a : CL) : capmeet a a = ok a := by
-  cases a <;> rfl
+  cases a <;> norm_num [capmeet, caprank]
 
 end CapabilityResiduatedQuantaleProofs
 

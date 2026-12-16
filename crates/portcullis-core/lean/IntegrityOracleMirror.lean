@@ -55,7 +55,10 @@ def mirrorImeet (a b : Integ) : Integ :=
 /-- **Faithfulness of the integrity meet.** -/
 theorem imeet_faithful (a b : Integ) :
     ok (mirrorImeet a b) = extracted.ifc_integrity.imeet a b := by
-  cases a <;> cases b <;> rfl
+  cases a <;> cases b <;>
+    simp only [extracted.ifc_integrity.imeet,
+      extracted.ifc_integrity.irank,
+      bind_ok] <;> rfl
 
 /-- Plain-Lean mirror of the extracted integrity flows-to: data of integrity `a`
     may reach a sink requiring `ceiling` iff it is AT LEAST as trusted. Note the
@@ -65,7 +68,10 @@ def mirrorIflows (a ceiling : Integ) : Bool := mirrorIrank a ≥ mirrorIrank cei
 /-- **Faithfulness of integrity flows-to.** -/
 theorem iflows_faithful (a ceiling : Integ) :
     ok (mirrorIflows a ceiling) = extracted.ifc_integrity.iflows_to a ceiling := by
-  cases a <;> cases ceiling <;> rfl
+  cases a <;> cases ceiling <;>
+    simp only [extracted.ifc_integrity.iflows_to,
+      extracted.ifc_integrity.irank,
+      bind_ok] <;> rfl
 
 /-- Plain-Lean mirror of the extracted per-operation integrity fold step, which
     the extraction defines to be exactly `imeet`. -/
@@ -74,7 +80,9 @@ def mirrorIrunStep (eff src : Integ) : Integ := mirrorImeet eff src
 /-- **Faithfulness of the fold step.** -/
 theorem irun_step_faithful (eff src : Integ) :
     ok (mirrorIrunStep eff src) = extracted.ifc_integrity.irun_step eff src := by
-  cases eff <;> cases src <;> rfl
+  cases eff <;> cases src <;>
+    simp only [extracted.ifc_integrity.irun_step,
+      ← imeet_faithful] <;> rfl
 
 /-! ## The structural fact the v3 machine needs
 

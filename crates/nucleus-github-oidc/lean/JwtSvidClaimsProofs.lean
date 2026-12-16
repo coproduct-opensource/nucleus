@@ -82,28 +82,23 @@ theorem admit_sound
     ∧ (∃ s, exp + skew = ok s ∧ ¬ s < now)
     ∧ (∀ n, nbf = some n → ∃ t, now + skew = ok t ∧ ¬ n > t) := by
   unfold decide_claims at h
-  cases hs : (exp + skew : Result Std.U64) with
-  | fail e => simp [hs] at h
+  cases hs : (exp + skew : Result Std.U64) using Result.cases with
+  | vis effect continuation => simp [hs] at h
   | div => simp [hs] at h
-  | ok s =>
-    simp only [hs, bind_tc_ok] at h
-    split at h
-    · simp at h
-    · rename_i hlt
-      cases nbf with
+  | ret s =>
+    by_cases hexp : (↑s : ℕ) < ↑now
+    · simp [hs, hexp] at h
+    · cases nbf with
       | none =>
-        simp only [bind_tc_ok] at h
-        cases aud_ok <;> cases sub_ok <;> simp_all
+        cases aud_ok <;> cases sub_ok <;> simp [hs, hexp] at h <;> simp_all
       | some n =>
-        cases ht : (now + skew : Result Std.U64) with
-        | fail e => simp [ht] at h
-        | div => simp [ht] at h
-        | ok t =>
-          simp only [ht, bind_tc_ok] at h
+        cases ht : (now + skew : Result Std.U64) using Result.cases with
+        | vis effect continuation => simp [hs, hexp, ht] at h
+        | div => simp [hs, hexp, ht] at h
+        | ret t =>
           by_cases hnt : (↑t : ℕ) < ↑n
-          · simp [hnt] at h
-          · simp [hnt] at h
-            cases aud_ok <;> cases sub_ok <;> simp_all
+          · simp [hs, hexp, ht, hnt] at h
+          · cases aud_ok <;> cases sub_ok <;> simp [hs, hexp, ht, hnt] at h <;> simp_all
 
 /-! ## Fail-closed: a failed check can never admit -/
 
@@ -133,8 +128,8 @@ theorem admit_complete
     (hnbf : ∀ n, nbf = some n → ∃ t, now + skew = ok t ∧ ¬ n > t) :
     decide_claims exp nbf now skew true true = ok ClaimsVerdict.Admit := by
   unfold decide_claims
-  simp only [hs, bind_tc_ok]
-  rw [if_neg hexp]
+  have hexp' : ¬ (↑s : ℕ) < ↑now := hexp
+  simp [hs, hexp']
   cases nbf with
   | none => simp
   | some n =>
@@ -151,18 +146,16 @@ theorem not_yet_valid_has_nbf
     (h : decide_claims exp nbf now skew aud_ok sub_ok = ok ClaimsVerdict.NotYetValid) :
     ∃ n, nbf = some n := by
   unfold decide_claims at h
-  cases hs : (exp + skew : Result Std.U64) with
-  | fail e => simp [hs] at h
+  cases hs : (exp + skew : Result Std.U64) using Result.cases with
+  | vis effect continuation => simp [hs] at h
   | div => simp [hs] at h
-  | ok s =>
-    simp only [hs, bind_tc_ok] at h
-    split at h
-    · simp at h
-    · cases nbf with
-      | none =>
-        simp only [bind_tc_ok] at h
-        cases aud_ok <;> cases sub_ok <;> simp_all
-      | some n => exact ⟨n, rfl⟩
+  | ret s =>
+    cases nbf with
+    | none =>
+      by_cases hexp : (↑s : ℕ) < ↑now
+      · simp [hs, hexp] at h
+      · cases aud_ok <;> cases sub_ok <;> simp [hs, hexp] at h
+    | some n => exact ⟨n, rfl⟩
 
 /-! ## Verdict order: the first failing predicate wins -/
 
@@ -193,8 +186,8 @@ theorem audience_third
     (hnbf : ∀ n, nbf = some n → ∃ t, now + skew = ok t ∧ ¬ n > t) :
     decide_claims exp nbf now skew false sub_ok = ok ClaimsVerdict.AudienceMismatch := by
   unfold decide_claims
-  simp only [hs, bind_tc_ok]
-  rw [if_neg hexp]
+  have hexp' : ¬ (↑s : ℕ) < ↑now := hexp
+  simp [hs, hexp']
   cases nbf with
   | none => simp
   | some n =>
@@ -209,8 +202,8 @@ theorem subject_last
     (hnbf : ∀ n, nbf = some n → ∃ t, now + skew = ok t ∧ ¬ n > t) :
     decide_claims exp nbf now skew true false = ok ClaimsVerdict.SubjectPrefixMismatch := by
   unfold decide_claims
-  simp only [hs, bind_tc_ok]
-  rw [if_neg hexp]
+  have hexp' : ¬ (↑s : ℕ) < ↑now := hexp
+  simp [hs, hexp']
   cases nbf with
   | none => simp
   | some n =>

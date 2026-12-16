@@ -227,7 +227,7 @@ theorem whileStep_solves (b : Test α) (body : α → α) (hinf : Inflationary b
     have hconst := iter_const_from (guardedStep b body) x 0 this
     show iter (guardedStep b body) (RankedLattice.height (α := α) + 1) x = x
     have := hconst (RankedLattice.height (α := α) + 1)
-    simpa using this
+    simpa [iter] using this
 
 /-- **UNIQUENESS.** Any two solutions of the `while` Salomaa equation agree —
     given `Progress` (the guard never sits on a body fixed point). Proof: fuel

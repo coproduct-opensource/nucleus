@@ -28,6 +28,9 @@
 //!   replay all of Mathlib and does not fit a CI job. A Mathlib-free package is replayed
 //!   `--fresh`: each root's ENTIRE closure, `Init` included, into an empty environment, which
 //!   trusts no `.olean` at all.
+//! * A first-party module that also names a namespace is replayed exactly with
+//!   `--fresh`. Its descendants still have their own runs. Lean 4.36 expands
+//!   ordinary targets by prefix, which crashed while loading shared imports.
 //!
 //! # Verdict
 //!
@@ -66,7 +69,7 @@ const FORGE: &str = include_str!("forge.lean");
 const SOUND: &str = "LeanReplayProbeSound";
 const FORGED: &str = "LeanReplayProbeForged";
 
-/// How `leanchecker` replays a module. Decided by the package's Mathlib dependency alone.
+/// The package selects the default. Namespace roots require exact selection.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Replay {
     /// `--fresh`: every constant of the module's import closure, into an empty environment.
@@ -101,6 +104,21 @@ fn planned(t: &Tier) -> Vec<String> {
     match Replay::of(t) {
         Replay::Fresh => t.roots.clone(),
         Replay::FromImports => t.closure.keys().cloned().collect(),
+    }
+}
+
+/// Without --fresh, leanchecker treats a name as a namespace and dispatches
+/// every matching olean in the same process. On Lean 4.36 that crashes on
+/// Statements. Exact selection also rechecks its imports from scratch.
+fn module_mode(default: Replay, module: &str, planned: &[String]) -> Replay {
+    if planned.iter().any(|other| {
+        other
+            .strip_prefix(module)
+            .is_some_and(|tail| tail.starts_with('.'))
+    }) {
+        Replay::Fresh
+    } else {
+        default
     }
 }
 
@@ -161,7 +179,8 @@ fn run_all(
                 loop {
                     let i = next.fetch_add(1, Ordering::SeqCst);
                     let Some(module) = modules.get(i) else { break };
-                    let run = run_one(pkg, replay, module, extra_path);
+                    let mode = module_mode(replay, module, modules);
+                    let run = run_one(pkg, mode, module, extra_path);
                     if let Ok(mut v) = runs.lock() {
                         v.push(run);
                     }
@@ -255,6 +274,11 @@ fn print_plan(t: &Tier) {
         planned.len()
     );
     println!("  modules: {}", planned.join(" "));
+    for m in &planned {
+        if module_mode(Replay::of(t), m, &planned) != Replay::of(t) {
+            println!("  exact --fresh replay including imports: {m}");
+        }
+    }
 }
 
 /// Check every planned module of a tier has a built `.olean` before replaying anything: an
@@ -310,7 +334,7 @@ fn replay_tier(root: &Path, t: &Tier, jobs: usize) -> Outcome {
                     "::error::{}: the kernel REJECTED {} on replay {}:",
                     t.dir,
                     r.module,
-                    Replay::of(t).label()
+                    module_mode(Replay::of(t), &r.module, &planned).label()
                 );
                 println!("{}", r.output.trim_end());
             }
@@ -488,6 +512,18 @@ mod tests {
         let core = &core[0];
         assert_eq!(Replay::of(core), Replay::FromImports);
         assert_eq!(planned(core).len(), core.closure.len());
+    }
+
+    #[test]
+    fn exact_selection_preserves_descendant_checks_and_respects_name_boundaries() {
+        let modules = ["A", "A.B", "A.Beta", "A.B.C"].map(String::from);
+        let mode = |m| module_mode(Replay::FromImports, m, &modules);
+        assert_eq!(mode("A"), Replay::Fresh);
+        assert_eq!(mode("A.B"), Replay::Fresh);
+        assert_eq!(mode("A.Beta"), Replay::FromImports);
+        assert_eq!(mode("A.B.C"), Replay::FromImports);
+        assert_eq!(mode("A.Be"), Replay::FromImports);
+        assert_eq!(module_mode(Replay::Fresh, "A.B.C", &modules), Replay::Fresh);
     }
 
     fn run(module: &str, status: Option<i32>, replayed: &[&str]) -> Run {

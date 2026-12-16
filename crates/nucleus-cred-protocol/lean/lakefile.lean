@@ -9,15 +9,13 @@ package «nucleusCredProtocol» where
   ]
 
 -- Aeneas standard library (Result monad, scalar types, Vec/Slice, loop combinator).
--- PINNED to the commit that backs the `nightly-2026.06.10` prebuilt aeneas
--- binary used to GENERATE generated/NucleusCredProtocol/{Types,Funs}.lean.
--- Same commit the sibling nucleus-github-oidc and portcullis-core lakefiles pin.
+-- Match the Aeneas revision used by the scoped extraction workflows.
 require aeneas from git
-  "https://github.com/AeneasVerif/aeneas.git" @ "5138c03bd39e870abe1ad3a572865cf8c15f43d6" / "backends" / "lean"
+  "https://github.com/AeneasVerif/aeneas.git" @ "b89ab1eb38812ae8d668fae9974bbb92ca3eb37f" / "backends" / "lean"
 
--- Mathlib, toolchain-matched (v4.30.0), as the sibling projects require it.
+-- Mathlib, toolchain-matched (v4.36.0), as the sibling projects require it.
 require mathlib from git
-  "https://github.com/leanprover-community/mathlib4.git" @ "v4.30.0"
+  "https://github.com/leanprover-community/mathlib4.git" @ "v4.36.0"
 
 -- The broker's egress decisions, extracted from the production Rust
 -- (crates/nucleus-cred-protocol/src/extracted/). UNMODIFIED Aeneas output:

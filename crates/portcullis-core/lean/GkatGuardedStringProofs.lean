@@ -393,7 +393,7 @@ theorem sound {e f : Exp A T} (h : Equiv e f) :
             simp only [den_ite, den_test] at hbody
             rcases hbody with ⟨hc, hde⟩ | ⟨hc, _, hl1⟩
             · exact InLoop.step a l1 rest hb ⟨[], l1, rfl, ⟨hc, rfl⟩, hde⟩ ih
-            · rw [hl1] at ih ⊢; simpa using ih
+            · rw [hl1] at ih ⊢; simpa [lastAtom] using ih
       · intro h
         induction h with
         | exit a hb => exact InLoop.exit a hb

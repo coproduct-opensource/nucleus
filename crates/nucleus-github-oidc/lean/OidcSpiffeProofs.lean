@@ -93,15 +93,6 @@ namespace OidcSpiffeProofs
 -- Bring the generated functions into scope unqualified.
 open nucleus_github_oidc.extracted.oidc_spiffe
 
--- `Result Bool` (and the loop body's `Result (ControlFlow …)`) carry only a
--- derived `BEq`; `decide` needs `DecidableEq`. These derive it from the
--- structural equality of the underlying types. They add NO new axiom (checked
--- by the `#print axioms` audit below: the theorems stay
--- `[propext, Classical.choice, Quot.sound]`).
-deriving instance DecidableEq for Error
-deriving instance DecidableEq for ControlFlow
-deriving instance DecidableEq for Result
-
 /-! ## The core security predicate: the SPIFFE byte charset -/
 
 /-- Pure-Lean SPIFFE charset predicate: `[0-9A-Za-z._-]` (`0x30-0x39`,
@@ -115,11 +106,11 @@ def spiffeByte (b : Std.U8) : Bool :=
   || b = 45#u8                  -- -
 
 /-- The extracted byte classifier equals the SPIFFE charset predicate for EVERY
-    `U8` value, stated over the bitvector representation so the 256-way check is
-    decidable (`U8 = UScalar .U8` wraps a `BitVec 8`). -/
+    `U8` value, stated over the bitvector representation of `U8`. -/
 theorem is_spiffe_byte_all (bv : BitVec 8) :
     is_spiffe_byte ⟨bv⟩ = ok (spiffeByte ⟨bv⟩) := by
-  revert bv; decide +kernel
+  unfold is_spiffe_byte spiffeByte
+  split_ifs <;> simp_all
 
 /-- **The extracted byte classifier equals the SPIFFE charset predicate**, for
     every byte. This is the load-bearing security statement: the
@@ -137,16 +128,15 @@ theorem is_spiffe_byte_charset (b : Std.U8) :
 /-! ## The honest finding: NON-injectivity (the lossy-collapse root) -/
 
 /-- A one-byte slice holding `/` (47, DISALLOWED by the SPIFFE charset). -/
-def slSlash : Slice Std.U8 := ⟨[47#u8], by scalar_tac⟩
+def slSlash : Slice Std.U8 := Slice.from [47#u8] (by scalar_tac)
 
 /-- A one-byte slice holding `-` (45, ALLOWED by the SPIFFE charset).
     DISTINCT byte from `slSlash`. -/
-def slDash : Slice Std.U8 := ⟨[45#u8], by scalar_tac⟩
+def slDash : Slice Std.U8 := Slice.from [45#u8] (by scalar_tac)
 
 /-- The two single-byte inputs are genuinely DISTINCT. -/
 theorem slSlash_ne_slDash : slSlash ≠ slDash := by
-  simp only [slSlash, slDash, ne_eq]
-  decide
+  simp [Slice.eq_iff, slSlash, slDash]
 
 /-- **The lossy-collapse step (root of non-injectivity), over the GENERATED
     def.** From the same starting fold state, the generated sanitizer's per-byte
@@ -161,7 +151,7 @@ theorem collapse_lossy_step :
     = sanitize_bytes_loop0.body slDash 1#usize (alloc.vec.Vec.new Std.U8) false 0#usize := by
   unfold sanitize_bytes_loop0.body
   simp only [slSlash, slDash]
-  norm_num [Slice.index_usize, is_spiffe_byte, alloc.vec.Vec.push,
+  norm_num [Slice.index_usize, Slice.getElem?_Usize_eq, is_spiffe_byte, alloc.vec.Vec.push,
             alloc.vec.Vec.new, DASH]
 
 end OidcSpiffeProofs
