@@ -111,6 +111,8 @@ members = [
 # exposure-web is WASM-only (wasm32-unknown-unknown); build with: cd crates/exposure-web && trunk build
 # portcullis-python requires Python + maturin; build with: cd crates/portcullis-python && maturin develop
 exclude = [
+    "crates/nucleus-passkey-proof", # Independently locked offline verifier, also consumed by the standalone Studio workspace.
+    "crates/nucleus-studio-proof", # Native and browser Wasm checker built with its own manifest and lockfile.
     "crates/exposure-web",       # WASM-only (wasm32-unknown-unknown)
     "crates/nucleus-marketplace-dashboard-frontend", # Leptos CSR (wasm32); build with: cd … && trunk build
     "crates/portcullis-python",  # Python bindings (requires maturin)
