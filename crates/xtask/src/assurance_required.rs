@@ -50,7 +50,7 @@ use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 
 const LEDGER: &str = "docs/assurance/ci-assurance.md";
 const RATCHET: &str = "ci/assurance-required-ratchet.txt";
@@ -58,7 +58,9 @@ const RATCHET: &str = "ci/assurance-required-ratchet.txt";
 /// One ledger row, reduced to what this gate reads.
 struct Row {
     id: String,
+    clause: String,
     status: String,
+    evidence: String,
     falsifier: Option<String>,
 }
 
@@ -79,16 +81,18 @@ fn rows(text: &str) -> Vec<Row> {
         if cols.len() < 6 {
             continue;
         }
-        let first_handle = |s: &str| {
-            s.split('`')
-                .nth(1)
-                .map(str::to_string)
-                .filter(|h| !h.is_empty())
+        let Some(id) = cols[1].strip_prefix("CI-") else {
+            continue;
         };
+        if id.is_empty() || !id.bytes().all(|byte| byte.is_ascii_digit()) {
+            continue;
+        }
         out.push(Row {
             id: cols[1].to_string(),
+            clause: cols[2].to_string(),
             status: cols[3].to_string(),
-            falsifier: first_handle(cols[5]),
+            evidence: cols[4].to_string(),
+            falsifier: handles(cols[5]).next().map(str::to_string),
         });
     }
     out
@@ -165,20 +169,159 @@ fn decide(
     Ok((unrequired, checked))
 }
 
+const LEDGER_RATCHET: &str = "scripts/ci-assurance-ledger-ratchet.txt";
+
+fn handles(text: &str) -> impl Iterator<Item = &str> {
+    let mut segments = text.split('`').skip(1);
+    std::iter::from_fn(move || {
+        let handle = segments.next()?;
+        segments.next()?;
+        Some(handle)
+    })
+    .filter(|handle| !handle.is_empty())
+}
+
+fn ledger_sentence(text: &str) -> Option<String> {
+    let mut sentence = Vec::new();
+    for line in text
+        .lines()
+        .skip_while(|line| !line.starts_with("**The sentence.**"))
+    {
+        sentence.extend(line.split_whitespace());
+        if line.ends_with('*') {
+            let sentence = sentence.join(" ");
+            return sentence.contains("merges in order").then_some(sentence);
+        }
+    }
+    None
+}
+
+fn ledger_pin(text: &str, key: &str) -> Result<usize> {
+    text.lines()
+        .find_map(|line| line.split_once('=').filter(|(name, _)| *name == key))
+        .and_then(|(_, value)| value.parse().ok())
+        .with_context(|| format!("{LEDGER_RATCHET} must pin {key}=<n>"))
+}
+
+fn verify_ledger(
+    root: &Path,
+    sentence: &str,
+    rows: &[Row],
+    workflows: &[ci_spec::model::Workflow],
+    pins: &str,
+) -> Result<usize> {
+    ensure!(!rows.is_empty(), "{LEDGER} has no CI assurance rows");
+    let mut ids = BTreeSet::new();
+    let mut not_yet = 0;
+    for row in rows {
+        let id = &row.id;
+        ensure!(ids.insert(id), "{id}: duplicate row");
+        let fragment = row
+            .clause
+            .strip_prefix('"')
+            .and_then(|clause| clause.split_once('"'))
+            .map(|(fragment, _)| fragment)
+            .filter(|fragment| !fragment.is_empty())
+            .with_context(|| format!("{id}: expected a quoted clause fragment"))?;
+        ensure!(
+            sentence.contains(fragment),
+            "{id}: {fragment:?} is absent from the sentence"
+        );
+
+        let mut evidence = handles(&row.evidence).peekable();
+        ensure!(
+            evidence.peek().is_some(),
+            "{id}: expected an evidence handle"
+        );
+        for handle in evidence {
+            let (path, symbol) = handle.split_once('#').unwrap_or((handle, ""));
+            let file = root.join(path);
+            ensure!(file.exists(), "{id}: evidence {path:?} does not exist");
+            if !symbol.is_empty() {
+                let text = fs::read_to_string(file)
+                    .with_context(|| format!("{id}: cannot read evidence {path:?}"))?;
+                ensure!(
+                    text.contains(symbol),
+                    "{id}: evidence {path:?} lacks {symbol:?}"
+                );
+            }
+        }
+
+        match row.status.as_str() {
+            "NOT-YET" => not_yet += 1,
+            "PROVED" | "DECIDED" | "TESTED" => {
+                let handle = row
+                    .falsifier
+                    .as_deref()
+                    .with_context(|| format!("{id}: {} row needs a falsifier", row.status))?;
+                ensure!(
+                    root.join(handle).exists(),
+                    "{id}: falsifier {handle:?} does not exist"
+                );
+                if handle.starts_with("scripts/") && handle.ends_with(".sh") {
+                    ensure!(
+                        workflows
+                            .iter()
+                            .any(
+                                |workflow| workflow.jobs.iter().any(|job| job.steps.iter().any(
+                                    |step| step
+                                        .run
+                                        .as_deref()
+                                        .is_some_and(|run| run.contains(handle))
+                                ))
+                            ),
+                        "{id}: falsifier {handle:?} is invoked by no workflow"
+                    );
+                }
+            }
+            status => bail!("{id}: invalid status {status:?}"),
+        }
+    }
+    let clauses = ledger_pin(pins, "CLAUSES")?;
+    let expected_not_yet = ledger_pin(pins, "NOT_YET")?;
+    ensure!(
+        rows.len() == clauses,
+        "{LEDGER} has {} rows, CLAUSES pins {clauses}",
+        rows.len()
+    );
+    ensure!(
+        not_yet == expected_not_yet,
+        "{LEDGER} has {not_yet} NOT-YET rows, NOT_YET pins {expected_not_yet}"
+    );
+    Ok(not_yet)
+}
+
+fn read_ledger(root: &Path) -> Result<String> {
+    fs::read_to_string(root.join(LEDGER)).with_context(|| format!("{LEDGER} not found"))
+}
+
+pub fn check_ledger(root: &Path) -> Result<()> {
+    let model = ci_spec::loader::from_repo(root)?;
+    let text = read_ledger(root)?;
+    let sentence = ledger_sentence(&text).context("could not extract the CI assurance sentence")?;
+    let rows = rows(&text);
+    let pins = fs::read_to_string(root.join(LEDGER_RATCHET))
+        .with_context(|| format!("cannot read {LEDGER_RATCHET}"))?;
+    let not_yet = verify_ledger(root, &sentence, &rows, &model.workflows, &pins)?;
+    println!(
+        "OK: {} CI assurance rows, every clause verbatim, every handle dereferences, every falsifier wired; NOT-YET={not_yet} as pinned",
+        rows.len()
+    );
+    Ok(())
+}
+
 pub fn check(root: &Path) -> Result<()> {
     let model = ci_spec::loader::from_repo(root)?;
-    let required: BTreeSet<&str> = model.ledger.contexts.iter().map(String::as_str).collect();
-    if required.len() < 10 {
-        bail!(
-            "only {} required context(s) loaded — the required set did not load, so every \
-             falsifier below would read as unrequired and this gate would be noise",
-            required.len()
-        );
-    }
+    check_required(root, &model, &rows(&read_ledger(root)?))
+}
 
-    let text =
-        fs::read_to_string(root.join(LEDGER)).with_context(|| format!("{LEDGER} not found"))?;
-    let rows = rows(&text);
+fn check_required(root: &Path, model: &ci_spec::model::Model, rows: &[Row]) -> Result<()> {
+    let required: BTreeSet<&str> = model.ledger.contexts.iter().map(String::as_str).collect();
+    ensure!(
+        required.len() >= 10,
+        "only {} required context(s) loaded; the required set did not load",
+        required.len()
+    );
     if rows.len() < 2 {
         bail!(
             "{LEDGER} yielded {} row(s) — the parse is wrong, so this gate examined nothing",
@@ -186,7 +329,7 @@ pub fn check(root: &Path) -> Result<()> {
         );
     }
 
-    let (unrequired, checked) = decide(&rows, &model.workflows, &required)?;
+    let (unrequired, checked) = decide(rows, &model.workflows, &required)?;
 
     if checked == 0 {
         bail!("no non-NOT-YET row was examined — every claim would pass vacuously");
@@ -222,7 +365,7 @@ pub fn check(root: &Path) -> Result<()> {
 
 #[cfg(test)]
 mod tests {
-    use super::{Row, decide, rows};
+    use super::{Row, decide, rows, verify_ledger};
     use std::collections::BTreeSet;
 
     /// The falsifier is the FIFTH column. The EVIDENCE column is also full of backticked handles,
@@ -257,10 +400,25 @@ mod tests {
         assert_eq!(rows(doc).len(), 1);
     }
 
+    #[test]
+    fn ledger_checks_evidence_and_both_population_pins() {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("proof.lean"), "theorem stable").unwrap();
+        let claims = rows("| CI-1 | \"merges in order\" | NOT-YET | `proof.lean#stable` | — |");
+        let verify = |pins| verify_ledger(dir.path(), "merges in order", &claims, &[], pins);
+        assert_eq!(verify("CLAUSES=1\nNOT_YET=1").unwrap(), 1);
+        assert!(verify("CLAUSES=2\nNOT_YET=1").is_err());
+        assert!(verify("CLAUSES=1\nNOT_YET=0").is_err());
+        std::fs::write(dir.path().join("proof.lean"), "other theorem").unwrap();
+        assert!(verify("CLAUSES=1\nNOT_YET=1").is_err());
+    }
+
     fn row(id: &str, status: &str, f: Option<&str>) -> Row {
         Row {
             id: id.into(),
+            clause: String::new(),
             status: status.into(),
+            evidence: String::new(),
             falsifier: f.map(Into::into),
         }
     }
