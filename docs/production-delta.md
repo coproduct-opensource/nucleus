@@ -65,6 +65,7 @@ What must be true before Nucleus can be called enterprise-ready. This page conso
 | Exposure tracker correspondence | Partial | [Lean](../crates/portcullis-core/lean/ExposureProofs.lean) proves the scoped Aeneas projection agrees with the model over any finite sequence and the exposure count never decreases. [Gate verdict equivalence](../crates/portcullis-core/lean/Statements/S0001.lean), runtime recording and session resets remain open. |
 | Receipt chain append-only property | Open | Hash chaining and Ed25519 signing tested, but append-only guarantee not formally proved (#427). |
 | Hook I/O boundary unverified | Acknowledged | stdin/stdout JSON parsing is a trusted edge. `hook_adapter` extracts pure decision logic; I/O wrapper remains unverified. |
+| Composite trust-bundle freshness | Lean model only | The [bundle decision contract](../ci/lean/CiSpec/SvidBundle.lean) requires the exact current snapshot for each decision. It excludes the old root at the overlap deadline even when the generation stays fixed. A failed refresh at the deadline advances the time floor. The proof excludes revival across later rotations if the publisher retains root history, never reuses an issued root and overlaps only its immediate predecessor. Checked examples show how dropping either rotation constraint can restore the old root. Production still needs authenticated delivery, trusted time, persistent history and evidence that the implementation preserves these assumptions. |
 
 ## Operational
 
