@@ -310,7 +310,11 @@ fn pump(sender: &mut Connection, receiver: &mut Connection) -> ResultOf<()> {
     }
     Ok(())
 }
-fn handshake(mut client: Connection, mut server: Connection) -> ResultOf<()> {
+fn handshake(client: Connection, server: Connection) -> ResultOf<()> {
+    establish(client, server).map(|_| ())
+}
+
+fn establish(mut client: Connection, mut server: Connection) -> ResultOf<(Connection, Connection)> {
     for _ in 0..8 {
         pump(&mut client, &mut server)?;
         pump(&mut server, &mut client)?;
@@ -330,7 +334,7 @@ fn handshake(mut client: Connection, mut server: Connection) -> ResultOf<()> {
                 );
                 assert_eq!(side.peer_certificates().unwrap().len(), 2);
             }
-            return Ok(());
+            return Ok((client, server));
         }
     }
     Err("stalled handshake".into())
@@ -418,6 +422,38 @@ fn root_cutover_during_mutual_authentication() -> ResultOf<()> {
             }
         }
     }
+    Ok(())
+}
+
+#[test]
+fn root_retirement_does_not_reauthenticate_an_established_session() -> ResultOf<()> {
+    fn deliver(from: &mut Connection, to: &mut Connection, data: &[u8]) -> ResultOf<()> {
+        use std::io::{Read, Write};
+        from.writer().write_all(data)?;
+        pump(from, to)?;
+        let mut received = vec![0; data.len()];
+        to.reader().read_exact(&mut received)?;
+        assert_eq!(received, data);
+        Ok(())
+    }
+
+    let (mut roots, configs) = configure(Case::Valid)?;
+    let (client, server) = configs.connections()?;
+    let (mut client, mut server) = establish(client, server)?;
+    deliver(&mut client, &mut server, b"before retirement")?;
+
+    let now = i64::try_from(UnixTime::now().as_secs())?;
+    roots.rotate(now, now, now + 3600)?;
+    let (fresh_client, fresh_server) = configs.connections()?;
+    let err = handshake(fresh_client, fresh_server)
+        .expect_err("new handshake accepted credentials under the retired root");
+    assert_eq!(err.downcast_ref::<Error>(), Some(&INVALID));
+
+    // A TLS KeyUpdate changes traffic secrets without checking the certificate
+    // chain again. This documents the need for a separate session policy.
+    client.refresh_traffic_keys()?;
+    deliver(&mut client, &mut server, b"after retirement")?;
+    deliver(&mut server, &mut client, b"reply after retirement")?;
     Ok(())
 }
 
