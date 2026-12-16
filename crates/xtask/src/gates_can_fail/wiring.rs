@@ -12,6 +12,10 @@ use std::path::{Path, PathBuf};
 
 use regex::Regex;
 
+pub(super) static XTASK_COMMAND: std::sync::LazyLock<Regex> = std::sync::LazyLock::new(|| {
+    Regex::new(r"xtask -- ([a-z][a-z0-9-]*)").unwrap_or_else(|e| panic!("{e}"))
+});
+
 /// `printf '%s\n' "$(printf '%s\n' "${items[@]}")"` read back as lines.
 pub fn cmdsub_lines(items: &[String]) -> Vec<String> {
     let joined = items.join("\n");
@@ -195,7 +199,6 @@ pub fn xtask_mentioned(root: &Path, sub: &str) -> bool {
 /// non-comment stretch of a workflow, a script, or a composite action. The prober itself is
 /// not a subject.
 pub fn xtask_domain(root: &Path) -> BTreeSet<String> {
-    let re = Regex::new(r"xtask -- ([a-z][a-z-]*)").unwrap_or_else(|e| panic!("{e}"));
     let mut files = workflow_ymls(root);
     files.extend(glob_one(root, "scripts", "", ".sh"));
     if let Ok(rd) = fs::read_dir(root.join(".github/actions")) {
@@ -220,7 +223,7 @@ pub fn xtask_domain(root: &Path) -> BTreeSet<String> {
         for line in read(&f).lines() {
             // `^[^#]*xtask -- ...`: only the stretch before the first `#` counts.
             let head = line.split('#').next().unwrap_or("");
-            for c in re.captures_iter(head) {
+            for c in XTASK_COMMAND.captures_iter(head) {
                 out.insert(c[1].to_string());
             }
         }

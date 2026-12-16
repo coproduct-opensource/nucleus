@@ -160,7 +160,8 @@ if [ "$FULL" = 1 ] && printf '%s\n' "$changed" | grep -q '\.rs$'; then
             echo "  skip  cargo test --doc (no affected crate has a library)"
         fi
     fi
-    for s in check-declassify-sink-scope-enforced check-declassify-value-bound check-c1-inbound-fences; do
+    run "C1 inbound fences" cargo run -q --locked -p xtask -- c1-inbound-fences
+    for s in check-declassify-sink-scope-enforced check-declassify-value-bound; do
         [ -x "scripts/$s.sh" ] && run "$s" bash "scripts/$s.sh"
     done
     if [ -z "$(git status --porcelain)" ]; then run "check-gates-can-fail" bash scripts/check-gates-can-fail.sh

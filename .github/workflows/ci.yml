@@ -617,6 +617,9 @@ jobs:
   # gates (which perturbs and restores real files, so it runs LAST, on a tree
   # nothing else in this job has written to — cargo's outputs are gitignored).
   live-path-gates:
+    env:
+      # Recompile only the C1 proxy test incrementally across the baseline, mutation and restoration.
+      C1_PROXY_INCREMENTAL: "1"
     name: Live-path gates (one pod)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -664,16 +667,15 @@ jobs:
           scripts/cross-pod-scoped-check.sh
       # C1 ("cannot learn the secrets Nucleus holds on its behalf") is proven
       # over the seven inbound channels in Lean, but the RUNTIME must withhold
-      # for that to hold on the live path: the workload always runs as a
-      # distinct unprivileged uid, any unclassified NUCLEUS_* key is refused at
+      # for that to hold on the live path. Test uid separation or explicit
+      # refusal, the bare-host opt-in, reserved NUCLEUS_* key rejection at
       # admission, no per-pod secret rides the guest cmdline. Runs cargo tests
       # in tool-proxy, node and the IFC kernel — compile-class, so it lives on
       # this pod (it was 10 gate-pool minutes per PR on a 2-CPU runner).
       - name: uid distinctness, reserved-namespace, and cmdline fences hold (C1)
         id: c1
         continue-on-error: true
-        shell: bash
-        run: scripts/check-c1-inbound-fences.sh
+        run: cargo run -q --locked -p xtask -- c1-inbound-fences
       # Cheap half first. Every perturbation below must still CHANGE its target;
       # one that has gone stale makes its probe test nothing. That question is a
       # `sed` and a `cmp` per probe -- about ten seconds for all of them -- while

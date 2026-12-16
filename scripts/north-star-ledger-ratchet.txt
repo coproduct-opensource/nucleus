@@ -40,13 +40,13 @@
 #   docs/north-star.md) resolved them: bind-mounts and /etc/nucleus/* are the
 #   existing VM/mount fence (block devices, no shared host FS; legacy secret
 #   files are never built; pod.yaml is cred-split), and the two real gaps were
-#   closed fail-closed — B: every workload now runs as a distinct unprivileged
+#   closed fail-closed — B: every admitted guest workload runs as a distinct unprivileged
 #   uid, never the runtime's (was wired only under credentialed egress), so it
 #   cannot read the runtime's secret-bearing environ via /proc; D: an
 #   unclassified NUCLEUS_* env key is refused at admission instead of falling
 #   through to OrdinaryData and being delivered. The relation leg is the Lean
 #   noninterference; the runtime conformance leg is TESTED and gated by
-#   scripts/check-c1-inbound-fences.sh (reverting fence B or D reds it).
+#   crates/xtask/src/c1_inbound_fences.rs (reverting fence B or D reds it).
 # 2026-08-10: raised 5 -> 6. C4 ("a governor deliberately released with a
 #   single-use token") demoted PROVED -> NOT-YET. The single-use theorem
 #   (no_second_apply) is real over the extracted core + the kernel
