@@ -9,7 +9,7 @@ type Step = {
   run?: string;
   env?: Record<string, string>;
 };
-type Job = { name?: string; if?: string; needs?: string | string[]; steps: Step[]; outputs?: Record<string, string> };
+type Job = { env?: Record<string, string>; name?: string; if?: string; needs?: string | string[]; steps: Step[]; outputs?: Record<string, string> };
 
 const { jobs } = JSON.parse(
   execFileSync("yq", ["-o=json", ".", ".github/workflows/ci.yml"], { encoding: "utf8" }),
@@ -59,6 +59,8 @@ for (const gate of gates) {
 }
 console.log(1 + gates.length * failures.length + " text-gate verdict cases passed");
 
+const active = { RUN_WORKSPACE: "true", JOB: "success", SCOPE: "success", PRODUCER: "success" };
+const enabled = "env.RUN_WORKSPACE == 'true'";
 for (const name of ["workspace-tests", "live-path-gates"]) {
   const job = jobs[name];
   const { run, env } = verdict(job);
@@ -71,15 +73,23 @@ for (const name of ["workspace-tests", "live-path-gates"]) {
     "uncovered " + name + " output",
   );
 
-  const baseline: Record<string, string> = {};
+  const baseline: Record<string, string> = name === "workspace-tests" ? { ...active } : {};
   const scoped = new Map<string, string>();
   for (const [key, id] of bindings) {
     baseline[key] = "success";
     const step = job.steps.find((candidate) => candidate.id === id);
     assert(step, "missing producer " + id);
+    if (name === "workspace-tests" && ["tests", "sdk", "doctests"].includes(id)) {
+      assert.equal(step.if, enabled);
+      continue;
+    }
+    if (name === "workspace-tests") {
+      const crate = id === "owasp" ? "portcullis" : "nucleus-policy-kernel";
+      assert.equal(step.if, enabled + " && (steps.affected.outputs.full == 'true' || contains(steps.affected.outputs.list, ' " + crate + " '))");
+    }
     if (step.if === undefined) continue;
     const expected = "EXPECT_" + id.toUpperCase();
-    const condition = step.if.replace(/^\$\{\{ /, "").replace(/ \}\}$/, "");
+    const condition = step.if.replace(/^env\.RUN_WORKSPACE == 'true' && \((.+)\)$/, "$1").replace(/^\$\{\{ /, "").replace(/ \}\}$/, "");
     assert.equal(
       env[expected],
       "${{ (" + condition + ") && 'success' || 'skipped' }}",
@@ -117,16 +127,13 @@ function output(producer: string, id: string) {
   return "needs." + producer + ".outputs." + id;
 }
 
-// Tests remains mandatory even when the workspace was intentionally skipped.
-assert.equal(jobs.test.if, "always()");
-assert.deepEqual(jobs.test.needs, ["changed-crates", "workspace-tests"]);
 // Direct contexts must retain a unique owner and a mandatory final verdict.
-function directContext(id: string, context: string, condition?: string) {
+function directContext(id: string, context: string, condition?: string, needs?: string[]) {
   assert.deepEqual(Object.entries(jobs).filter(([key, j]) => (j.name ?? key) === context)
     .map(([key]) => key), [id]);
   const job = jobs[id];
   assert.equal(job.if, condition);
-  assert.equal(job.needs, undefined);
+  assert.deepEqual(job.needs, needs);
   assert(!("continue-on-error" in job));
   const final = job.steps.at(-1)!;
   assert.equal(job.steps.filter((step) => step.name === "Outcomes").length, 1);
@@ -154,32 +161,46 @@ const pins = text.steps.filter((s) => s.id === "sandbox_trusted_base");
 assert.equal(pins.length, 1);
 assert.equal(pins[0].run, "scripts/check-sandbox-trusted-base.sh");
 assert.equal(pins[0].if, undefined);
-const tests = report("test");
-for (const [key, id] of Object.entries({ TESTS: "tests", SDK: "sdk", DOCS: "doctests" })) {
-  assert.equal(tests.env[key], "${{ " + output("workspace-tests", id) + " }}", key);
+const workspace = directContext("workspace-tests", "Tests", "always()", ["changed-crates", "verifier-sdk"]);
+assert.equal(workspace.env?.RUN_WORKSPACE,
+  "${{ needs.changed-crates.result == 'success' && (needs.changed-crates.outputs.all == 'true' || needs.changed-crates.outputs.crates != '') && github.event.pull_request.draft != true }}");
+for (const step of workspace.steps.slice(0, -1)) {
+  assert(step.if === enabled || step.if?.startsWith(enabled + " && ("), step.name);
 }
-assert.equal(tests.env.JOB, "${{ needs.workspace-tests.result }}");
+const tests = verdict(workspace);
+for (const [key, id] of Object.entries({ T: "tests", S: "sdk", D: "doctests", O: "owasp", K: "k4" })) {
+  assert.equal(tests.env[key], "${{ steps." + id + ".outcome }}", key);
+}
+assert.equal(tests.env.JOB, "${{ job.status }}");
+assert.equal(tests.env.PRODUCER, "${{ needs.verifier-sdk.result }}");
 assert.equal(tests.env.SCOPE, "${{ needs.changed-crates.result }}");
 assert.equal(tests.env.EVENT, "${{ github.event_name }}");
 assert.equal(tests.env.DRAFT, "${{ github.event.pull_request.draft }}");
 assert.equal(tests.env.EMPTY_SCOPE, "${{ needs.changed-crates.outputs.empty_workspace }}");
 assert.equal(jobs["changed-crates"].outputs?.empty_workspace, "${{ steps.detect.outputs.empty_workspace }}");
-const green = { TESTS: "success", SDK: "success", DOCS: "success", JOB: "success", SCOPE: "success" };
+const green = { ...active, T: "success", S: "success", D: "success", O: "success", K: "success",
+  EXPECT_OWASP: "success", EXPECT_K4: "success" };
+let checked = 0;
 function checkTests(changes: Record<string, string>, pass: boolean) {
   replay(tests.run, pass, "Tests " + JSON.stringify(changes), {
     EVENT: "pull_request", DRAFT: "false", EMPTY_SCOPE: "false", ...green, ...changes,
   });
+  checked++;
 }
 checkTests({}, true);
 for (const key of Object.keys(green)) {
   for (const failure of failures) checkTests({ [key]: failure }, false);
 }
-const skip = { JOB: "skipped", DRAFT: "true", TESTS: "", SDK: "", DOCS: "" };
+const skip = { RUN_WORKSPACE: "false", DRAFT: "true", PRODUCER: "skipped",
+  T: "skipped", S: "skipped", D: "skipped", O: "skipped", K: "skipped" };
 checkTests(skip, true);
-checkTests({ ...skip, SCOPE: "failure" }, false);
-checkTests({ ...skip, JOB: "failure" }, false);
-checkTests({ ...skip, JOB: "cancelled" }, false);
-for (const EVENT of ["pull_request", "merge_group", "push", ""]) {
+for (const key of ["T", "S", "D", "O", "K", "JOB", "SCOPE"]) {
+  for (const failure of failures) {
+    const expected = !["JOB", "SCOPE"].includes(key) && failure === "skipped";
+    checkTests({ ...skip, [key]: failure }, expected);
+  }
+}
+for (const EVENT of ["pull_request", "merge_group", "push", "unknown"]) {
   for (const EMPTY_SCOPE of ["true", "false", ""]) {
     const empty = { ...skip, DRAFT: "false", EVENT, EMPTY_SCOPE };
     checkTests(empty, EMPTY_SCOPE === "true" && ["pull_request", "merge_group"].includes(EVENT));
@@ -187,7 +208,7 @@ for (const EVENT of ["pull_request", "merge_group", "push", ""]) {
   }
 }
 checkTests({ ...skip, EVENT: "merge_group" }, false);
-console.log("55 combined Tests verdict cases passed");
+console.log(checked, "direct Tests verdict cases passed");
 
 const reports = {
   "workspace-tests": { "owasp-gauntlet": "owasp", "policy-kernel-parity": "k4" },
@@ -217,7 +238,8 @@ for (const [producer, labels] of Object.entries(reports)) {
     const value = output(producer, id);
     const result = "needs." + producer + ".result";
     const incomplete = result + " != 'success' || " + value + " != 'success'";
-    const dispatch = producer === "text-gates" ? incomplete : result + " != 'skipped'";
+    const dispatch = producer === "text-gates" ? incomplete :
+      result + (producer === "workspace-tests" ? " != 'success'" : " != 'skipped'");
     assert.equal(
       jobs[name].if,
       "always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || " + dispatch + ")" +
@@ -231,7 +253,7 @@ for (const [producer, labels] of Object.entries(reports)) {
       for (const STEP of results) {
         // The producer checks scope for OWASP and K4 before reporting success.
         const scoped = producer === "workspace-tests";
-        const pass = (scoped && JOB === "skipped") ||
+        const pass =
           (JOB === "success" && (STEP === "success" || (scoped && STEP === "skipped")));
         replay(run, pass, [name, JOB, STEP].join("/"), { JOB, STEP });
         cases++;
