@@ -134,7 +134,7 @@ impl Session {
             || connection.negotiated_cipher_suite().map(|s| s.suite())
                 != Some(rustls::CipherSuite::TLS13_AES_256_GCM_SHA384)
             || connection.negotiated_key_exchange_group().map(|g| g.name())
-                != Some(rustls::NamedGroup::Unknown(0x11ed))
+                != Some(rustls::NamedGroup::from(0x11ed_u16))
         {
             return Err(Error::Profile);
         }
