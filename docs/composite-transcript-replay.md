@@ -1,5 +1,29 @@
 # Composite SVID transcript replay
 
+## Reproducible OpenSSL component check
+
+Run this from the workspace root with `OPENSSL` set to the absolute path
+of an OpenSSL executable that supports ML-DSA-87 and context strings.
+
+```text
+cargo test --locked -p nucleus-identity --features experimental-composite-svid --lib openssl_mutual_certificate_verify_components -- --ignored
+```
+
+On 2026-12-16 UTC, OpenSSL 3.6.3 and 4.1.0 each verified eight component
+signatures from fresh rustls handshakes. Each invocation covers both peers,
+both ML-DSA-87 and ECDSA P-521, and both direct and retry handshakes. Each
+version rejected 28 controls. The test changes each signature, swaps the
+role and changes the transcript hash. The retry case also tests the raw
+transcript without the required message_hash substitution.
+
+Only public keys, signatures and composite verification inputs reach the
+CLI. The test requires explicit signature rejection. Command failures do
+not count as negative results. Rust reconstructs the transcript and the
+composite input. OpenSSL verifies the components separately. This does
+not demonstrate native composite TLS negotiation or PKIX validation.
+
+## Bouncy Castle replay
+
 On 2026-12-14 UTC, Bouncy Castle TLS reconstructed the TLS 1.3
 CertificateVerify inputs from two fresh rustls mutual handshakes.
 The BC provider verified all four Rust composite signatures.
