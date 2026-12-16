@@ -1,0 +1,19 @@
+# Inputs to the economic Lean proof, axiom audit, and kernel replay.
+.github/workflows/econ-lean.yml
+.github/workflows/econ-lean-noop.yml
+ci/scope/econ-lean.paths
+crates/nucleus-econ-kernels/**
+crates/ci-scope/**
+crates/xtask/src/lean_action_builds.rs
+crates/xtask/src/lean_axiom_audit/**
+crates/xtask/src/lean_replay/**
+crates/xtask/src/lean_tier.rs
+crates/xtask/src/main.rs
+scripts/check-lean-external-state.py
+scripts/lean-axiom-audit.sh
+scripts/gen-golden-lean.sh
+scripts/run-ci-scope.sh
+Cargo.toml
+Cargo.lock
+rust-toolchain.toml
+.cargo/**
