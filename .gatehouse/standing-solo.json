@@ -1,0 +1,32 @@
+{
+  "version": 1,
+  "repository": "R_kgDORFVfRA",
+  "repositoryId": 1146445636,
+  "branch": "main",
+  "predecessors": {
+    "constitution.toml": "68da084c823676b2a6196b555dba3d1e426270d25d838a32f229b8a66bdee380",
+    "signed-effects.json": "4e5405e90d0da85b4c0f050e3bfb236bd7173d040abe7d917dd9ce4d35ddf215",
+    "signed-effects.md": "202c3cdaf88d8076ce9f439493be22972ee85fd1c61b186f8931d94e0f642560",
+    "single-operator-pilot.json": "3286ab1d9a9d57d8576d984790a1009155ce0966664e8b4aa5f9a61d98a019a3",
+    "single-operator-pilot.md": "8d3c3259b75a1f1cbe027183c7e38bc4df14fd35a5ff7fe394b406bdbb595890",
+    "solo-review.json": "db35fe3cd9a408762bb443f49e1ff7290c33cc4847aea005099a66f1633e8e2d",
+    "solo-review.md": "b5986ff3297edc3c7d736c122c1b0d0ab828a5b25e73a51510bed77d9f98c5ed"
+  },
+  "specificationSha256": "c7d7aa19a9472a37282978ef45ffa8a9ee7ffd6122454c7306978dba567f0ac1",
+  "operatorGitHubId": 102330544,
+  "constitutionDomain": "nucleus.standing-solo.constitution.v1",
+  "grantDomain": "nucleus.standing-solo.grant.v1",
+  "backlogDomain": "nucleus.standing-solo.backlog.v1",
+  "review": "solo-owner-accepts-shared-control",
+  "epoch": 3,
+  "maximumLifetimeSeconds": 604800,
+  "maximumReservations": 200,
+  "maximumOutstanding": 1,
+  "delegable": [
+    "documentation",
+    "additiveProof"
+  ],
+  "manifestRequired": [
+    "additiveProof"
+  ]
+}
