@@ -529,6 +529,10 @@ fn dependency_scope_matches_manifests_at_any_depth() {
         "sdks/verifier-js/Cargo.lock",
         "ci/dependency-ceilings.toml",
         "ci/wasm-closure.toml",
+        "scripts/check-dep-ceiling.sh",
+        "scripts/check-wasm-closure.sh",
+        "crates/nucleus-yaml/src/lib.rs",
+        "crates/ci-spec/src/lib.rs",
         "Cargo.lock",
     ] {
         assert!(scope.covers(input));
