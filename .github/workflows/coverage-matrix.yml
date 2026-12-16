@@ -387,6 +387,10 @@ jobs:
     needs: [changed-crates, mutants-plan]
     if: ${{ github.event.pull_request.draft != true && needs.mutants-plan.outputs.run == 'true' }}
     strategy:
+      # Limit competing shards per run while keeping the full plan. Two waves
+      # of four on a full push leave room for merge-group jobs to start.
+      # This limits demand only. GitHub still assigns the shared runners.
+      max-parallel: ${{ github.event_name == 'merge_group' && 8 || 4 }}
       # Every shard runs to its own end: one red shard must not cancel the
       # others, or a re-run could not be confined to the shard that failed.
       fail-fast: false
@@ -485,7 +489,9 @@ jobs:
         if: ${{ always() && needs.mutants-plan.outputs.run == 'true' && needs.mutants-plan.outputs.shard_count != '1' }}
         with:
           pattern: mutants-shard-*
-          path: mutants-shards
+          # download-artifact v8 flattens a single match even with a pattern.
+          # Use the plan count so a missing shard never becomes a one-shard plan.
+          path: ${{ needs.mutants-plan.outputs.shard_count == '1' && 'mutants-shards/mutants-shard-0-of-1' || 'mutants-shards' }}
       # `Mutation Testing` passed runs whose log said "cargo build failed in an
       # unmutated tree" (#2562), and a report reader that compared a report's
       # tested count with its OWN total passed a cancelled run (the report of an
