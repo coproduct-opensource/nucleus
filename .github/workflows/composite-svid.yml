@@ -1,0 +1,63 @@
+name: Composite SVID interoperability
+
+on:
+  pull_request:
+    paths: &inputs
+      - '.github/workflows/composite-svid.yml'
+      - '.cargo/**'
+      - '.config/nextest.toml'
+      - 'Cargo.toml'
+      - 'Cargo.lock'
+      - 'rust-toolchain.toml'
+      - 'crates/nucleus-identity/**'
+      - 'crates/nucleus-tls-provider/**'
+  push:
+    branches: [main]
+    paths: *inputs
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  replay:
+    name: Composite SVID signature replay and hybrid key exchange
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      OPENSSL: /usr/bin/openssl
+      CARGO_PROFILE_TEST_DEBUG: '0'
+      CARGO_INCREMENTAL: '0'
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+      - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f
+        with:
+          cache-save-if: ${{ github.ref == 'refs/heads/main' && github.event_name == 'push' }}
+          cache-on-failure: false
+      - uses: taiki-e/install-action@ab6895351a88b908e96a4697860d4ffea5e57dbe
+        with:
+          tool: cargo-nextest@0.9.146
+      - run: /usr/bin/openssl version
+      # Separate exact filters make a missing test fail even if the others pass.
+      - name: Replay both peer signatures with and without HelloRetryRequest
+        run: >-
+          cargo nextest run --locked -p nucleus-identity --features experimental-composite-svid
+          --lib --run-ignored all --no-tests fail
+          -E 'test(=composite::tests::handshake::transcript::openssl_mutual_certificate_verify_components)'
+      - name: Exercise hybrid key exchange in both OpenSSL roles
+        run: >-
+          cargo nextest run --locked -p nucleus-identity --features experimental-composite-svid
+          --lib --run-ignored all --no-tests fail
+          -E 'test(=composite::tests::openssl::both_roles)'
+      - name: Require both CertificateVerify components
+        run: >-
+          cargo nextest run --locked -p nucleus-identity --features experimental-composite-svid
+          --lib --run-ignored all --no-tests fail
+          -E 'test(=composite::tests::handshake::both_peers_require_both_certificate_verify_components)'
+      - name: Reject substitution and downgrade
+        run: >-
+          cargo nextest run --locked -p nucleus-identity --features experimental-composite-svid
+          --lib --run-ignored all --no-tests fail
+          -E 'test(=composite::tests::handshake::reject_substitution_and_downgrade)'
