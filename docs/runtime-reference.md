@@ -14,6 +14,12 @@ route asks for a decision but can still reach the effect without using that
 decision. An unchecked route has no such decision on the path. This measure
 covers wiring. Policy correctness and VM isolation need separate evidence.
 
+[Egress proofs](egress-as-olog.md) counts broker decisions with both a
+Lean theorem about the Aeneas-extracted code and a named Rust parity test.
+Run `cargo xtask egress-proofs --check` to compare the inventory with the
+[published count](../ci/egress-proofs.json). This check inspects the
+theorem statements and test names. Lean and Rust CI must still run them.
+
 ## Using it on your own code
 
 The [information-flow demo](../README.md#3-quickstart) runs without a VM.
