@@ -1618,7 +1618,7 @@ pub(crate) mod handler_tests {
     }
 
     async fn cancel_all(st: &NodeState) {
-        for (_, h) in st.pods.lock().await.iter() {
+        for h in st.pods.lock().await.values() {
             let _ = h.cancel().await;
         }
     }

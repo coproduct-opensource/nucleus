@@ -19,3 +19,6 @@ schemars = "1.2"
 tokio = { workspace = true, features = ["full"] }
 tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
+
+# Keep Cargo defaults without inheriting workspace lint allowances.
+[lints]

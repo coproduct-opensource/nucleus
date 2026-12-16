@@ -385,7 +385,7 @@ impl NucleusMcpServer {
         &self,
         operation: Operation,
         subject: &str,
-    ) -> Result<portcullis::kernel::DecisionToken, CallToolResult> {
+    ) -> Result<portcullis::kernel::DecisionToken, Box<CallToolResult>> {
         let term = build_action_term(operation, subject);
         let mut kernel = self.kernel.lock().await;
         // The live egress verdict reads the single authoritative `FlowGraph` (its
@@ -428,7 +428,7 @@ impl NucleusMcpServer {
                     exposure = decision.exposure_transition.post_count,
                     "kernel denied MCP operation"
                 );
-                Err(err_result(format!("kernel denied: {reason:?}")))
+                Err(Box::new(err_result(format!("kernel denied: {reason:?}"))))
             }
             Verdict::RequiresApproval => {
                 warn!(
@@ -437,9 +437,9 @@ impl NucleusMcpServer {
                     exposure = decision.exposure_transition.post_count,
                     "kernel requires approval for MCP operation (no approval channel)"
                 );
-                Err(err_result(
+                Err(Box::new(err_result(
                     "kernel requires approval (no MCP approval channel)",
-                ))
+                )))
             }
         }
     }
@@ -525,7 +525,7 @@ impl NucleusMcpServer {
 
         let decision_token = match self.kernel_decide(Operation::ReadFiles, &params.path).await {
             Ok(dt) => dt,
-            Err(result) => return Ok(result),
+            Err(result) => return Ok(*result),
         };
 
         // The guard now decides on the act, not the verb. `sink` says where
@@ -643,7 +643,7 @@ impl NucleusMcpServer {
             .await
         {
             Ok(dt) => dt,
-            Err(result) => return Ok(result),
+            Err(result) => return Ok(*result),
         };
 
         // `sink` says where the write lands: the pod workspace, through the
@@ -765,7 +765,7 @@ impl NucleusMcpServer {
 
         let decision_token = match self.kernel_decide(Operation::RunBash, &subject).await {
             Ok(dt) => dt,
-            Err(result) => return Ok(result),
+            Err(result) => return Ok(*result),
         };
 
         if params.args.is_empty() {
@@ -939,7 +939,7 @@ impl NucleusMcpServer {
         // which was true, and was the defect (2026-09-27).
         let decision_token = match self.kernel_decide(Operation::GlobSearch, &subject).await {
             Ok(dt) => dt,
-            Err(result) => return Ok(result),
+            Err(result) => return Ok(*result),
         };
 
         let act = Act::Glob {
@@ -1079,7 +1079,7 @@ impl NucleusMcpServer {
 
         match self.kernel_decide(Operation::GrepSearch, &subject).await {
             Ok(_decision_token) => {} // grep doesn't go through Sandbox I/O
-            Err(result) => return Ok(result),
+            Err(result) => return Ok(*result),
         }
 
         let act = Act::Grep {
@@ -1322,7 +1322,7 @@ impl NucleusMcpServer {
 
         match self.kernel_decide(Operation::WebFetch, &subject).await {
             Ok(_decision_token) => {} // web_fetch doesn't go through Sandbox I/O
-            Err(result) => return Ok(result),
+            Err(result) => return Ok(*result),
         }
 
         let level = self.state.runtime.policy().capabilities.web_fetch;

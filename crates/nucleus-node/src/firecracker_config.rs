@@ -904,7 +904,7 @@ impl FirecrackerConfig {
         self
     }
 
-    #[allow(clippy::too_many_arguments)]
+    #[expect(clippy::too_many_arguments, reason = "independent launch inputs")]
     pub(crate) fn from_spec(
         spec: &PodSpec,
         log_path: &Path,

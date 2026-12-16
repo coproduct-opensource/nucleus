@@ -52,15 +52,7 @@ fn root_bytes(t: &MemoryBackedTree<Sha256, Vec<u8>>) -> [u8; 32] {
 fn consistency_proof(t: &MemoryBackedTree<Sha256, Vec<u8>>, old: u64) -> Vec<[u8; 32]> {
     let cur = t.len();
     let proof = t.prove_consistency((cur - old) as usize);
-    proof
-        .as_bytes()
-        .chunks_exact(32)
-        .map(|c| {
-            let mut a = [0u8; 32];
-            a.copy_from_slice(c);
-            a
-        })
-        .collect()
+    proof.as_bytes().as_chunks::<32>().0.to_vec()
 }
 
 /// Build a well-formed add-checkpoint body signed by `log_key`.

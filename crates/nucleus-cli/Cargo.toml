@@ -21,7 +21,6 @@ nucleus-provenance-memory = { path = "../nucleus-provenance-memory" }
 ed25519-dalek = { workspace = true }
 nucleus-spec = { path = "../nucleus-spec" }
 nucleus-task-compiler = { path = "../nucleus-task-compiler" }
-nucleus-client = { path = "../nucleus-client" }
 nucleus-identity = { path = "../nucleus-identity" }
 # `verify-attestation --launch-quote`: the relying party's appraisal inputs
 # (reference manifest, AK anchors, key binding) for `VerifiedLaunch::verify_tpm`.

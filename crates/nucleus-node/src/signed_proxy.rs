@@ -94,7 +94,6 @@ struct SignedProxyState {
 pub struct SignedProxy {
     health: ProxyHealth,
     observation: ProxyObservation,
-    listen_addr: SocketAddr,
     shutdown: Option<oneshot::Sender<()>>,
     task: JoinHandle<()>,
 }
@@ -204,7 +203,7 @@ pub struct ProxyProofConfig {
 impl std::fmt::Debug for SignedProxy {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("SignedProxy")
-            .field("listen_addr", &self.listen_addr)
+            .field("listen_addr", &self.health.addr)
             .finish()
     }
 }
@@ -350,16 +349,16 @@ impl SignedProxy {
         Ok(Self {
             health,
             observation,
-            listen_addr,
             shutdown: Some(shutdown_tx),
             task,
         })
     }
 
     pub fn listen_addr(&self) -> SocketAddr {
-        self.listen_addr
+        self.health.addr
     }
 
+    #[cfg(any(target_os = "linux", test))]
     pub(crate) fn health_endpoint(&self) -> ProxyHealth {
         self.health.clone()
     }

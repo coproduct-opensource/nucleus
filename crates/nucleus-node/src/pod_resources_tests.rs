@@ -268,12 +268,12 @@ fn an_accelerator_is_refused_on_every_driver_that_cannot_attach_one() {
     let none = spec("{}");
 
     admit_accelerators(&one, &DriverKind::Container).expect("the container driver attaches it");
-    let mut cannot = vec![
+    let cannot = [
         (DriverKind::Firecracker, "firecracker"),
         (DriverKind::AppleVz, "apple-vz"),
+        #[cfg(feature = "local-driver")]
+        (DriverKind::Local, "local"),
     ];
-    #[cfg(feature = "local-driver")]
-    cannot.push((DriverKind::Local, "local"));
     for (driver, name) in cannot {
         admit_accelerators(&none, &driver).expect("a pod asking for none runs on every driver");
         let e = admit_accelerators(&one, &driver).expect_err("no passthrough on this driver");

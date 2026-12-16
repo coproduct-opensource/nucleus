@@ -216,7 +216,8 @@
 # 2026-12-11: RustSec fixes in the standalone verifier lockfile. The x86_64
 # Linux replay reproduced both prior hosted artifacts before building this
 # source at the same checkout path with Rust 1.96.1 and wasm-pack 0.13.1.
-# 2026-12-12: canonical x86 Linux replay rebuilt the SDK with block-buffer 0.12.1.
-# The existing pins passed before the lockfile changed and the JS digest stayed fixed.
-fceefec11026679ed3cfc1a4e39c06ac25bf553014a00b3a607300d770e255e9  sdks/verifier-js/pkg/nucleus_verifier_wasm_bg.wasm
+# 2026-12-13: Linux x86_64 with Rust 1.100.1 and wasm-pack 0.13.1 reproduced
+# both artifacts from f7f80baf6 before a cold rebuild with block-buffer 0.12.1.
+# The canonical checkout path and JavaScript digest stayed unchanged.
+50344cd3c2f4d8cd23075ddba4f41d424e5283bc1d191e2a213be00b6cee0039  sdks/verifier-js/pkg/nucleus_verifier_wasm_bg.wasm
 8d29fea6bd0827ae40c6d058f5a1a76397eaf57cfe5a4d43d8df5f4119ad81ad  sdks/verifier-js/pkg/nucleus_verifier_wasm.js

@@ -56,8 +56,11 @@
 //! when the kernel has them. Below ABI 2 there is no ruleset to compile; what
 //! happens then is `ChildConfinement`'s decision, not this module's.
 
-use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "linux", test))]
+use std::path::Path;
+use std::path::PathBuf;
 
+#[cfg(any(target_os = "linux", test))]
 use nucleus_spec::guest_layout::{
     COMPANION_HOME_NAME, WORKLOAD_DEVICES, WORKLOAD_HOME_NAME, WorkloadFs, reserved_at,
     workload_must_descend,
@@ -111,6 +114,7 @@ impl std::fmt::Display for LandlockSupport {
 }
 
 /// The access one compiled rule grants.
+#[cfg(any(target_os = "linux", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Grant {
     /// Read files, list directories, execute.
@@ -123,6 +127,7 @@ pub(crate) enum Grant {
 }
 
 /// What a directory entry is, as the walk sees it (not following links).
+#[cfg(any(target_os = "linux", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub(crate) enum Kind {
     Dir,
@@ -132,9 +137,11 @@ pub(crate) enum Kind {
 
 /// How the walk lists a directory: its entries' names and kinds. `read_dir`
 /// in production, a fixed tree in the tests.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) type Lister<'a> = dyn FnMut(&Path) -> std::io::Result<Vec<(String, Kind)>> + 'a;
 
 /// One rule of the compiled ruleset.
+#[cfg(any(target_os = "linux", test))]
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Rule {
     pub(crate) path: PathBuf,
@@ -149,12 +156,14 @@ pub(crate) struct Rule {
 /// A directory that cannot be listed. Not skipped: a walk that stopped early
 /// would be a ruleset that grants less than the table says, which fails the
 /// workload in ways that look like its own bugs, and nothing would say why.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn plan(list: &mut Lister<'_>) -> std::io::Result<Vec<Rule>> {
     let mut rules = Vec::new();
     walk(Path::new("/"), list, &mut rules)?;
     Ok(rules)
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn walk(dir: &Path, list: &mut Lister<'_>, rules: &mut Vec<Rule>) -> std::io::Result<()> {
     let mut entries = list(dir)?;
     entries.sort();
@@ -191,6 +200,7 @@ fn walk(dir: &Path, list: &mut Lister<'_>, rules: &mut Vec<Rule>) -> std::io::Re
     Ok(())
 }
 
+#[cfg(any(target_os = "linux", test))]
 fn push_unless_link(rules: &mut Vec<Rule>, path: PathBuf, kind: Kind, grant: Grant) {
     match kind {
         Kind::Symlink => {}
@@ -199,6 +209,7 @@ fn push_unless_link(rules: &mut Vec<Rule>, path: PathBuf, kind: Kind, grant: Gra
 }
 
 /// Where an entry of the write layer's scratch lives (#2907).
+#[cfg(any(target_os = "linux", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum ScratchRoot {
     /// A fixed absolute path, resolved first, so a `/tmp` that is a link is
@@ -213,6 +224,7 @@ pub(crate) enum ScratchRoot {
 }
 
 /// One path the write layer leaves writable, and why the runtime needs it.
+#[cfg(any(target_os = "linux", test))]
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) struct Scratch {
     pub(crate) root: ScratchRoot,
@@ -222,6 +234,7 @@ pub(crate) struct Scratch {
 /// Everything a child of a read-only-workspace pod may still write (#2907):
 /// the runtime's own scratch, never the workspace. Each entry says why it is
 /// here. A child writes nothing else, wherever it runs.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) const WRITE_SCRATCH: &[Scratch] = &[
     Scratch {
         root: ScratchRoot::Absolute("/tmp"),
@@ -261,6 +274,7 @@ pub(crate) const WRITE_SCRATCH: &[Scratch] = &[
 ///   direction. Granting that entry would grant part of the workspace, so the
 ///   layer would hold less than it claims. This is refused, never narrowed
 ///   silently.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) fn write_scope(
     workspace: &Path,
     resolve: &mut dyn FnMut(&Path) -> std::io::Result<PathBuf>,
@@ -334,6 +348,7 @@ pub(crate) fn write_scope(
 /// Unix socket, and the workload door under hidden `/run` must stay
 /// connectable, so handling it is a deliberate future decision, not a side
 /// effect of a newer kernel.
+#[cfg(any(target_os = "linux", test))]
 const FS_ABI_LEVELS: [u32; 4] = [5, 3, 2, 1];
 
 /// What a failed `O_PATH` open of a GRANTED path means for the ruleset.

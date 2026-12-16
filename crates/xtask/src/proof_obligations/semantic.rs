@@ -5,7 +5,34 @@ use quote::ToTokens;
 use serde::Deserialize;
 use std::{fs, path::Path, process::Command};
 
-const TOOLCHAIN: &str = "1.96.1";
+// The inspected target can be a temporary fixture. Bind the private compiler
+// API to the same workspace pin that CI uses to install rustc-dev.
+fn compiler_pin(manifest: &str) -> Result<String> {
+    let config: toml::Value = toml::from_str(manifest)?;
+    let channel = config
+        .get("toolchain")
+        .and_then(|t| t.get("channel"))
+        .and_then(toml::Value::as_str)
+        .context("missing workspace Rust channel")?;
+    let version = semver::Version::parse(channel).context("expected an exact Rust version")?;
+    ensure!(
+        version.pre.is_empty() && version.build.is_empty(),
+        "expected a stable Rust release"
+    );
+    Ok(channel.to_owned())
+}
+
+#[test]
+fn mirror_compiler_requires_a_pinned_release() {
+    assert_eq!(
+        compiler_pin("[toolchain]\nchannel = '1.99.3'").unwrap(),
+        "1.99.3"
+    );
+    for invalid in ["stable", "1.99", "1.99.0-beta", "1.99.0+local"] {
+        assert!(compiler_pin(&format!("[toolchain]\nchannel = '{invalid}'")).is_err());
+    }
+    assert!(compiler_pin(include_str!("../../../../rust-toolchain.toml")).is_ok());
+}
 
 fn output(command: &mut Command) -> Result<Vec<u8>> {
     let result = command
@@ -39,10 +66,12 @@ pub fn check<'a>(root: &Path, rows: impl Iterator<Item = &'a Row>) -> Result<Vec
     if mirrors.is_empty() {
         return Ok(vec![]);
     }
+    let pin = compiler_pin(include_str!("../../../../rust-toolchain.toml"))?;
+    let toolchain = pin.as_str();
     let scratch = tempfile::tempdir()?;
     let driver = scratch.path().join("mirror-rustc");
     let sysroot = String::from_utf8(output(
-        Command::new("rustup").args(["run", TOOLCHAIN, "rustc", "--print", "sysroot"]),
+        Command::new("rustup").args(["run", toolchain, "rustc", "--print", "sysroot"]),
     )?)?;
     let lib = Path::new(sysroot.trim()).join("lib");
     let source = scratch.path().join("mirror_driver.rs");
@@ -52,7 +81,7 @@ pub fn check<'a>(root: &Path, rows: impl Iterator<Item = &'a Row>) -> Result<Vec
         Command::new("rustup")
             .args([
                 "run",
-                TOOLCHAIN,
+                toolchain,
                 "rustc",
                 "--crate-name",
                 "mirror_driver",
@@ -70,7 +99,7 @@ pub fn check<'a>(root: &Path, rows: impl Iterator<Item = &'a Row>) -> Result<Vec
     .context("building the mirror checker (requires rustc-dev for the pinned toolchain)")?;
     let cargo = || {
         let mut c = Command::new("rustup");
-        c.current_dir(root).args(["run", TOOLCHAIN, "cargo"]);
+        c.current_dir(root).args(["run", toolchain, "cargo"]);
         c
     };
     let meta: Metadata = serde_json::from_slice(&output(cargo().args([

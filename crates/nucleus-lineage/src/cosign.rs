@@ -708,7 +708,7 @@ mod c2sp_http {
                         )));
                     }
                     proof_lines.reserve(hash_count);
-                    for chunk in raw.chunks_exact(32) {
+                    for chunk in raw.as_chunks::<32>().0 {
                         proof_lines.push(STANDARD.encode(chunk));
                     }
                 }

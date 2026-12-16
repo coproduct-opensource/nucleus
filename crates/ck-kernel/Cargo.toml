@@ -14,7 +14,7 @@ ck-types = { path = "../ck-types" }
 ck-policy = { path = "../ck-policy" }
 blake3 = "1"
 chrono = { version = "0.4", features = ["serde"] }
-ring = "0.17"
+ring = { version = "0.17", optional = true }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tracing = "0.1"
@@ -24,12 +24,13 @@ base64 = { version = "0.23", optional = true }
 [features]
 # Exposes `test_harness` (TestKeyring) for signing witnesses in integration
 # tests and the gate's Admit-mode tests. Not for production builds.
-test-harness = ["dep:base64"]
+test-harness = ["dep:base64", "dep:ring"]
 
 [lints.rust]
 unexpected_cfgs = { level = "allow", check-cfg = ['cfg(kani)'] }
 
 [dev-dependencies]
+ring = "0.17"
 pretty_assertions = "1"
 # cfg(test) builds use the harness directly (e.g. gate.rs unit tests).
 base64 = "0.23"

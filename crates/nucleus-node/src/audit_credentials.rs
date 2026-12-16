@@ -475,7 +475,7 @@ pub(crate) mod fake {
     }
 
     /// A grant for `target`, minted by a fresh [`FakeMinter`].
-    #[cfg(any(target_os = "linux", feature = "local-driver"))]
+    #[cfg(feature = "local-driver")]
     pub(crate) async fn grant(target: AuditTarget) -> AuditGrant {
         let minter: Arc<dyn ScopedCredentialMinter> = FakeMinter::new(Behaviour::Mint);
         admit(Some(target), Some(&minter))

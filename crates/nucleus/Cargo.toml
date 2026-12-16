@@ -58,7 +58,6 @@ cap-std = "4"          # Capability-based filesystem
 # transports (`[abc]`, `?`, `**/`) keeps its meaning. Already in the lockfile
 # through nucleus-tool-proxy.
 glob = "0.3"
-cap-tempfile = "4"     # Secure temp files
 
 # Error handling
 thiserror = { workspace = true }
@@ -107,3 +106,6 @@ rust_decimal = { workspace = true }
 # site). Feature-unioned with the optional `tokio` dependency above under
 # `--all-features`; harmless when `async` is off (the tests don't compile).
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
+
+# Keep Cargo defaults without inheriting workspace lint allowances.
+[lints]

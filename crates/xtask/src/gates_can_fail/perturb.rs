@@ -246,7 +246,27 @@ pub fn perturb_kani_harness_deleted(_: &Path, t: &str) -> Perturbed {
 }
 
 pub fn perturb_compiler_online(_: &Path, t: &str) -> Perturbed {
-    ok(format!("{t}\nreqwest = \"0.12\"\n"))
+    // Appending at EOF can silently put the probe under [lints].
+    let Some((before, after)) = t.split_once("\n[dependencies]\n") else {
+        return moved(t.to_owned(), "task compiler dependencies table moved");
+    };
+    ok(format!(
+        "{before}\n[dependencies]\nreqwest = \"0.12\"\n{after}"
+    ))
+}
+
+#[test]
+fn network_probe_adds_a_dependency_even_with_trailing_lints() {
+    let src = "\n[dependencies]\nserde = '1'\n[lints]\n";
+    let change = perturb_compiler_online(Path::new("."), src);
+    let manifest: toml::Value = toml::from_str(&change.text).unwrap();
+    assert_eq!(manifest["dependencies"]["reqwest"].as_str(), Some("0.12"));
+    assert!(manifest["lints"].get("reqwest").is_none());
+    assert!(
+        perturb_compiler_online(Path::new("."), "[lints]\n")
+            .complaint
+            .is_some()
+    );
 }
 
 pub fn perturb_test_helpers_in_prod(_: &Path, t: &str) -> Perturbed {

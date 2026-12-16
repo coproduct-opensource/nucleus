@@ -712,6 +712,7 @@ pub(crate) struct UpstreamRegistry {
     /// registry) by `federation_ingress::CallerBindings::from_files`.
     callers: Vec<crate::federation_ingress::CallerFile>,
     /// The `[[egress]]` routes, validated.
+    #[cfg(any(target_os = "linux", test))]
     egress: Arc<crate::egress_proxy::EgressRoutes>,
     /// The file's `[[compartment]]` tables, validated with the callers.
     compartments: Vec<crate::federation_ingress::CompartmentFile>,
@@ -803,16 +804,21 @@ impl UpstreamRegistry {
         }
         let specs = entries.iter().map(|e| e.spec.clone()).collect();
         let egress = crate::egress_proxy::EgressRoutes::from_files(file.egress)?;
+        // Validate routes on every platform, including hosts without a guest proxy.
+        #[cfg(not(any(target_os = "linux", test)))]
+        drop(egress);
         Ok(Self {
             entries,
             specs,
             callers: file.caller,
+            #[cfg(any(target_os = "linux", test))]
             egress: Arc::new(egress),
             compartments: file.compartment,
         })
     }
 
     /// The `[[egress]]` routes an eval cell's proxy is decided against.
+    #[cfg(any(target_os = "linux", test))]
     pub fn egress(&self) -> &Arc<crate::egress_proxy::EgressRoutes> {
         &self.egress
     }

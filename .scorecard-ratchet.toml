@@ -698,10 +698,13 @@ population_floor = 23
 # Three audit constructor waivers now expire when their lint stops firing.
 # The job executor, offer constructor, and bond slashing entry point add
 # three checked expectations, raising coverage from 54/154 to 57/154.
+# 2026-12-12: the census constructs its vector directly, retiring one
+# vec_init_then_push expectation. The launch plan's argument-count waiver
+# now expires when its signature shrinks. 57/153 = 37.25%.
 # Three sealed effect methods now expire their lint waivers.
-floor_bp = 3896
+floor_bp = 3921
 floor_set = "measurement"
-population_floor = 154
+population_floor = 153
 
 [family.mediate]
 # How much of what an agent can call is SEALED: the handler mints an

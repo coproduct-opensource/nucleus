@@ -21,3 +21,6 @@ thiserror="2"
 volatile-test-ledger=[]
 [dev-dependencies]
 tempfile="3"
+
+# Keep Cargo defaults without inheriting workspace lint allowances.
+[lints]

@@ -21,3 +21,6 @@ path = "src/lib.rs"
 [[bin]]
 name = "nucleus-flow-replay"
 path = "src/main.rs"
+
+# Keep Cargo defaults without inheriting workspace lint allowances.
+[lints]

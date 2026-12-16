@@ -30,3 +30,6 @@ decision = ["dep:serde"]
 [package.metadata.docs.rs]
 all-features = true
 rustdoc-args = ["--cfg", "docsrs"]
+
+# Keep Cargo defaults without inheriting workspace lint allowances.
+[lints]

@@ -13,3 +13,6 @@ name = "nucleus-egress-probe"
 path = "src/main.rs"
 
 [dependencies]
+
+# Keep Cargo defaults without inheriting workspace lint allowances.
+[lints]

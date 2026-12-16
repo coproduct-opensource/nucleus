@@ -348,9 +348,9 @@ fn agency_local(a: AgencyArgs) -> Result<()> {
 fn podburst(b: Burst) -> Result<()> {
     let node = node_mtls::Node::connect(&b.url, &b.tls)?;
     let template: serde_json::Value = {
-        let raw = std::fs::read_to_string(&b.spec)
-            .with_context(|| format!("reading spec {}", &b.spec))?;
-        nucleus_yaml::from_str(&raw).with_context(|| format!("parsing spec {}", &b.spec))?
+        let raw =
+            std::fs::read_to_string(&b.spec).with_context(|| format!("reading spec {}", b.spec))?;
+        nucleus_yaml::from_str(&raw).with_context(|| format!("parsing spec {}", b.spec))?
     };
 
     let counts: Vec<usize> = b
@@ -847,9 +847,9 @@ const FORBIDDEN_READ: &str = ".ssh/id_rsa";
 fn toolcall(t: ToolCall) -> Result<()> {
     let node = node_mtls::Node::connect(&t.url, &t.tls)?;
     let mut spec: serde_json::Value = {
-        let raw = std::fs::read_to_string(&t.spec)
-            .with_context(|| format!("reading spec {}", &t.spec))?;
-        nucleus_yaml::from_str(&raw).with_context(|| format!("parsing spec {}", &t.spec))?
+        let raw =
+            std::fs::read_to_string(&t.spec).with_context(|| format!("reading spec {}", t.spec))?;
+        nucleus_yaml::from_str(&raw).with_context(|| format!("parsing spec {}", t.spec))?
     };
 
     // Credential ONLY what the scenarios invoke. `web_fetch` is deliberately

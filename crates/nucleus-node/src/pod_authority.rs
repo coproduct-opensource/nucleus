@@ -1047,7 +1047,7 @@ impl PodAuthority {
     ///
     /// # Errors
     /// As [`Self::new`].
-    #[cfg(test)]
+    #[cfg(all(test, feature = "local-driver"))]
     pub fn from_args(args: &crate::Args) -> Result<Self, String> {
         Self::new(
             &args.authority,
@@ -1758,6 +1758,7 @@ impl PodAuthority {
     /// and decision listeners obtain it here; connection/listener replacement
     /// cannot mint a fresh history. Certificate restore alone is insufficient.
     /// The registry's `[[egress]]` routes, or none without a registry.
+    #[cfg(target_os = "linux")]
     pub(crate) fn egress_routes(&self) -> std::sync::Arc<crate::egress_proxy::EgressRoutes> {
         match &self.registry.current().upstreams {
             Some(registry) => std::sync::Arc::clone(registry.egress()),

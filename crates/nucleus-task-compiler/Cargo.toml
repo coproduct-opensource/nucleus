@@ -28,3 +28,6 @@ thiserror = { workspace = true }
 
 [dev-dependencies]
 tempfile = { workspace = true }
+
+# Keep Cargo defaults without inheriting workspace lint allowances.
+[lints]

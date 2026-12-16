@@ -106,6 +106,7 @@ const MAX_CHANNELS_PER_POD: usize = 8;
 const KEPT_DISAGREEMENTS: usize = 64;
 
 /// The file in the pod directory that disagreements are appended to.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) use nucleus_spec::host_decide_telemetry::DISAGREEMENT_LOG;
 
 // ── epochs ──────────────────────────────────────────────────────────────────
@@ -144,7 +145,7 @@ impl EpochSource {
     /// The next unused epoch.
     pub fn next(&self) -> Result<u64, EpochsExhausted> {
         self.next
-            .fetch_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_add(1))
+            .try_update(Ordering::SeqCst, Ordering::SeqCst, |n| n.checked_add(1))
             .map_err(|_| EpochsExhausted)
     }
 }

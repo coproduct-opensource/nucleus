@@ -69,11 +69,16 @@ fn tensors(files: &[PathBuf]) -> Result<Vec<(String, Vec<f32>)>, String> {
             reader.read_exact(&mut bytes).map_err(|e| e.to_string())?;
             let values: Vec<f32> = match info.dtype() {
                 Dtype::F32 => bytes
-                    .chunks_exact(4)
-                    .map(|c| f32::from_le_bytes([c[0], c[1], c[2], c[3]]))
+                    .as_chunks::<4>()
+                    .0
+                    .iter()
+                    .copied()
+                    .map(f32::from_le_bytes)
                     .collect(),
                 Dtype::Bf16 => bytes
-                    .chunks_exact(2)
+                    .as_chunks::<2>()
+                    .0
+                    .iter()
                     .map(|c| f32::from_bits(u32::from_be_bytes([c[1], c[0], 0, 0])))
                     .collect(),
                 other => return Err(format!("the toy model does not read {other}")),

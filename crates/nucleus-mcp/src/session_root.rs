@@ -14,8 +14,8 @@ pub(crate) fn policy_content_hash(
 ) -> Result<portcullis_core::ContentHash> {
     let hex = policy.checksum();
     let mut digest = [0u8; 32];
-    let pairs = hex.as_bytes().chunks_exact(2);
-    if pairs.len() != digest.len() || !pairs.remainder().is_empty() {
+    let (pairs, remainder) = hex.as_bytes().as_chunks::<2>();
+    if pairs.len() != digest.len() || !remainder.is_empty() {
         return Err(anyhow!(
             "policy checksum is not a SHA-256 hex digest: {hex}"
         ));

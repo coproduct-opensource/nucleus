@@ -430,7 +430,7 @@ mod tests;
 /// The node's ambient cloud key, planted in this test process's environment so a test can prove
 /// it never reaches a pod (#3160). Each value is a unique string a test searches a pod's whole
 /// environment, or a guest reply, for.
-#[cfg(all(test, any(target_os = "linux", feature = "local-driver")))]
+#[cfg(all(test, feature = "local-driver"))]
 pub(crate) mod ambient_fixture {
     /// The planted access key id.
     pub(crate) const KEY_ID: &str = "ambient-node-key-id-3160";

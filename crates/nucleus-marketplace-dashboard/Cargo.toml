@@ -46,3 +46,6 @@ tokio-test = { workspace = true }
 name = "marketplace-orchestrator"
 path = "src/bin/orchestrator.rs"
 required-features = ["server"]
+
+# Keep Cargo defaults without inheriting workspace lint allowances.
+[lints]

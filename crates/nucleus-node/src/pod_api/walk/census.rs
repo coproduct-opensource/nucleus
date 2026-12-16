@@ -216,7 +216,7 @@ async fn run(cancelled: &[Role], letters: &[Letter]) -> (Vec<Seen>, Record) {
         seen.push(s);
     }
     let record = snapshot(&st, &u).await;
-    for (_, h) in st.pods.lock().await.iter() {
+    for h in st.pods.lock().await.values() {
         let _ = h.cancel().await;
     }
     (seen, record)

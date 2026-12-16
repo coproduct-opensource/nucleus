@@ -139,7 +139,7 @@ fn fixture() -> tempfile::TempDir {
     write(
         root,
         "Cargo.toml",
-        "[workspace]\nmembers = [\"crates/demo\"]\n",
+        "[workspace]\nresolver = \"3\"\nmembers = [\"crates/demo\"]\n",
     );
     write(
         root,
@@ -664,7 +664,14 @@ fn cli_checks_the_resolved_mirror_in_its_cargo_target() {
     write(
         root,
         "crates/demo/Cargo.toml",
-        "[package]\nname = \"demo\"\nversion = \"0.1.0\"\nedition = \"2024\"\n",
+        r#"[package]
+name = "demo"
+version = "0.1.0"
+edition = "2024"
+
+[lints.rust]
+unexpected_cfgs = { level = "deny", check-cfg = ["cfg(kani)"] }
+"#,
     );
     let source = lib().replace("mod proofs {", "#[cfg(kani)]\nmod proofs {");
     write(root, "crates/demo/src/lib.rs", &source);
@@ -682,7 +689,7 @@ fn cli_checks_the_resolved_mirror_in_its_cargo_target() {
     write(
         root,
         "crates/demo/src/lib.rs",
-        &format!("type u8 = u16;\n{source}"),
+        &format!("use core::primitive::u16 as u8;\n{source}"),
     );
     let errors = check(root).unwrap().3;
     assert!(

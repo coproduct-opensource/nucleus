@@ -1323,20 +1323,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "cap-tempfile"
-version = "4.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "038b3f6a5d4b5641b1bb99d638eb7a22013de84f81c528d8930de06d7383fbd5"
-dependencies = [
- "cap-std",
- "rand 0.9.4",
- "rustix",
- "rustix-linux-procfs",
- "uuid",
- "windows-sys 0.61.2",
-]
-
-[[package]]
 name = "cast"
 version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -5599,7 +5585,6 @@ name = "nucleus"
 version = "1.0.0"
 dependencies = [
  "cap-std",
- "cap-tempfile",
  "glob",
  "hex",
  "hmac",
@@ -5781,7 +5766,6 @@ dependencies = [
  "iroh-blobs",
  "nucleus-bundle-cas",
  "nucleus-ci-verdict",
- "nucleus-client",
  "nucleus-envelope",
  "nucleus-federation",
  "nucleus-identity",
@@ -6067,7 +6051,6 @@ dependencies = [
 name = "nucleus-eval"
 version = "1.0.0"
 dependencies = [
- "nucleus-creditworthiness",
  "serde",
  "serde_json",
  "sha2 0.11.0",
@@ -6450,7 +6433,6 @@ dependencies = [
  "portcullis",
  "proptest",
  "prost",
- "prost-types",
  "rand_core 0.6.4",
  "rcgen",
  "reqwest",
@@ -6476,7 +6458,6 @@ dependencies = [
  "tracing",
  "tracing-subscriber",
  "uuid",
- "webpki-roots",
  "wiremock",
  "x509-parser",
 ]
@@ -6533,12 +6514,10 @@ version = "1.0.0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
- "ed25519-dalek 3.0.0",
  "jsonwebtoken",
  "reqwest",
  "serde",
  "serde_json",
- "sha2 0.11.0",
  "thiserror 2.0.21",
  "tokio",
  "tracing",
@@ -6712,7 +6691,6 @@ name = "nucleus-proto"
 version = "1.0.0"
 dependencies = [
  "prost",
- "prost-types",
  "protoc-bin-vendored",
  "tonic",
  "tonic-prost",
@@ -6848,7 +6826,6 @@ dependencies = [
 name = "nucleus-rubric"
 version = "1.0.0"
 dependencies = [
- "nucleus-creditworthiness",
  "nucleus-eval",
  "proptest",
  "serde",
@@ -7856,7 +7833,6 @@ dependencies = [
 name = "portcullis"
 version = "1.0.0"
 dependencies = [
- "aws-config",
  "aws-sdk-s3",
  "base64 0.23.1",
  "cedar-policy",
