@@ -84,7 +84,7 @@ perturbs every gate and demands red. This decision applies that standard to CI i
 `crates/ci-spec`, `ci/lean` (`CiSpec`, `CiSpecBite`), `ci/required-checks.txt`,
 `ci/merge-queue.toml`, `ci/inline-gates.txt`, `ci/gate-integrity-allowlist.txt`,
 `scripts/check-ci-spec.sh`, `scripts/check-ci-spec-bite.sh`,
-`scripts/check-ci-spec-golden.sh`, `scripts/check-ci-assurance-ledger.sh`.
+`cargo xtask ci-spec check-golden`, `scripts/check-ci-assurance-ledger.sh`.
 
 ## Consequences
 

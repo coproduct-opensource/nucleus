@@ -4,9 +4,9 @@
 //! lives in `crates/ci-spec` as pure functions over a typed model, tested
 //! from in-memory fixtures. This module only reads the checkout and prints.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use anyhow::Result;
+use anyhow::{Context, Result, ensure};
 
 /// `ci-spec check`: exit 0 clean, 1 violation, 2 could not look.
 pub fn check(repo: Option<String>, json: bool) -> Result<()> {
@@ -377,20 +377,54 @@ pub fn live_parity(repo: Option<String>, github: &str, json: bool) -> Result<()>
     Ok(())
 }
 
-/// `ci-spec gen-golden`: render crates/ci-spec/tests/golden/queue_traces.json
-/// as ci/lean/CiSpec/Golden.lean on stdout.
-pub fn gen_golden(repo: Option<String>) -> Result<()> {
-    let root = repo_root(repo)?;
-    let json = std::fs::read_to_string(root.join("crates/ci-spec/tests/golden/queue_traces.json"))?;
-    let g = ci_spec::golden::parse(&json).map_err(|e| anyhow::anyhow!(e))?;
+const GOLDEN_LEAN: &str = "ci/lean/CiSpec/Golden.lean";
+const GOLDEN_JSON: &str = "crates/ci-spec/tests/golden/queue_traces.json";
+
+fn render_golden(root: &Path) -> Result<String> {
+    let json = std::fs::read_to_string(root.join(GOLDEN_JSON))
+        .with_context(|| format!("reading {GOLDEN_JSON}"))?;
+    let vectors = ci_spec::golden::parse(&json).map_err(|e| anyhow::anyhow!(e))?;
     // Never render vectors the Rust mirror itself does not reproduce.
-    ci_spec::golden::check_rust(&g)
+    ci_spec::golden::check_rust(&vectors)
         .map_err(|e| anyhow::anyhow!("golden vector fails in Rust: {e}"))?;
-    print!(
-        "{}",
-        ci_spec::golden::render_lean(&g).map_err(|e| anyhow::anyhow!(e))?
-    );
+    ci_spec::golden::render_lean(&vectors).map_err(|e| anyhow::anyhow!(e))
+}
+
+/// `ci-spec gen-golden`: render the shared golden vectors on stdout.
+pub fn gen_golden(repo: Option<String>) -> Result<()> {
+    print!("{}", render_golden(&repo_root(repo)?)?);
     Ok(())
+}
+
+/// Verify that the generated proof source is present and byte-identical.
+pub fn check_golden(repo: Option<String>) -> Result<bool> {
+    let root = repo_root(repo)?;
+    let checked_in = match std::fs::read(root.join(GOLDEN_LEAN)) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            eprintln!(
+                "{GOLDEN_LEAN} is missing; regenerate it with cargo xtask ci-spec gen-golden"
+            );
+            return Ok(false);
+        }
+        Err(error) => return Err(error).with_context(|| format!("reading {GOLDEN_LEAN}")),
+    };
+    let generated = render_golden(&root)?;
+    let examples = generated
+        .lines()
+        .filter(|line| line.starts_with("example"))
+        .count();
+    ensure!(
+        examples >= 3,
+        "regenerated {GOLDEN_LEAN} has {examples} examples; expected at least 3"
+    );
+    if checked_in != generated.as_bytes() {
+        eprintln!("{GOLDEN_LEAN} is stale against {GOLDEN_JSON}");
+        eprintln!("Regenerate with cargo xtask ci-spec gen-golden > {GOLDEN_LEAN}");
+        return Ok(false);
+    }
+    println!("ok: {GOLDEN_LEAN} matches its {examples} golden vectors");
+    Ok(true)
 }
 
 /// `ci-spec trace-check`: replay the last `since_hours` of merge-queue

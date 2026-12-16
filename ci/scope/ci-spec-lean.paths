@@ -3,6 +3,7 @@
 .github/workflows/ci-spec-lean-noop.yml
 ci/scope/ci-spec-lean.paths
 ci/lean/**
+ci/CheckProofSources.lean
 crates/ci-scope/**
 crates/ci-spec/**
 crates/xtask/src/ci_spec.rs
@@ -12,7 +13,6 @@ crates/xtask/src/lean_replay/**
 crates/xtask/src/lean_tier.rs
 crates/xtask/src/main.rs
 scripts/check-ci-spec-bite.sh
-scripts/check-ci-spec-golden.sh
 scripts/check-lean-external-state.py
 scripts/lean-axiom-audit.sh
 scripts/run-ci-scope.sh

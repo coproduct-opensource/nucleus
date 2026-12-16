@@ -93,59 +93,14 @@ jobs:
             CiSpec
             CiSpecBite
 
-      # Only reached when the build above succeeded, so a failed build never
-      # becomes the next run's starting point.
-      - name: Save Lake build output
-        if: ${{ steps.relevance.outputs.relevant == 'true' && github.ref == 'refs/heads/main' && steps.lake-cache.outputs.cache-hit != 'true' }}
-        continue-on-error: true
-        timeout-minutes: 10
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            ci/lean/.lake
-          key: ${{ steps.lake-cache.outputs.cache-primary-key }}
-
       - name: Golden.lean matches its vectors (Rust mirror ↔ Lean model)
         if: steps.relevance.outputs.relevant == 'true'
-        run: scripts/check-ci-spec-golden.sh
+        run: cargo run --locked -q -p xtask -- ci-spec check-golden
 
-      - name: Ban sorry / admit / native_decide / sorryAx in the CI model
+      - name: Check CI model sources and reject planted proof holes
         if: steps.relevance.outputs.relevant == 'true'
-        run: |
-          # Non-vacuity FIRST: a grep over a path that no longer matches exits
-          # non-zero, takes the else branch, and prints the success line having
-          # scanned NOTHING. Establish that there is something to scan.
-          FILES=$(find ci/lean/CiSpec ci/lean/CiSpec.lean ci/lean/CiSpecBite.lean -name '*.lean' | wc -l | tr -d ' ')
-          if [ "$FILES" -lt 3 ]; then
-            echo "::error::only $FILES .lean file(s) under ci/lean — the CI-model sorry-ban scanned nothing."
-            exit 1
-          fi
-          echo "scanning $FILES .lean file(s) under ci/lean"
-          if grep -rnE \
-               '(:=[[:space:]]*by[[:space:]]+sorry|:=[[:space:]]*sorry|^[[:space:]]*sorry$|:=[[:space:]]*by[[:space:]]+admit|^[[:space:]]*admit$|native_decide|sorryAx)' \
-               --include='*.lean' ci/lean/CiSpec ci/lean/CiSpec.lean ci/lean/CiSpecBite.lean; then
-            echo "ERROR: the CI model uses 'sorry'/'admit' (proof holes), 'native_decide', or 'sorryAx' (banned)."
-            exit 1
-          fi
-          echo "No sorry / admit / native_decide / sorryAx across $FILES file(s)."
-
-      # The ban above must be able to go RED. Plant a hole in a scratch file
-      # inside the scanned tree, assert the same grep finds it, remove it.
-      # This is the in-workflow falsifier ci/inline-gates.txt names for the
-      # step above; it runs beside the gate, every invocation.
-      - name: The sorry-ban REDs on a planted sorry
-        if: steps.relevance.outputs.relevant == 'true'
-        run: |
-          set -euo pipefail
-          probe=ci/lean/CiSpec/GateOfGatesProbe.lean
-          printf 'theorem gate_of_gates_probe : True := by\n  sorry\n' > "$probe"
-          if ! grep -rnE '^[[:space:]]*sorry$' --include='*.lean' ci/lean/CiSpec >/dev/null; then
-            rm -f "$probe"
-            echo "::error::the sorry-ban's pattern did not match a planted sorry — it cannot go red, so it is not a gate"
-            exit 1
-          fi
-          rm -f "$probe"
-          echo "ok: the sorry-ban REDs on a planted hole and the probe is gone"
+        working-directory: ci/lean
+        run: lean --run ../CheckProofSources.lean
 
       - name: Per-theorem axiom audit (every declaration under CiSpec and CiSpecBite)
         if: steps.relevance.outputs.relevant == 'true'
@@ -172,3 +127,14 @@ jobs:
       - name: The bite adds no semantics (imports CiSpec; theorems and closed constants only)
         if: steps.relevance.outputs.relevant == 'true'
         run: scripts/check-ci-spec-bite.sh
+
+      # Publish only after the source checks, audit, kernel replay and controls.
+      - name: Save Lake build output
+        if: ${{ steps.relevance.outputs.relevant == 'true' && github.ref == 'refs/heads/main' && steps.lake-cache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            ci/lean/.lake
+          key: ${{ steps.lake-cache.outputs.cache-primary-key }}

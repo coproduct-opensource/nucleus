@@ -239,7 +239,7 @@ pub fn probes() -> Vec<Probe> {
         // scans is the same subject.
         Probe {
             family: xtask("portability"),
-            target: "scripts/check-ci-spec-golden.sh",
+            target: "scripts/check-clippy-ratchet.sh",
             desc: "a BSD-only shell construct reintroduced",
             perturb: pert!(perturb_portability_bsd_only),
         },
@@ -488,7 +488,10 @@ pub fn probes() -> Vec<Probe> {
             perturb: pert!(perturb_bite_semantics),
         },
         Probe {
-            family: script("check-ci-spec-golden.sh", ""),
+            family: Family::XtaskFlagged {
+                sub: "ci-spec",
+                flags: "check-golden",
+            },
             target: "ci/lean/CiSpec/Golden.lean",
             desc: "a hand-edited golden vector",
             perturb: pert!(perturb_golden_lean),

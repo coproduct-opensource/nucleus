@@ -30,7 +30,7 @@ its own timeout when the work fits, and matches the configuration this tree desc
 | CI-3 | "could have failed" — no inline gate has a fail-open shape: a swallowed status feeding an emptiness-satisfied verdict, a grep for badness with no arrival floor, a pipeline without `pipefail`, `continue-on-error`, or a numeric test on an unestablished operand | DECIDED | `crates/ci-spec/src/invariants/gates.rs#check_step`, `crates/ci-spec/tests/founding_defects.rs#gi006_the_real_ratchet_is_caught_and_its_repair_is_clean` | `scripts/check-ci-spec.sh` |
 | CI-4 | "could have failed" — every gate script is invoked by a workflow and every inline gate is inventoried with its falsifier or under a shrink-only `UNCOVERED` ceiling | DECIDED | `crates/ci-spec/src/invariants/wired.rs#check`, `ci/inline-gates.txt` | `scripts/check-gates-can-fail.sh` |
 | CI-5 | "matches the configuration this tree describes" — the required-check ledger equals branch protection and the merge-queue pin equals the ruleset | TESTED | `crates/ci-spec/src/live.rs#parity`, `.github/workflows/ci-assurance.yml` | `.github/workflows/ci-assurance.yml` |
-| CI-6 | "merges in order" — every reachable queue state is consistent, merges are a subsequence of enqueues, cancelling a dequeued PR's run changes nothing the queue reads, a push dequeues | PROVED | `ci/lean/CiSpec/Queue.lean#T4_merge_order`, `ci/lean/CiSpec/Queue.lean#T5_cancel_safe`, `ci/lean/CiSpec/Queue.lean#T6_push_dequeues`, `crates/ci-spec/tests/queue_parity.rs#t3_t4_hold_on_every_reachable_state` | `scripts/check-ci-spec-golden.sh` |
+| CI-6 | "merges in order" — every reachable queue state is consistent, merges are a subsequence of enqueues, cancelling a dequeued PR's run changes nothing the queue reads, a push dequeues | PROVED | `ci/lean/CiSpec/Queue.lean#T4_merge_order`, `ci/lean/CiSpec/Queue.lean#T5_cancel_safe`, `ci/lean/CiSpec/Queue.lean#T6_push_dequeues`, `crates/ci-spec/tests/queue_parity.rs#t3_t4_hold_on_every_reachable_state` | `.github/workflows/ci-spec-lean.yml` |
 | CI-7 | "is not ejected by its own timeout when the work fits" — with build concurrency 1 and no competing runs, a group whose work plus `q·L` fits `(q+1)·T` finishes by `T` | PROVED | `ci/lean/CiSpec/Capacity.lean#T7_no_timeout_ejection`, `ci/lean/CiSpecBite.lean#budget_60_did_not_fit` | `scripts/check-ci-spec-bite.sh` |
 | CI-8 | "merges in order" — the merge queue's real history replays through the model with no rejected transition | TESTED | `crates/ci-spec/src/trace.rs#replay` | `.github/workflows/ci-assurance.yml` |
 | CI-9 | "when the work fits" — the concrete first-least-loaded scheduler is an instance of the schedules T7 covers, and `needs:` chains are modelled | NOT-YET | `ci/lean/CiSpec/Capacity.lean#What is NOT proved` | — |
@@ -67,7 +67,7 @@ file that states the gap.*
 cargo xtask ci-spec check                    # I1–I9 over the tree; exit 0 / 1 / 2
 cargo xtask ci-spec live-parity              # ledger ↔ GitHub (needs an admin-read token)
 cargo xtask ci-spec trace-check --since-hours 24
-scripts/check-ci-spec-golden.sh              # Rust mirror ↔ Lean model, by decide
+cargo xtask ci-spec check-golden             # Rust mirror ↔ Lean model, by decide
 scripts/check-ci-spec-bite.sh                # the bite adds no semantics
 scripts/check-ci-assurance-ledger.sh         # this table cannot outrun its wiring
 scripts/check-gates-can-fail.sh              # every gate reds on its subject
