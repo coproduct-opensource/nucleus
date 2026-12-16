@@ -30,7 +30,7 @@
 
 use anyhow::{Context, Result, bail};
 use serde::Deserialize;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 
 use crate::law_mechanisms::{is_production_path, production_region, tracked};
 
@@ -79,17 +79,26 @@ pub fn parse(text: &str) -> Result<Ratchet> {
 /// the number — correct, because it means the tree started making a claim it
 /// was not honouring.
 pub fn affine_types(corpus: &BTreeMap<String, String>) -> Vec<String> {
-    let mut declared: BTreeMap<String, String> = BTreeMap::new();
-    for (path, src) in corpus {
+    let mut declared = BTreeSet::new();
+    let mut derived = BTreeSet::new();
+    for src in corpus.values() {
         let lines: Vec<&str> = src.lines().collect();
         for (i, line) in lines.iter().enumerate() {
+            // Index every declaration once. A same-named type in another
+            // file can supply the derive even when it lacks #[must_use].
+            if let Some(name) = struct_or_enum_name(line) {
+                // Join the item's own attributes to include multiline derives.
+                if derives_clone(&own_attributes(&lines, i).join(" ")) {
+                    derived.insert(name);
+                }
+            }
             if !line.trim_start().starts_with("#[must_use") {
                 continue;
             }
             // The declaration may sit a few attributes below the marker.
             for probe in lines.iter().take((i + 8).min(lines.len())).skip(i + 1) {
                 if let Some(name) = struct_or_enum_name(probe) {
-                    declared.insert(name, path.clone());
+                    declared.insert(name);
                     break;
                 }
             }
@@ -97,8 +106,8 @@ pub fn affine_types(corpus: &BTreeMap<String, String>) -> Vec<String> {
     }
     let all: String = corpus.values().cloned().collect::<Vec<_>>().join("\n");
     declared
-        .into_keys()
-        .filter(|t| !is_clone(&all, corpus, t))
+        .into_iter()
+        .filter(|t| !derived.contains(t) && !all.contains(&format!("impl Clone for {t}")))
         .collect()
 }
 
@@ -112,27 +121,6 @@ fn struct_or_enum_name(line: &str) -> Option<String> {
         .take_while(|c| c.is_alphanumeric() || *c == '_')
         .collect();
     (!name.is_empty()).then_some(name)
-}
-
-/// Is `ty` `Clone`, by hand-written impl or by derive above its declaration?
-fn is_clone(all: &str, corpus: &BTreeMap<String, String>, ty: &str) -> bool {
-    if all.contains(&format!("impl Clone for {ty}")) {
-        return true;
-    }
-    for src in corpus.values() {
-        let lines: Vec<&str> = src.lines().collect();
-        for (i, line) in lines.iter().enumerate() {
-            if struct_or_enum_name(line).as_deref() != Some(ty) {
-                continue;
-            }
-            // Joined, so a `#[derive(` split across lines is still read whole —
-            // a per-line match missed `Clone` on a line of its own.
-            if derives_clone(&own_attributes(&lines, i).join(" ")) {
-                return true;
-            }
-        }
-    }
-    false
 }
 
 /// Does any `derive(...)` in these attributes name `Clone`?
@@ -397,6 +385,16 @@ mod tests {
             .iter()
             .map(|(p, s)| ((*p).to_string(), (*s).to_string()))
             .collect()
+    }
+
+    #[test]
+    fn clone_evidence_is_global_and_independent_of_declaration_order() {
+        let names = "#[must_use]\npub struct Zed;\n#[must_use]\npub enum Shared {}\n#[must_use]\npub struct Alpha;\n#[must_use]\npub struct Manual;\n";
+        let clones = "#[derive(\n    core::clone::Clone,\n)]\npub struct Shared;\nimpl Clone for Manual {}\n";
+        for (a, b) in [(names, clones), (clones, names)] {
+            let c = corpus(&[("a.rs", a), ("b.rs", b), ("c.rs", names)]);
+            assert_eq!(affine_types(&c), ["Alpha", "Zed"]);
+        }
     }
 
     /// The population is what the TYPES declare. A `#[must_use]` type that is
