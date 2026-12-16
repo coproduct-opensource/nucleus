@@ -84,7 +84,6 @@
 #
 # Same provenance caveat as #2509's: taken from the CI run on this branch, so
 # unverified at the point of writing and verified by the run that consumes it.
-
 # 2026-09-18 (#2924): the .wasm moved again, and again because the SOURCE did --
 # verifying checkpoints, envelope metadata and the receipt version changed
 # `nucleus-envelope` and `nucleus-receipt`, which `sdks/verifier-js` compiles in.
@@ -218,5 +217,8 @@
 # source at the same checkout path with Rust 1.96.1 and wasm-pack 0.13.1.
 # 2026-12-12: canonical x86 Linux replay rebuilt the SDK with block-buffer 0.12.1.
 # The existing pins passed before the lockfile changed and the JS digest stayed fixed.
-fceefec11026679ed3cfc1a4e39c06ac25bf553014a00b3a607300d770e255e9  sdks/verifier-js/pkg/nucleus_verifier_wasm_bg.wasm
+# 2026-12-13 (#3624) x86 Linux replay reproduced both pins on 241f092d3.
+# With 52cb1b6fb integrated, Rust 1.96.1 and wasm-pack 0.13.1 rebuilt
+# only the Wasm bytes differently. The SDK lockfile and JS stayed identical.
+bcd638a34d2903732efdd20ef72963e81655ecff36d3a510ac86b5fe2fd3a79b  sdks/verifier-js/pkg/nucleus_verifier_wasm_bg.wasm
 8d29fea6bd0827ae40c6d058f5a1a76397eaf57cfe5a4d43d8df5f4119ad81ad  sdks/verifier-js/pkg/nucleus_verifier_wasm.js
