@@ -113,13 +113,16 @@ jobs:
   # release.yml was the only workflow with a `macos-` runner. Both Darwin jobs
   # in v2.2.0 failed on seven `dead_code` errors that had been there for
   # months — the Firecracker spawn path is `cfg(target_os = "linux")`, so items
-  # it reaches are genuinely dead elsewhere, and setup-rust-toolchain sets
-  # `RUSTFLAGS=-D warnings` by default, which promotes them.
+  # it reaches are genuinely dead elsewhere. Keep the same warning policy
+  # as the release job.
   #
   # Building the same crates release.yml publishes, on the same OS, means a
   # macOS-only regression fails a PR instead of a release. One job: the point is
   # coverage, not a matrix.
   darwin-build:
+    # Defer only explicit PR drafts. ready_for_review above starts a fresh
+    # run even when the head is unchanged. Queue and main always build.
+    if: ${{ github.event_name != 'pull_request' || github.event.pull_request.draft != true }}
     name: Build (macOS, release crates)
     runs-on: macos-15
     timeout-minutes: 30
@@ -130,8 +133,6 @@ jobs:
           cache: ${{ runner.environment == 'github-hosted' }}
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
-      # Deliberately NOT overriding rustflags: the default `-D warnings` is the
-      # condition that fails the release, so the gate must run under it too.
       - name: Build the crates release.yml publishes
         run: cargo build -p nucleus-node -p nucleus-cli -p nucleus-mcp -p nucleus-audit
 
