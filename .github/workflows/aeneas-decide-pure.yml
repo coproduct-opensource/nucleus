@@ -35,12 +35,14 @@ on:
       - "crates/portcullis-core/lean/generated-decide/**"
       - ".github/workflows/aeneas-decide-pure.yml"
       - ".github/actions/setup-aeneas/action.yml"
+      - ".github/actions/hydrate-mathlib/**"
   pull_request:
     paths:
       - "crates/nucleus-ifc-kernel/src/**"
       - "crates/portcullis-core/lean/generated-decide/**"
       - ".github/workflows/aeneas-decide-pure.yml"
       - ".github/actions/setup-aeneas/action.yml"
+      - ".github/actions/hydrate-mathlib/**"
   workflow_dispatch:
 
 # This job commits the regenerated Lean back to the branch, so it needs write.
@@ -176,6 +178,11 @@ jobs:
           cat crates/portcullis-core/lean/generated-decide/PortcullisCoreDecide/Funs.lean
           echo "CANONICAL-FUNS-END"
 
+      - name: Hydrate Mathlib artifacts
+        uses: ./.github/actions/hydrate-mathlib
+        with:
+          package: crates/portcullis-core/lean
+
       # --- Elaborate the fresh extraction before it can be committed ---
       # This job used to print and commit what Aeneas emitted without ever
       # handing it to Lean. The committed Funs.lean did not elaborate (a
@@ -192,7 +199,7 @@ jobs:
           build: "true"
           test: "false"
           lint: "false"
-          use-mathlib-cache: "true"
+          use-mathlib-cache: "false"
           use-github-cache: "false"
           build-args: PortcullisCoreDecide
 

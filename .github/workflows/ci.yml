@@ -277,7 +277,9 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          # Cargo metadata/tree only read dependencies. CI-1 populates the shared cache.
+          cache-shared-key: ci-spec
+          cache-save-if: 'false'
           cache-on-failure: false
       - name: The discharge seal is not reachable from any shipping build
         shell: bash
@@ -977,9 +979,7 @@ jobs:
     # compiler) reached release.yml unseen. This job type-checks the two shipped
     # binaries against the musl target on every PR to close that gap.
     #
-    # On the self-hosted arm64 pool the x86_64 musl C toolchain (`ring`'s build
-    # script) comes from zig via cargo-zigbuild — both baked into the runner
-    # image; hosted x86 runners keep musl-tools' x86_64-linux-musl-gcc.
+    # The hosted x86 runner uses Ubuntu's musl-tools package for the C compiler.
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     if: ${{ github.event.pull_request.draft != true }}
@@ -1023,7 +1023,7 @@ jobs:
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
       - name: Install musl-gcc (hosted x86 only)
-        if: ${{ steps.skip.outcome == 'skipped' && runner.environment == 'github-hosted' }}
+        if: ${{ steps.skip.outcome == 'skipped' }}
         shell: bash
         run: |
           if command -v x86_64-linux-musl-gcc >/dev/null; then
@@ -1045,32 +1045,7 @@ jobs:
         run: rustup target add x86_64-unknown-linux-musl
       - name: cargo check (musl)
         if: ${{ steps.skip.outcome == 'skipped' }}
-        run: |
-          if [ "${{ runner.environment }}" = "github-hosted" ]; then
-            cargo check -p nucleus-node -p nucleus-tool-proxy --target x86_64-unknown-linux-musl
-          else
-            # zig as the C cross-compiler for the target's build scripts (ring);
-            # a type-check never links, so cargo's own `check` is enough.
-            zig version
-            # cc-rs takes only the first word of CC as the program, so zig's
-            # multi-word invocation needs wrapper scripts; and sccache cannot
-            # front zig, so the wrapper is disabled for this step.
-            mkdir -p "$HOME/.local/bin"
-            # cc-rs also passes clang's --target=x86_64-unknown-linux-musl, which
-            # zig rejects ("UnknownOperatingSystem"); the wrapper drops it and
-            # supplies zig's own triple.
-            cat > "$HOME/.local/bin/zig-cc-x86_64-musl" <<'W'
-          #!/bin/bash
-          args=(); for a in "$@"; do case "$a" in --target=*) ;; *) args+=("$a");; esac; done
-          exec zig cc -target x86_64-linux-musl "${args[@]}"
-          W
-            printf '#!/bin/sh\nexec zig ar "$@"\n' > "$HOME/.local/bin/zig-ar"
-            chmod 0755 "$HOME/.local/bin/zig-cc-x86_64-musl" "$HOME/.local/bin/zig-ar"
-            RUSTC_WRAPPER='' \
-            CC_x86_64_unknown_linux_musl="$HOME/.local/bin/zig-cc-x86_64-musl" \
-            AR_x86_64_unknown_linux_musl="$HOME/.local/bin/zig-ar" \
-              cargo check -p nucleus-node -p nucleus-tool-proxy --target x86_64-unknown-linux-musl
-          fi
+        run: cargo check -p nucleus-node -p nucleus-tool-proxy --target x86_64-unknown-linux-musl
 
   fuzz:
     name: Fuzz
@@ -1087,6 +1062,9 @@ jobs:
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
           toolchain: 1.96.1, nightly
+          # The primary standalone workspace owns the expensive dependency build.
+          cache-workspaces: fuzz -> target
+          cache-key: standalone-targets
           cache-save-if: ${{ github.ref == 'refs/heads/main' }}
           cache-on-failure: false
       - name: install cargo-fuzz

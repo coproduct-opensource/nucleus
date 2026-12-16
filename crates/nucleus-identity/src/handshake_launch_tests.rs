@@ -133,11 +133,9 @@ async fn every_leaf_the_node_issues_is_admitted_as_what_it_is() {
 async fn an_eval_cell_without_a_verified_launch_is_refused_by_name() {
     let ca = SelfSignedCa::new(TD).unwrap();
 
-    let err = admit(&eval_cell_without_launch(&ca), &ca).expect_err("no launch");
-    assert!(
-        err.to_string()
-            .contains("eval-cell SVID that carries no launch"),
-        "{err}"
+    crate::assert_refused(
+        admit(&eval_cell_without_launch(&ca), &ca),
+        "eval-cell SVID that carries no launch",
     );
 
     let unmeasured = raw_leaf(
@@ -154,20 +152,12 @@ async fn an_eval_cell_without_a_verified_launch_is_refused_by_name() {
             ),
         ],
     );
-    let err = admit(&unmeasured, &ca).expect_err("an unmeasured eval cell");
-    assert!(
-        err.to_string().contains("unmeasured `container` launch"),
-        "{err}"
-    );
+    crate::assert_refused(admit(&unmeasured, &ca), "unmeasured `container` launch");
 
     // A real eval-cell launch from a CA the bundle does not hold.
     let other = SelfSignedCa::new(TD).unwrap();
     let foreign = measured_leaf(&other, "eval-foreign", SvidProfile::EvalCell).await;
-    let err = admit(&foreign, &ca).expect_err("another CA's eval cell");
-    assert!(
-        err.to_string().contains("not issued by a trusted CA"),
-        "{err}"
-    );
+    crate::assert_refused(admit(&foreign, &ca), "not issued by a trusted CA");
 }
 
 /// A statement nobody can read is refused, never read as absent (A-2): an
@@ -188,11 +178,7 @@ async fn unreadable_launch_statements_are_refused() {
             ),
         ],
     );
-    let err = admit(&unknown, &ca).expect_err("an unknown profile");
-    assert!(
-        err.to_string().contains("unreadable isolation-profile"),
-        "{err}"
-    );
+    crate::assert_refused(admit(&unknown, &ca), "unreadable isolation-profile");
 
     let garbled = raw_leaf(
         &ca,
@@ -202,11 +188,7 @@ async fn unreadable_launch_statements_are_refused() {
             vec![0x30, 0x03, 0x02, 0x01],
         )],
     );
-    let err = admit(&garbled, &ca).expect_err("a launch nobody can read");
-    assert!(
-        err.to_string().contains("unreadable launch-attestation"),
-        "{err}"
-    );
+    crate::assert_refused(admit(&garbled, &ca), "unreadable launch-attestation");
 
     let standard_without_launch = raw_leaf(
         &ca,
@@ -216,8 +198,7 @@ async fn unreadable_launch_statements_are_refused() {
             SvidProfile::Standard.extension_value().unwrap(),
         )],
     );
-    let err = admit(&standard_without_launch, &ca).expect_err("a profile with no launch");
-    assert!(err.to_string().contains("no measured launch"), "{err}");
+    crate::assert_refused(admit(&standard_without_launch, &ca), "no measured launch");
 }
 
 /// Run one handshake against an acceptor `TlsServerConfig` builds over `ca`'s
