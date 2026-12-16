@@ -71,7 +71,7 @@ pub struct Index {
 impl Index {
     pub fn new(root: &Path) -> Result<Self> {
         let out = Command::new("git")
-            .arg("ls-files")
+            .args(["ls-files", "-z"])
             .current_dir(root)
             .output()
             .context("could not run git ls-files")?;
@@ -81,8 +81,9 @@ impl Index {
                 String::from_utf8_lossy(&out.stderr)
             );
         }
-        let listing = String::from_utf8_lossy(&out.stdout);
-        let files: BTreeSet<String> = listing.lines().map(str::to_string).collect();
+        // Match the raw names from git diff -z, regardless of core.quotePath.
+        let listing = String::from_utf8(out.stdout).context("non-UTF-8 path in git ls-files")?;
+        let files: BTreeSet<String> = listing.split_terminator('\0').map(str::to_owned).collect();
         let mut dirs = BTreeSet::new();
         let mut by_base: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for f in &files {
