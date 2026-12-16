@@ -1,0 +1,60 @@
+{
+  "version": 1,
+  "repository": "R_kgDORFVfRA",
+  "repositoryId": 1146445636,
+  "branch": "main",
+  "constitutionSha256": "68da084c823676b2a6196b555dba3d1e426270d25d838a32f229b8a66bdee380",
+  "protocolSha256": "4e5405e90d0da85b4c0f050e3bfb236bd7173d040abe7d917dd9ce4d35ddf215",
+  "specificationSha256": "202c3cdaf88d8076ce9f439493be22972ee85fd1c61b186f8931d94e0f642560",
+  "pilotSpecificationSha256": "8d3c3259b75a1f1cbe027183c7e38bc4df14fd35a5ff7fe394b406bdbb595890",
+  "constitutionDomain": "nucleus.single-operator.constitution.v1",
+  "grantDomain": "nucleus.single-operator.grant.v1",
+  "backlogDomain": "nucleus.single-operator.backlog.v1",
+  "epoch": 2,
+  "maximumReservations": 2,
+  "expiresNoLaterThan": 1797984042,
+  "delegable": [
+    "dependency"
+  ],
+  "trials": [
+    {
+      "pr": 3826,
+      "head": "2db94190700eca8e8d469cfea6f3580688ae7106",
+      "files": [
+        {
+          "path": ".github/workflows/codeql.yml",
+          "oldSha256": "c2854246332b62dcfd202c1429ca396c64c1ec08458dc7e85b5044cb489fdc43",
+          "newSha256": "cff45d681ffcfc4dfe9a526663a152fd821cfb38734eaf2be18c5098ca8556c2",
+          "sites": 4
+        }
+      ]
+    },
+    {
+      "pr": 3827,
+      "head": "014add6277bd37b0b64b1d71bf901bf5c3b4136a",
+      "files": [
+        {
+          "path": ".github/workflows/ci.yml",
+          "oldSha256": "0229a6bc54e86097fc7413acaf0d3d8eedabb5212e8048ccdb68558fe088c105",
+          "newSha256": "032973661f6c949d1414b551adfdc4be6985d5756986a32cb4216edbc29b8311",
+          "sites": 1
+        },
+        {
+          "path": ".github/workflows/docs.yml",
+          "oldSha256": "2cd1fa872d969e7261b2bc7cbc2f017a7ce5e75e3578f196e084c6e8d8988196",
+          "newSha256": "8ec78760ed40800dadc170f7f4f43d18feb8fe5526ffae31679a070521f52420",
+          "sites": 1
+        },
+        {
+          "path": ".github/workflows/quickstart-boot.yml",
+          "oldSha256": "601a5112e912194bd94ca6f255dc3e4311e70a9aa3b7b03de8457088fbf9cb60",
+          "newSha256": "4b6d99fe813070af277495d3d9af6465ae871454242f328809e0563b23bed13a",
+          "sites": 1
+        }
+      ]
+    }
+  ],
+  "inventoryKeySha256": "fe65df79c7c017fc29bac759ce3a33f1c9b0fe7cceb98f78ba65228c56806ae1",
+  "compatibilityKeySha256": "a47c630ed48c116e4a6226c7b96a0b51a155d44015fe25ed73fb5f77b87ba157",
+  "witnessRepositorySha256": "0140130c7067b2feee417521c09c39f7c2b13261736e107c0c619bcc60f28fc5"
+}
