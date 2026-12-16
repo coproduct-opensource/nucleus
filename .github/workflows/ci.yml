@@ -156,19 +156,8 @@ jobs:
   # merge_group runs: 2,297 seconds of slot wait for 178 seconds of work.
   # Thirteen times more waiting than working, to run eleven greps.
   #
-  # WHY THE RELAYS RUN ON GITHUB-HOSTED, WHICH IS THE WHOLE TRICK
-  #
-  # There is no build to share here. That makes this different from the
-  # live-path and workspace consolidations, where the saving was one cargo
-  # build instead of three — and it means the relay jobs decide whether this
-  # change is worth anything at all. A relay does nothing but read a step
-  # outcome, but if it asks for `vars.CI_RUNNER` it takes a pool slot exactly
-  # like the job it replaced, and eleven of those give back everything this
-  # job saves. On hosted runners they cost the pool nothing.
-  #
-  # (The four live-path relays below moved for the same reason. They were on
-  # the pool, which is why #2635's consolidation won on build time and lost on
-  # slot acquisitions.)
+  # The unconditional producer publishes the sandbox check directly.
+  # The remaining ten contexts report their individual outcomes below.
   #
   # WHAT MAY RIDE ALONG
   #
@@ -177,17 +166,15 @@ jobs:
   # read them — that is why `check-gates-can-fail.sh` runs last inside
   # `live-path-gates` and not here.
   #
-  # Each step is `continue-on-error`, so the job is green even when a gate
-  # reds; the relays below turn each outcome back into its own required
-  # context. No context name changes, so `ci/required-checks.txt` and branch
-  # protection are untouched.
+  # Each gate can finish independently. Outcomes checks every result and
+  # fails the producer if any gate did not succeed. The reports below
+  # expose individual contexts for branch protection.
   text-gates:
-    name: Text gates (one pod)
+    name: Sandbox trusted-base gate
     runs-on: ubuntu-slim
     timeout-minutes: 15
     outputs:
       verify_strict: ${{ steps.verify_strict.outcome }}
-      sandbox_trusted_base: ${{ steps.sandbox_trusted_base.outcome }}
       failclosed: ${{ steps.failclosed.outcome }}
       mediation: ${{ steps.mediation.outcome }}
       north_star: ${{ steps.north_star.outcome }}
@@ -618,10 +605,11 @@ jobs:
   # gates (which perturbs and restores real files, so it runs LAST, on a tree
   # nothing else in this job has written to — cargo's outputs are gitignored).
   live-path-gates:
+    # Publish CI-4 directly. The final verdict requires all four outcomes.
+    name: Gates must fail on their own subject
     env:
       # Recompile only the C1 proxy test incrementally across the baseline, mutation and restoration.
       C1_PROXY_INCREMENTAL: "1"
-    name: Live-path gates (one pod)
     runs-on: ubuntu-24.04
     timeout-minutes: 45
     # This job scopes its own probes from Git. Change detection is separately required.
@@ -775,15 +763,16 @@ jobs:
             exit 1
           fi
 
-  # Only suppress reports for intentionally absent draft work. Tests still
-  # evaluates change detection on drafts. Every ready PR and merge group
-  # runs the reports, even when the upstream job failed or was cancelled.
+  # On main pushes, the producer already checks and summarizes each step.
+  # Omit a second runner only for a successful job AND successful step.
+  # Keep the draft scope rules and always report on ready PRs and merge
+  # groups. Tests and Sandbox trusted-base remain unconditional.
   owasp-gauntlet:
     name: OWASP LLM Security Gauntlet
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: workspace-tests
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.workspace-tests.result != 'skipped')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.workspace-tests.result != 'skipped') && (github.event_name != 'push' || needs.workspace-tests.result != 'success' || needs.workspace-tests.outputs.owasp != 'success')
     steps:
       - name: Report
         env:
@@ -798,7 +787,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: workspace-tests
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.workspace-tests.result != 'skipped')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.workspace-tests.result != 'skipped') && (github.event_name != 'push' || needs.workspace-tests.result != 'success' || needs.workspace-tests.outputs.k4 != 'success')
     steps:
       - name: Report
         env:
@@ -815,7 +804,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: live-path-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.live-path-gates.result != 'skipped')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.live-path-gates.result != 'skipped') && (github.event_name != 'push' || needs.live-path-gates.result != 'success' || needs.live-path-gates.outputs.declassify != 'success')
     steps:
       - name: Report
         env:
@@ -834,7 +823,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: live-path-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.live-path-gates.result != 'skipped')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.live-path-gates.result != 'skipped') && (github.event_name != 'push' || needs.live-path-gates.result != 'success' || needs.live-path-gates.outputs.lineage != 'success')
     steps:
       - name: Report
         env:
@@ -853,31 +842,12 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: live-path-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.live-path-gates.result != 'skipped')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.live-path-gates.result != 'skipped') && (github.event_name != 'push' || needs.live-path-gates.result != 'success' || needs.live-path-gates.outputs.c1 != 'success')
     steps:
       - name: Report
         env:
           JOB: ${{ needs.live-path-gates.result }}
           STEP: ${{ needs.live-path-gates.outputs.c1 }}
-        run: |
-          if [[ "$JOB" != success || "$STEP" != success ]]; then
-            echo "::error::live-path-gates job=$JOB step=$STEP"
-            exit 1
-          fi
-
-  gates-can-fail:
-    name: Gates must fail on their own subject
-    # GitHub-hosted: a relay that only reads a step outcome should not hold a
-    # pool slot. See `text-gates`.
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
-    needs: live-path-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.live-path-gates.result != 'skipped')
-    steps:
-      - name: Report
-        env:
-          JOB: ${{ needs.live-path-gates.result }}
-          STEP: ${{ needs.live-path-gates.outputs.gates }}
         run: |
           if [[ "$JOB" != success || "$STEP" != success ]]; then
             echo "::error::live-path-gates job=$JOB step=$STEP"
@@ -1117,8 +1087,7 @@ jobs:
         working-directory: crates/nucleus-decision-protocol/fuzz
         run: cargo +nightly fuzz run decision_frame -- -max_total_time=30
 
-  # Only a draft with both success signals can omit its redundant report.
-  # A ready PR, merge group or push always reports each required context.
+  # Only drafts and main pushes with both success signals omit text reports.
   verify-strict:
     name: Ed25519 verify_strict gate (M-3)
     # GitHub-hosted on purpose: see `text-gates`. A relay on the pool costs a
@@ -1126,7 +1095,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.verify_strict != 'success')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.verify_strict != 'success') && (github.event_name != 'push' || needs.text-gates.result != 'success' || needs.text-gates.outputs.verify_strict != 'success')
     steps:
       - name: Report
         env:
@@ -1134,24 +1103,7 @@ jobs:
           STEP: ${{ needs.text-gates.outputs.verify_strict }}
         run: |
           case "$JOB" in success) ;; *) echo "::error::text-gates job: $JOB"; exit 1;; esac
-          case "$STEP" in success) exit 0;; *) echo "::error::verify_strict: $STEP (see 'Text gates (one pod)' → 'Forbid non-strict dalek .verify(...) on trust paths')"; exit 1;; esac
-
-  sandbox-trusted-base-gate:
-    name: Sandbox trusted-base gate
-    # GitHub-hosted on purpose: see `text-gates`. A relay on the pool costs a
-    # slot and undoes the consolidation.
-    runs-on: ubuntu-slim
-    timeout-minutes: 5
-    needs: text-gates
-    if: always()
-    steps:
-      - name: Report
-        env:
-          JOB: ${{ needs.text-gates.result }}
-          STEP: ${{ needs.text-gates.outputs.sandbox_trusted_base }}
-        run: |
-          case "$JOB" in skipped) exit 0;; success) ;; *) echo "::error::text-gates job: $JOB"; exit 1;; esac
-          case "$STEP" in success|skipped) exit 0;; *) echo "::error::sandbox_trusted_base: $STEP (see 'Text gates (one pod)' → 'Every pin names a real test; the unpinned set may only shrink')"; exit 1;; esac
+          case "$STEP" in success) exit 0;; *) echo "::error::verify_strict: $STEP (see 'Sandbox trusted-base gate' → 'Forbid non-strict dalek .verify(...) on trust paths')"; exit 1;; esac
 
   failclosed-verifier-gate:
     name: Fail-closed verifier gate
@@ -1160,7 +1112,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.failclosed != 'success')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.failclosed != 'success') && (github.event_name != 'push' || needs.text-gates.result != 'success' || needs.text-gates.outputs.failclosed != 'success')
     steps:
       - name: Report
         env:
@@ -1168,7 +1120,7 @@ jobs:
           STEP: ${{ needs.text-gates.outputs.failclosed }}
         run: |
           case "$JOB" in success) ;; *) echo "::error::text-gates job: $JOB"; exit 1;; esac
-          case "$STEP" in success) exit 0;; *) echo "::error::failclosed: $STEP (see 'Text gates (one pod)' → 'Forbid a verifier that reports success where it cannot check')"; exit 1;; esac
+          case "$STEP" in success) exit 0;; *) echo "::error::failclosed: $STEP (see 'Sandbox trusted-base gate' → 'Forbid a verifier that reports success where it cannot check')"; exit 1;; esac
 
   mediation-gate:
     name: Mediation backstop gate (North Star)
@@ -1177,7 +1129,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.mediation != 'success')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.mediation != 'success') && (github.event_name != 'push' || needs.text-gates.result != 'success' || needs.text-gates.outputs.mediation != 'success')
     steps:
       - name: Report
         env:
@@ -1185,7 +1137,7 @@ jobs:
           STEP: ${{ needs.text-gates.outputs.mediation }}
         run: |
           case "$JOB" in success) ;; *) echo "::error::text-gates job: $JOB"; exit 1;; esac
-          case "$STEP" in success) exit 0;; *) echo "::error::mediation: $STEP (see 'Text gates (one pod)' → 'Forbid raw agent-path effect primitives outside the discharge-gated API')"; exit 1;; esac
+          case "$STEP" in success) exit 0;; *) echo "::error::mediation: $STEP (see 'Sandbox trusted-base gate' → 'Forbid raw agent-path effect primitives outside the discharge-gated API')"; exit 1;; esac
 
   north-star-ledger:
     name: The North Star status table cannot outrun its wiring
@@ -1194,7 +1146,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.north_star != 'success')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.north_star != 'success') && (github.event_name != 'push' || needs.text-gates.result != 'success' || needs.text-gates.outputs.north_star != 'success')
     steps:
       - name: Report
         env:
@@ -1202,7 +1154,7 @@ jobs:
           STEP: ${{ needs.text-gates.outputs.north_star }}
         run: |
           case "$JOB" in success) ;; *) echo "::error::text-gates job: $JOB"; exit 1;; esac
-          case "$STEP" in success) exit 0;; *) echo "::error::north_star: $STEP (see 'Text gates (one pod)' → 'Every status row is earned, evidenced, and uncontradicted')"; exit 1;; esac
+          case "$STEP" in success) exit 0;; *) echo "::error::north_star: $STEP (see 'Sandbox trusted-base gate' → 'Every status row is earned, evidenced, and uncontradicted')"; exit 1;; esac
 
   extracted-callsites:
     name: Extracted predicates have live call sites (C8)
@@ -1211,7 +1163,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.extracted_callsites != 'success')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.extracted_callsites != 'success') && (github.event_name != 'push' || needs.text-gates.result != 'success' || needs.text-gates.outputs.extracted_callsites != 'success')
     steps:
       - name: Report
         env:
@@ -1219,7 +1171,7 @@ jobs:
           STEP: ${{ needs.text-gates.outputs.extracted_callsites }}
         run: |
           case "$JOB" in success) ;; *) echo "::error::text-gates job: $JOB"; exit 1;; esac
-          case "$STEP" in success) exit 0;; *) echo "::error::extracted_callsites: $STEP (see 'Text gates (one pod)' → 'Every extracted predicate's enforcement is still wired')"; exit 1;; esac
+          case "$STEP" in success) exit 0;; *) echo "::error::extracted_callsites: $STEP (see 'Sandbox trusted-base gate' → 'Every extracted predicate's enforcement is still wired')"; exit 1;; esac
 
   task-compiler-offline:
     name: The task compiler is offline by construction
@@ -1228,7 +1180,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.task_compiler != 'success')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.task_compiler != 'success') && (github.event_name != 'push' || needs.text-gates.result != 'success' || needs.text-gates.outputs.task_compiler != 'success')
     steps:
       - name: Report
         env:
@@ -1236,7 +1188,7 @@ jobs:
           STEP: ${{ needs.text-gates.outputs.task_compiler }}
         run: |
           case "$JOB" in success) ;; *) echo "::error::text-gates job: $JOB"; exit 1;; esac
-          case "$STEP" in success) exit 0;; *) echo "::error::task_compiler: $STEP (see 'Text gates (one pod)' → 'No network crate in its dependency tables, no socket type in its sources')"; exit 1;; esac
+          case "$STEP" in success) exit 0;; *) echo "::error::task_compiler: $STEP (see 'Sandbox trusted-base gate' → 'No network crate in its dependency tables, no socket type in its sources')"; exit 1;; esac
 
   ingest-hash-gate:
     name: No-unwitnessed-ingest gate (InputsAuthorized)
@@ -1245,7 +1197,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.ingest_hash != 'success')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.ingest_hash != 'success') && (github.event_name != 'push' || needs.text-gates.result != 'success' || needs.text-gates.outputs.ingest_hash != 'success')
     steps:
       - name: Report
         env:
@@ -1253,7 +1205,7 @@ jobs:
           STEP: ${{ needs.text-gates.outputs.ingest_hash }}
         run: |
           case "$JOB" in success) ;; *) echo "::error::text-gates job: $JOB"; exit 1;; esac
-          case "$STEP" in success) exit 0;; *) echo "::error::ingest_hash: $STEP (see 'Text gates (one pod)' → 'Forbid non-hashing agent-path ingest observes (content-address every input)')"; exit 1;; esac
+          case "$STEP" in success) exit 0;; *) echo "::error::ingest_hash: $STEP (see 'Sandbox trusted-base gate' → 'Forbid non-hashing agent-path ingest observes (content-address every input)')"; exit 1;; esac
 
   kani-divergence-gate:
     name: cfg(kani) divergences are inventoried and ratcheted
@@ -1262,7 +1214,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.kani_divergence != 'success')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.kani_divergence != 'success') && (github.event_name != 'push' || needs.text-gates.result != 'success' || needs.text-gates.outputs.kani_divergence != 'success')
     steps:
       - name: Report
         env:
@@ -1270,7 +1222,7 @@ jobs:
           STEP: ${{ needs.text-gates.outputs.kani_divergence }}
         run: |
           case "$JOB" in success) ;; *) echo "::error::text-gates job: $JOB"; exit 1;; esac
-          case "$STEP" in success) exit 0;; *) echo "::error::kani_divergence: $STEP (see 'Text gates (one pod)' → 'Every cfg(kani) site is listed and justified, and the total only shrinks')"; exit 1;; esac
+          case "$STEP" in success) exit 0;; *) echo "::error::kani_divergence: $STEP (see 'Sandbox trusted-base gate' → 'Every cfg(kani) site is listed and justified, and the total only shrinks')"; exit 1;; esac
 
   sealed-home-gate:
     name: Sealed-home integrity gate (North Star)
@@ -1279,7 +1231,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.sealed_home != 'success')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.sealed_home != 'success') && (github.event_name != 'push' || needs.text-gates.result != 'success' || needs.text-gates.outputs.sealed_home != 'success')
     steps:
       - name: Report
         env:
@@ -1287,7 +1239,7 @@ jobs:
           STEP: ${{ needs.text-gates.outputs.sealed_home }}
         run: |
           case "$JOB" in success) ;; *) echo "::error::text-gates job: $JOB"; exit 1;; esac
-          case "$STEP" in success) exit 0;; *) echo "::error::sealed_home: $STEP (see 'Text gates (one pod)' → 'Forbid raw effect primitives outside the sealed RealEffects home')"; exit 1;; esac
+          case "$STEP" in success) exit 0;; *) echo "::error::sealed_home: $STEP (see 'Sandbox trusted-base gate' → 'Forbid raw effect primitives outside the sealed RealEffects home')"; exit 1;; esac
 
   declassify-governor-keys-sealed:
     name: Governor trusted-key set is not workload-writable
@@ -1296,7 +1248,7 @@ jobs:
     runs-on: ubuntu-slim
     timeout-minutes: 5
     needs: text-gates
-    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.governor_keys != 'success')
+    if: always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || needs.text-gates.result != 'success' || needs.text-gates.outputs.governor_keys != 'success') && (github.event_name != 'push' || needs.text-gates.result != 'success' || needs.text-gates.outputs.governor_keys != 'success')
     steps:
       - name: Report
         env:
@@ -1304,4 +1256,4 @@ jobs:
           STEP: ${{ needs.text-gates.outputs.governor_keys }}
         run: |
           case "$JOB" in success) ;; *) echo "::error::text-gates job: $JOB"; exit 1;; esac
-          case "$STEP" in success) exit 0;; *) echo "::error::governor_keys: $STEP (see 'Text gates (one pod)' → 'set_trusted_keys has no caller outside kernel construction')"; exit 1;; esac
+          case "$STEP" in success) exit 0;; *) echo "::error::governor_keys: $STEP (see 'Sandbox trusted-base gate' → 'set_trusted_keys has no caller outside kernel construction')"; exit 1;; esac

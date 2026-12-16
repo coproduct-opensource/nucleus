@@ -11,7 +11,8 @@
 # Regenerate with `cargo xtask ci-spec inline-gates > ci/inline-gates.txt`
 # (annotations are carried forward).
 #
-# UNCOVERED_CEILING = 73
+# UNCOVERED_CEILING = 72
+# 73 → 72. The unconditional text verdict now publishes the sandbox check directly.
 #
 # 83 → 73. Ten text reports reject incomplete producer and step evidence.
 # The verdict fixture checks each binding, draft condition and outcome pair.
@@ -118,9 +119,7 @@ ci.yml::c1-inbound-fences-enforced::Report | falsified by ci/test-text-gate-verd
 ci.yml::clippy::Require the verified SDK producer | falsified by ci/verifier-sdk-gates.rb in verifier-sdk
 ci.yml::verifier-sdk::Verify both embedded SDK digests | falsified by ci/verifier-sdk-gates.rb in verifier-sdk
 ci.yml::workspace-tests::Require the verified SDK producer | falsified by ci/verifier-sdk-gates.rb in verifier-sdk
-ci.yml::gates-can-fail::Report | falsified by ci/test-text-gate-verdict.mts in text-gates
 ci.yml::verify-strict::Report | ci/test-text-gate-verdict.mts checks the draft condition and all producer and step outcomes
-ci.yml::sandbox-trusted-base-gate::Report | UNCOVERED: no falsifier yet
 ci.yml::failclosed-verifier-gate::Report | ci/test-text-gate-verdict.mts checks the draft condition and all producer and step outcomes
 ci.yml::mediation-gate::Report | ci/test-text-gate-verdict.mts checks the draft condition and all producer and step outcomes
 ci.yml::north-star-ledger::Report | ci/test-text-gate-verdict.mts checks the draft condition and all producer and step outcomes

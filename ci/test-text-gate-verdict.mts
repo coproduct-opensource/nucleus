@@ -9,7 +9,7 @@ type Step = {
   run?: string;
   env?: Record<string, string>;
 };
-type Job = { if?: string; needs?: string | string[]; steps: Step[]; outputs?: Record<string, string> };
+type Job = { name?: string; if?: string; needs?: string | string[]; steps: Step[]; outputs?: Record<string, string> };
 
 const { jobs } = JSON.parse(
   execFileSync("yq", ["-o=json", ".", ".github/workflows/ci.yml"], { encoding: "utf8" }),
@@ -120,7 +120,40 @@ function output(producer: string, id: string) {
 // Tests remains mandatory even when the workspace was intentionally skipped.
 assert.equal(jobs.test.if, "always()");
 assert.deepEqual(jobs.test.needs, ["changed-crates", "workspace-tests"]);
-assert.equal(jobs["sandbox-trusted-base-gate"].if, "always()");
+// Direct contexts must retain a unique owner and a mandatory final verdict.
+function directContext(id: string, context: string, condition?: string) {
+  assert.deepEqual(Object.entries(jobs).filter(([key, j]) => (j.name ?? key) === context)
+    .map(([key]) => key), [id]);
+  const job = jobs[id];
+  assert.equal(job.if, condition);
+  assert.equal(job.needs, undefined);
+  assert(!("continue-on-error" in job));
+  const final = job.steps.at(-1)!;
+  assert.equal(job.steps.filter((step) => step.name === "Outcomes").length, 1);
+  assert.equal(final.name, "Outcomes");
+  assert.equal(final.if, "always()");
+  assert(!("continue-on-error" in final));
+  return job;
+}
+directContext("text-gates", "Sandbox trusted-base gate");
+const live = directContext("live-path-gates", "Gates must fail on their own subject",
+  "${{ github.event.pull_request.draft != true }}");
+const probes = live.steps.filter((s) => s.id === "gates");
+assert.equal(probes.length, 1);
+assert.equal(probes[0].if, undefined);
+assert.equal(probes[0].run, 'scripts/check-gates-can-fail.sh --for-event "$EVENT_NAME" "$MERGE_BASE"');
+assert.equal(probes[0].env?.EVENT_NAME, "${{ github.event_name }}");
+assert.equal(probes[0].env?.MERGE_BASE, "${{ github.event.merge_group.base_sha }}");
+assert.equal(verdict(live).env.G, "${{ steps.gates.outcome }}");
+const bite = live.steps.filter((s) => s.run === "scripts/check-gates-can-fail.sh --vacuity-only");
+assert.equal(bite.length, 1);
+assert.equal(bite[0].if, undefined);
+assert(!("continue-on-error" in bite[0]));
+assert(live.steps.indexOf(bite[0]) < live.steps.indexOf(probes[0]));
+const pins = text.steps.filter((s) => s.id === "sandbox_trusted_base");
+assert.equal(pins.length, 1);
+assert.equal(pins[0].run, "scripts/check-sandbox-trusted-base.sh");
+assert.equal(pins[0].if, undefined);
 const tests = report("test");
 for (const [key, id] of Object.entries({ TESTS: "tests", SDK: "sdk", DOCS: "doctests" })) {
   assert.equal(tests.env[key], "${{ " + output("workspace-tests", id) + " }}", key);
@@ -162,7 +195,6 @@ const reports = {
     "declassify-sink-scope-enforced": "declassify",
     "cross-pod-lineage": "lineage",
     "c1-inbound-fences-enforced": "c1",
-    "gates-can-fail": "gates",
   },
   "text-gates": {
     "verify-strict": "verify_strict",
@@ -184,12 +216,12 @@ for (const [producer, labels] of Object.entries(reports)) {
     assert.equal(jobs[name].needs, producer, name);
     const value = output(producer, id);
     const result = "needs." + producer + ".result";
-    const dispatch = producer === "text-gates"
-      ? result + " != 'success' || " + value + " != 'success'"
-      : result + " != 'skipped'";
+    const incomplete = result + " != 'success' || " + value + " != 'success'";
+    const dispatch = producer === "text-gates" ? incomplete : result + " != 'skipped'";
     assert.equal(
       jobs[name].if,
-      "always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || " + dispatch + ")",
+      "always() && (github.event_name != 'pull_request' || github.event.pull_request.draft != true || " + dispatch + ")" +
+        " && (github.event_name != 'push' || " + incomplete + ")",
       name,
     );
     const { run, env } = report(name);
