@@ -81,16 +81,21 @@ pub fn parse(text: &str) -> Result<Ratchet> {
 pub fn affine_types(corpus: &BTreeMap<String, String>) -> Vec<String> {
     let mut declared = BTreeSet::new();
     let mut derived = BTreeSet::new();
+    let mut manual = Vec::new();
     for src in corpus.values() {
+        // Preserve the existing substring test, including its prefix semantics.
+        // A name cannot span the newline that previously joined source files.
+        for (at, marker) in src.match_indices("impl Clone for ") {
+            manual.push(&src[at + marker.len()..]);
+        }
         let lines: Vec<&str> = src.lines().collect();
         for (i, line) in lines.iter().enumerate() {
-            // Index every declaration once. A same-named type in another
-            // file can supply the derive even when it lacks #[must_use].
-            if let Some(name) = struct_or_enum_name(line) {
-                // Join the item's own attributes to include multiline derives.
-                if derives_clone(&own_attributes(&lines, i).join(" ")) {
-                    derived.insert(name);
-                }
+            // A same-named declaration anywhere can carry the Clone derive.
+            // Join attributes so a multiline derive is still read whole.
+            if let Some(name) = struct_or_enum_name(line)
+                && derives_clone(&own_attributes(&lines, i).join(" "))
+            {
+                derived.insert(name);
             }
             if !line.trim_start().starts_with("#[must_use") {
                 continue;
@@ -104,10 +109,9 @@ pub fn affine_types(corpus: &BTreeMap<String, String>) -> Vec<String> {
             }
         }
     }
-    let all: String = corpus.values().cloned().collect::<Vec<_>>().join("\n");
     declared
         .into_iter()
-        .filter(|t| !derived.contains(t) && !all.contains(&format!("impl Clone for {t}")))
+        .filter(|ty| !derived.contains(ty) && !manual.iter().any(|tail| tail.starts_with(ty)))
         .collect()
 }
 
@@ -169,24 +173,22 @@ pub fn count_linearity(
     corpus: &BTreeMap<String, String>,
     types: &[String],
 ) -> BTreeMap<String, usize> {
-    let mut out = BTreeMap::new();
-    for ty in types {
-        let mut n = 0usize;
-        for src in corpus.values() {
-            for line in src.lines() {
-                if line.trim_start().starts_with("//") {
-                    continue;
-                }
-                if takes_by_reference(line, ty) {
-                    n += 1;
-                }
-            }
-        }
-        if n > 0 {
-            out.insert(ty.clone(), n);
-        }
-    }
-    out
+    // Every match contains this exact introducer. Split and filter the corpus once.
+    let candidates: Vec<_> = corpus
+        .values()
+        .flat_map(|src| src.lines())
+        .filter(|line| line.contains(": &") && !line.trim_start().starts_with("//"))
+        .collect();
+    types
+        .iter()
+        .filter_map(|ty| {
+            let n = candidates
+                .iter()
+                .filter(|line| takes_by_reference(line, ty))
+                .count();
+            (n > 0).then(|| (ty.clone(), n))
+        })
+        .collect()
 }
 
 /// `: &Ty` or `: &mut Ty`, with an optional path prefix.
@@ -388,6 +390,38 @@ mod tests {
     }
 
     #[test]
+    fn clone_evidence_is_global_and_recomputed_after_an_edit() {
+        let mut c = corpus(&[
+            ("a", "#[derive(core::clone::Clone)]\npub enum Other {}\n"),
+            (
+                "b",
+                "#[must_use]\npub struct Other;\n#[must_use]\npub struct Key;\n",
+            ),
+            ("c", "impl Clone for KeyPair {}\n"),
+        ]);
+        // Preserve the existing substring rule even for a longer manual impl name.
+        assert!(affine_types(&c).is_empty());
+        c.remove("a");
+        c.remove("c");
+        assert_eq!(affine_types(&c), ["Key", "Other"]);
+    }
+
+    #[test]
+    fn linearity_counts_each_type_once_per_line_across_files() {
+        let c = corpus(&[
+            (
+                "a",
+                "fn f(a: &Key, b: &Key, c: &mut Token) {}\n  // a: &Key",
+            ),
+            ("b", "fn g(a: &crate::Key) {}"),
+        ]);
+        assert_eq!(
+            count_linearity(&c, &["Key".into(), "Token".into(), "Key".into()]),
+            BTreeMap::from([("Key".into(), 2), ("Token".into(), 1)])
+        );
+    }
+
+    #[test]
     fn clone_evidence_is_global_and_independent_of_declaration_order() {
         let names = "#[must_use]\npub struct Zed;\n#[must_use]\npub enum Shared {}\n#[must_use]\npub struct Alpha;\n#[must_use]\npub struct Manual;\n";
         let clones = "#[derive(\n    core::clone::Clone,\n)]\npub struct Shared;\nimpl Clone for Manual {}\n";
@@ -412,6 +446,21 @@ mod tests {
             !t.contains(&"Copied".to_string()),
             "a Clone type is not affine: {t:?}"
         );
+    }
+
+    #[test]
+    fn clone_evidence_in_another_file_still_excludes_the_same_name() {
+        let c = corpus(&[
+            (
+                "crates/a/src/lib.rs",
+                "#[must_use]\npub struct Derived;\n#[must_use]\npub struct Manual;\n#[must_use]\npub struct Affine;\n",
+            ),
+            (
+                "crates/b/src/lib.rs",
+                "#[derive(Clone)]\npub struct Derived;\nimpl Clone for Manual {}\n",
+            ),
+        ]);
+        assert_eq!(affine_types(&c), vec!["Affine".to_string()]);
     }
 
     /// The derive of the item ABOVE is not this item's. With comments

@@ -278,9 +278,16 @@ fn issuer_of(t: &str, lifetimes: &[String]) -> Option<String> {
 /// Does an `impl` block whose self type is `issuer` build `ty` by struct
 /// literal (`ty {`)?
 fn mints(corpus: &BTreeMap<String, String>, issuer: &str, ty: &str) -> bool {
+    let literal = format!("{ty} {{");
     corpus
         .values()
-        .any(|src| impl_bodies(src, issuer).iter().any(|b| constructs(b, ty)))
+        // A body cannot contain the constructor spelling if its source lacks it.
+        .filter(|src| src.contains(&literal))
+        .any(|src| {
+            impl_bodies(src, issuer)
+                .iter()
+                .any(|b| constructs(b, &literal))
+        })
 }
 
 /// Bodies of every single-line-headed `impl ... Issuer ... {` block in `src`.
@@ -356,9 +363,8 @@ fn skip_generics(s: &str) -> &str {
 }
 
 /// A struct literal of `ty` — `ty {` with `ty` not the tail of a longer name.
-fn constructs(body: &str, ty: &str) -> bool {
-    let needle = format!("{ty} {{");
-    body.match_indices(&needle).any(|(i, _)| {
+fn constructs(body: &str, literal: &str) -> bool {
+    body.match_indices(literal).any(|(i, _)| {
         body[..i]
             .chars()
             .next_back()
