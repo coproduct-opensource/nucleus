@@ -1,0 +1,83 @@
+name: Owner review evidence
+on:
+  workflow_dispatch:
+    inputs:
+      pr:
+        required: true
+        type: string
+      base:
+        required: true
+        type: string
+      head:
+        required: true
+        type: string
+  pull_request:
+    branches: [main]
+    types: [opened, synchronize, reopened, ready_for_review]
+  merge_group:
+    types: [checks_requested]
+
+permissions:
+  contents: read
+
+env:
+  OWNER_BASE: ${{ inputs.base || github.event.pull_request.base.sha || github.event.merge_group.base_sha }}
+  OWNER_PR: ${{ inputs.pr || github.event.pull_request.number }}
+  OWNER_HEAD: ${{ inputs.head || github.event.pull_request.head.sha }}
+
+jobs:
+  fixtures:
+    if: github.event_name != 'workflow_dispatch'
+    name: Owner receipt replay controls
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Test the proposed verifier with disposable keys
+        run: |
+          rustc --edition 2021 -D warnings --test ci/owner-review/main.rs -o "$RUNNER_TEMP/owner-tests"
+          "$RUNNER_TEMP/owner-tests"
+
+      - name: Replay unsigned event tree without credentials
+        id: replay
+        continue-on-error: true
+        run: |
+          rustc --edition 2021 -D warnings ci/owner-review/main.rs -o "$RUNNER_TEMP/owner-trial"
+          "$RUNNER_TEMP/owner-trial" replay-event >> "$GITHUB_STEP_SUMMARY"
+      - name: Report unresolved trial
+        if: steps.replay.outcome != 'success'
+        run: echo 'Candidate replay unresolved. Manual review needed.' >> "$GITHUB_STEP_SUMMARY"
+
+  evidence:
+    if: github.event_name != 'workflow_dispatch' || (github.ref == 'refs/heads/main' && inputs.base == github.sha)
+    name: Owner receipt observation
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    permissions:
+      contents: read
+      pull-requests: read
+      issues: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.event_name == 'workflow_dispatch' && github.sha || 'refs/heads/main' }}
+          persist-credentials: false
+      - name: Report unenrolled base
+        if: hashFiles('ci/owner-review/p256.pem') == ''
+        run: echo 'Owner key absent from trusted base. No approval issued.' >> "$GITHUB_STEP_SUMMARY"
+      - name: Compile only the base verifier
+        if: hashFiles('ci/owner-review/p256.pem') != ''
+        run: rustc --edition 2021 -D warnings ci/owner-review/main.rs -o "$RUNNER_TEMP/owner-review"
+      - name: Observe the exact candidate
+        id: receipt
+        if: hashFiles('ci/owner-review/p256.pem') != ''
+        continue-on-error: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: '"$RUNNER_TEMP/owner-review" hosted >> "$GITHUB_STEP_SUMMARY"'
+      - name: Report unverified receipt
+        if: steps.receipt.outcome == 'failure'
+        run: echo 'No valid receipt verified. No approval issued.' >> "$GITHUB_STEP_SUMMARY"
