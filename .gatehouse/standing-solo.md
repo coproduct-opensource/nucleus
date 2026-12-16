@@ -1,4 +1,9 @@
-# Standing solo review for two low-risk effects
+# Bounded standing review for verified effects
+
+This proposal replaces the uninstalled two-effect draft. It is valid only if
+no other epoch-three policy has been installed, signed for activation or used.
+Reject any such history. Never reinterpret a narrower signature under these
+domains. Require separate existing-owner review of this entire replacement.
 
 ## Decision and residual risk
 
@@ -12,7 +17,9 @@ hold. Never submit a GitHub approval as the author.
 
 The only issuer exception is common administrative control. Bind the owner
 and operator to the enrolled GitHub ID. Require distinct enrolled inventory,
-kernel and isolation keys and separate isolated measurements. The PR job,
+kernel, isolation and effect verifier keys and separate isolated measurements.
+Keep independent control mandatory for the strengthening verifier. A second
+key under the same operator cannot satisfy that requirement. The PR job,
 authoring process and proposed code must have no access to those keys,
 the writer, owner key, recovery secret or trust inputs. No producer key or
 alias may sign evidence. Verify identities, provenance, possession and
@@ -39,10 +46,17 @@ another hardware decision and a higher epoch.
 Read the whole trial from the protected base and verified head, including
 file modes, deletions, interactions, generated inputs and transitive consumers.
 Use regular files with mode 100644 only. Reject renames, copies, deletions,
-ambiguous paths and incomplete enumeration. Allow exactly one effect class
-per PR. Reject any unknown or protected effect, especially changes to policy,
-permissions, executable workflows, dependencies, runtime code, cryptography,
-tests, existing proof obligations or assurance strength.
+ambiguous paths and incomplete enumeration. Require an ordered list of named
+obligations and a verified receipt for every item. For multiple obligations,
+require another isolated verifier to check all interactions on the combined
+trial. Bind that measurement to the trial, ordered obligations and digest of
+all underlying evidence. Never infer composition from separate passing jobs.
+Reject changes to trust, signing, policy, authority, verifier inputs that
+define authorization, existing proof statements or required gates. Reject
+weakened assurance and unknown behavior. Preserve all constitutional holds.
+Require an exact owner manifest for any constitutional path and for additive
+proof, scheduling or cache, dependency and strengthening effects. No manifest
+can discharge an evidence requirement. All other holds still apply.
 
 * Documentation may add or edit UTF-8 Markdown under docs/ only. Require
   inert prose, no executable content, directives, includes, code generation,
@@ -61,6 +75,30 @@ tests, existing proof obligations or assurance strength.
   additive proof closure. Reject evidence based only on syntax or filenames.
   These files are constitutional. Require an exact owner-signed backlog
   entry for each trial, including any changed integration base.
+
+* Test extensions must preserve every existing assertion and execution
+  condition. Check unchanged production behavior and the complete added
+  assertion inventory. Require exact merged checkout, successful producer
+  and nextest step, and signed per-assertion entry and return counts.
+  Reject ignored tests, changed fixtures outside the extension, unauthorized
+  effects and early returns that evade an assertion.
+* Performance changes require identical observable behavior over a closed,
+  independently enumerated domain including failures, ordering and resource
+  limits. Require reproducible improvement on representative workloads.
+  An incomplete domain, sample timing or a new output format cannot qualify.
+* Scheduling or cache changes require separate successful clean and candidate
+  executions for every trusted gate on the same trial. Disable caches on the
+  prior schedule. Verify complete output and evidence digests, transitive
+  inputs, isolated writers and runner identity. No skipped work, changes to
+  permissions, additional spend or narrowed selection are permitted.
+* Dependencies require an exact old and new SHA-256 pair in the signed
+  registry, complete resolved graphs, publisher and provenance verification,
+  unchanged authority and verified compatibility. No ranges or inherited
+  exceptions. Treat executable actions as code.
+* Strengthening requires independent exhaustive decisions with at least one
+  new refusal and no newly accepted input. Prove the partition exhaustive,
+  including payloads. Classify diagnostic and other behavioral changes
+  separately. Reject unexplained changes.
 
 ## Bindings
 
@@ -90,7 +128,9 @@ constitution <sha256 of signed constitution message>
 ```
 
 For backlog signatures insert the literal review line above immediately
-before count. Display the complete diff, trial, effects, producer identities,
+before count. The trial digest commits to the full ordered inventory,
+evidence, interaction verification and path holds using the pinned registry's
+canonical encoding. Display the complete diff, trial, effects, producer identities,
 evidence, limitations and holds for each entry. Require explicit acceptance
 before signing. A manifest only discharges its listed path holds. It cannot
 extend scope or cover a changed base, head, result tree or evidence digest.
