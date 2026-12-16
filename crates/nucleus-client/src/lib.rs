@@ -335,6 +335,12 @@ fn constant_time_eq(a: &[u8], b: &[u8]) -> bool {
 mod tests {
     use super::*;
 
+    // Independent binary keys for each test. Keep the literal empty key below:
+    // its valid MAC must be rejected even when the signature matches.
+    fn fixture_key() -> [u8; 16] {
+        uuid::Uuid::new_v4().into_bytes()
+    }
+
     #[test]
     fn empty_secret_never_verifies_request_signature() {
         let ts = now_unix();
@@ -346,7 +352,7 @@ mod tests {
             "empty auth secret must never verify a request signature (fail-closed)"
         );
         // No regression: a real secret verifies.
-        let real: &[u8] = b"a-real-16byte-secret!!";
+        let real = &fixture_key();
         let sig = sign_message(real, &build_message(ts, "", None, body));
         assert!(verify_signature(real, ts, None, None, body, &sig));
     }
@@ -360,7 +366,7 @@ mod tests {
 
     #[test]
     fn test_sign_http_headers() {
-        let secret = b"test-secret";
+        let secret = &fixture_key();
         let body = b"test body";
 
         let headers = sign_http_headers(secret, Some("test-actor"), body);
@@ -384,7 +390,7 @@ mod tests {
 
     #[test]
     fn test_sign_http_headers_no_actor() {
-        let secret = b"test-secret";
+        let secret = &fixture_key();
         let body = b"test body";
 
         let headers = sign_http_headers(secret, None, body);
@@ -395,7 +401,7 @@ mod tests {
 
     #[test]
     fn test_verify_signature() {
-        let secret = b"test-secret";
+        let secret = &fixture_key();
         let body = b"test body";
 
         let headers = sign_http_headers(secret, Some("actor"), body);
@@ -418,6 +424,17 @@ mod tests {
 
         assert!(verify_signature(
             secret,
+            headers.timestamp,
+            Some("actor"),
+            nonce,
+            body,
+            signature
+        ));
+
+        let other = &fixture_key();
+        assert_ne!(secret, other);
+        assert!(!verify_signature(
+            other,
             headers.timestamp,
             Some("actor"),
             nonce,

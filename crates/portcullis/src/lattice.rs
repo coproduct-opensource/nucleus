@@ -915,12 +915,10 @@ impl PermissionLattice {
             });
         }
 
-        // Update metadata
+        // The meet already minted a fresh ID and timestamp and linked this
+        // parent. Record the delegation-specific provenance on that result.
         Ok(Self {
-            id: Uuid::new_v4(),
             description: reason.to_string(),
-            derived_from: Some(self.id),
-            created_at: Utc::now(),
             created_by: "delegation".to_string(),
             ..result
         })

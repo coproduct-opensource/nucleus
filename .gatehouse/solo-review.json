@@ -1,0 +1,18 @@
+{
+  "version": 1,
+  "repository": "R_kgDORFVfRA",
+  "repositoryId": 1146445636,
+  "branch": "main",
+  "pilotSha256": "3286ab1d9a9d57d8576d984790a1009155ce0966664e8b4aa5f9a61d98a019a3",
+  "pilotSpecificationSha256": "8d3c3259b75a1f1cbe027183c7e38bc4df14fd35a5ff7fe394b406bdbb595890",
+  "specificationSha256": "b5986ff3297edc3c7d736c122c1b0d0ab828a5b25e73a51510bed77d9f98c5ed",
+  "operatorGitHubId": 102330544,
+  "constitutionDomain": "nucleus.solo-review.constitution.v1",
+  "grantDomain": "nucleus.solo-review.grant.v1",
+  "backlogDomain": "nucleus.solo-review.backlog.v1",
+  "review": "solo-owner-accepts-shared-control",
+  "epoch": 2,
+  "maximumReservations": 2,
+  "maximumOutstanding": 1,
+  "expiresNoLaterThan": 1797984042
+}

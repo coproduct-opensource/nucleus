@@ -38,7 +38,6 @@ oidc-gates.yml:algorithm-pin
 oidc-keyless-prototype.yml:keyless-oidc-e2e
 quickstart-boot.yml:egress-probe-falsifier
 quickstart-boot.yml:pins-resolve
-quickstart-boot.yml:boot-a-real-pod-aarch64
 release.yml:build
 release.yml:build-musl
 release.yml:build-rootfs

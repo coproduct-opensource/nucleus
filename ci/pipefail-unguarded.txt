@@ -40,4 +40,8 @@
 # 2026-10-05: 44 -> 43. The quickstart guest receipt marker step was replaced
 # by `cargo xtask host-evidence-live`; its unguarded shell pipelines are gone.
 # The changed-crate scope detector now checks the complete diff.
-UNGUARDED=40
+# 2026-12-11: 40 -> 39. The hosted ARM64 smoke test replaces the legacy
+# bare-metal boot job and drops its unguarded pipeline.
+# 2026-12-12: 39 -> 37. The Uniform Primitive proof and axiom checks
+# now handle scanner failures explicitly and run with pipefail.
+UNGUARDED=37
