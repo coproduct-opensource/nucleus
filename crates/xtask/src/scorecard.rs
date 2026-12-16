@@ -121,7 +121,7 @@ impl Census {
 }
 
 /// One defect family, and how to count it.
-pub trait Family {
+pub trait Family: Sync {
     /// The family's name on the card and in the ratchet. Lowercase, stable.
     fn name(&self) -> &'static str;
 
@@ -658,9 +658,8 @@ fn render(card: &[(String, Census)], families: &[Box<dyn Family>]) -> String {
 
 /// Build the card by asking every family to count itself.
 ///
-/// Pure over the corpus, so the whole of it is reachable from a test with a
-/// synthetic tree — the same reason `decide` is pure. `run` below is the I/O
-/// shell: read the tree, call this, print.
+/// Share one immutable corpus. Join contiguous batches in declaration order
+/// so the first reported error, card ordering and tie breaking stay stable.
 ///
 /// # Errors
 ///
@@ -669,6 +668,44 @@ fn render(card: &[(String, Census)], families: &[Box<dyn Family>]) -> String {
 /// is counting two different things, and the ratio would be meaningless rather
 /// than merely wrong.
 pub fn card_of(
+    families: &[Box<dyn Family>],
+    corpus: &BTreeMap<String, String>,
+) -> Result<Vec<(String, Census)>> {
+    let workers = std::thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    count_batches(families, corpus, workers)
+}
+
+fn count_batches(
+    families: &[Box<dyn Family>],
+    corpus: &BTreeMap<String, String>,
+    workers: usize,
+) -> Result<Vec<(String, Census)>> {
+    if workers <= 1 || families.len() <= 1 {
+        return count_serial(families, corpus);
+    }
+    std::thread::scope(|scope| {
+        let mut batches = Vec::new();
+        for batch in families.chunks(families.len().div_ceil(workers)) {
+            batches.push(
+                std::thread::Builder::new()
+                    .spawn_scoped(scope, move || count_serial(batch, corpus))
+                    .context("starting scorecard worker")?,
+            );
+        }
+        // Join every worker before returning even if an earlier census failed.
+        let results: Vec<_> = batches
+            .into_iter()
+            .map(std::thread::ScopedJoinHandle::join)
+            .collect();
+        let mut card = Vec::with_capacity(families.len());
+        for result in results {
+            card.extend(result.map_err(|_| anyhow::anyhow!("scorecard worker panicked"))??);
+        }
+        Ok(card)
+    })
+}
+
+fn count_serial(
     families: &[Box<dyn Family>],
     corpus: &BTreeMap<String, String>,
 ) -> Result<Vec<(String, Census)>> {
@@ -1468,6 +1505,34 @@ population_floor = 250
                 ("alg".to_string(), c(278, 110))
             ]
         );
+    }
+
+    #[test]
+    fn uneven_batches_preserve_every_row_and_the_first_error() -> Result<()> {
+        let corpus = BTreeMap::new();
+        let mut families: Vec<Box<dyn Family>> = ["a", "b", "c", "d", "e", "f", "g"]
+            .into_iter()
+            .map(|name| Box::new(Counting(name, c(3, 2))) as Box<dyn Family>)
+            .collect();
+        let expected = count_serial(&families, &corpus)?;
+        for workers in 1..=4 {
+            assert_eq!(count_batches(&families, &corpus, workers)?, expected);
+        }
+        families[6] = Box::new(Counting("last", c(2, 3)));
+        assert!(
+            count_batches(&families, &corpus, 4)
+                .expect_err("last batch must be checked")
+                .to_string()
+                .contains("last")
+        );
+        families[1] = Box::new(Counting("first", c(2, 3)));
+        assert!(
+            count_batches(&families, &corpus, 4)
+                .expect_err("first error wins")
+                .to_string()
+                .contains("first")
+        );
+        Ok(())
     }
 
     #[test]
