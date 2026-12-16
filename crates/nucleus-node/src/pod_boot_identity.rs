@@ -407,8 +407,8 @@ pub(crate) async fn prepare(inputs: Inputs<'_>) -> Result<PreparedIdentity, ApiE
 }
 
 impl FirecrackerPod {
-    /// Cleans up identity resources (unregister from VM registry, forget certificate).
-    pub(super) async fn cleanup_identity(&self) {
+    /// Drain identity-backed services before releasing the pod's registration.
+    pub(super) async fn drain_identity_services(&self) {
         // Revoke effects before waiting for any other identity service to drain.
         if let Some(listener) = self.broker.lock().await.as_ref() {
             listener.revoke();
@@ -438,7 +438,10 @@ impl FirecrackerPod {
         if let Some(proxy) = self.egress_proxy.lock().await.take() {
             proxy.shutdown().await;
         }
+    }
 
+    /// Keep this step reachable even when a listener consumes its entire budget.
+    pub(super) async fn release_identity(&self) {
         // A let-chain (edition 2024) rather than a tuple of Options: it says the
         // same thing without building a throwaway tuple, and the explicit `ref`
         // bindings the tuple form needed are gone.
