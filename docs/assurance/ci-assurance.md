@@ -72,6 +72,6 @@ scripts/check-ci-spec-bite.sh                # the bite adds no semantics
 scripts/check-ci-assurance-ledger.sh         # this table cannot outrun its wiring
 scripts/check-gates-can-fail.sh              # every gate reds on its subject
 (cd ci/lean && lake build CiSpec CiSpecBite) # the theorems
-scripts/lean-axiom-audit.sh ci/lean CiSpec,CiSpecBite
+cargo xtask lean-root-audit ci/lean CiSpec,CiSpecBite
 
 ```

@@ -20,7 +20,7 @@ package «ciSpec» where
 -- Second-opinion axiom audit (#2567): `lake exe axiom-audit --root CiSpec`
 -- walks every declaration under the namespace from the compiled oleans and
 -- fails on sorryAx, Lean.ofReduceBool (native_decide) or any home-rolled
--- `axiom`. Driven by scripts/lean-axiom-audit.sh, never called bare.
+-- `axiom`. Driven by cargo xtask lean-root-audit, never called bare.
 require «axiom-audit» from git
   "https://github.com/leanprover-community/axiom-audit" @ "v0.1.2"
 

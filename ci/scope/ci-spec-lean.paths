@@ -14,7 +14,8 @@ crates/xtask/src/main.rs
 scripts/check-ci-spec-bite.sh
 scripts/check-ci-spec-golden.sh
 scripts/check-lean-external-state.py
-scripts/lean-axiom-audit.sh
+crates/xtask/Cargo.toml
+crates/portcullis-core/lean/check_compiler_overrides.py
 scripts/run-ci-scope.sh
 Cargo.toml
 Cargo.lock

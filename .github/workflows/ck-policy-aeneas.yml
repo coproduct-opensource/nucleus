@@ -25,7 +25,11 @@ on:
     branches: ["main"]
     paths:
       - "scripts/check-lean-external-state.py"
-      - "scripts/lean-axiom-audit.sh"
+      - "crates/xtask/src/main.rs"
+      - "crates/xtask/Cargo.toml"
+      - "crates/xtask/src/lean_axiom_audit/**"
+      - "crates/xtask/src/lean_tier.rs"
+      - "crates/portcullis-core/lean/check_compiler_overrides.py"
       - "crates/ck-policy/lean-aeneas/**"
       - "crates/ck-policy/src/extracted.rs"
       - "crates/ck-policy/tests/policy_aeneas_parity.rs"
@@ -38,7 +42,11 @@ on:
   pull_request:
     paths:
       - "scripts/check-lean-external-state.py"
-      - "scripts/lean-axiom-audit.sh"
+      - "crates/xtask/src/main.rs"
+      - "crates/xtask/Cargo.toml"
+      - "crates/xtask/src/lean_axiom_audit/**"
+      - "crates/xtask/src/lean_tier.rs"
+      - "crates/portcullis-core/lean/check_compiler_overrides.py"
       - "crates/ck-policy/lean-aeneas/**"
       - "crates/ck-policy/src/extracted.rs"
       - "crates/ck-policy/tests/policy_aeneas_parity.rs"
@@ -99,7 +107,7 @@ jobs:
           EVENT: ${{ github.event_name }}
           BASE: ${{ github.event.merge_group.base_sha }}
           HEAD: ${{ github.event.merge_group.head_sha }}
-          PATTERN: '^\.github/actions/setup\-aeneas/action\.yml$|^\.github/workflows/ck\-policy\-aeneas\.yml$|^crates/ck\-policy/lean\-aeneas/|^crates/ck\-policy/src/extracted\.rs$|^crates/ck\-policy/src/lib\.rs$|^crates/ck\-policy/tests/policy_aeneas_parity\.rs$|^crates/ck\-types/|^scripts/(check-lean-external-state\.py|lean-axiom-audit\.sh)$|^crates/xtask/src/(lean_replay/|lean_action_builds\.rs$)'
+          PATTERN: '^\.github/actions/setup\-aeneas/action\.yml$|^\.github/workflows/ck\-policy\-aeneas\.yml$|^crates/ck\-policy/lean\-aeneas/|^crates/ck\-policy/src/extracted\.rs$|^crates/ck\-policy/src/lib\.rs$|^crates/ck\-policy/tests/policy_aeneas_parity\.rs$|^crates/ck\-types/|^scripts/check-lean-external-state\.py$|^crates/portcullis-core/lean/check_compiler_overrides\.py$|^crates/xtask/(Cargo\.toml$|src/(main\.rs$|lean_axiom_audit/|lean_tier\.rs$))|^crates/xtask/src/(lean_replay/|lean_action_builds\.rs$)'
         run: |
           set -euo pipefail
           if [ "$EVENT" != "merge_group" ]; then
@@ -269,10 +277,10 @@ jobs:
         # propext / Classical.choice / Quot.sound, tolerates native_decide per
         # theorem via crates/ck-policy/lean-aeneas/.axiom-audit-exceptions, guards a positive count
         # against the sources, and ratchets top-level `axiom` declarations.
-        run: scripts/lean-axiom-audit.sh crates/ck-policy/lean-aeneas CkPolicy,CkPolicyAeneas
+        run: cargo xtask lean-root-audit crates/ck-policy/lean-aeneas CkPolicy,CkPolicyAeneas
       - name: The axiom audit goes red on axiom / admit / native_decide fixtures
         if: steps.scope.outputs.relevant == 'true'
-        run: scripts/lean-axiom-audit.sh crates/ck-policy/lean-aeneas --self-test
+        run: cargo xtask lean-root-audit crates/ck-policy/lean-aeneas --self-test
       # Second kernel pass (#2592): leanchecker reads back every proven-tier .olean
       # this job just built and replays its constants through the kernel again —
       # --fresh (Init included, nothing trusted) on a Mathlib-free tier, from imports

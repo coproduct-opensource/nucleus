@@ -3,7 +3,7 @@
 //!
 //! # Why this exists
 //!
-//! `scripts/lean-axiom-audit.sh` audits each built library's OWN modules: `axiom-audit --root
+//! `cargo xtask lean-root-audit` audits each built library's OWN modules: `axiom-audit --root
 //! MatrixBridge` reports the declarations defined in `MatrixBridge`, and nothing it imports. The
 //! proven tier's build, though, compiles — and `lean-replay` replays — every first-party module
 //! those libraries import. On main at 9a0340668 that closure reached `RankNullity` and
@@ -54,6 +54,7 @@
 //! exceptions file that names every other offender — and `sorryAx` itself — must leave exactly
 //! the `sorry` theorem flagged.
 
+pub mod roots;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
@@ -246,17 +247,22 @@ impl std::ops::Add for Floor {
 }
 
 fn declared(src: &str) -> Floor {
+    use std::sync::LazyLock;
     const MODS: &str =
         r"^\s*(@\[[^\]]*\]\s*)?((private|protected|noncomputable|nonrec|partial|unsafe)\s+)*";
-    let theorem = regex::Regex::new(&format!(r"{MODS}(theorem|lemma)\s")).expect("static regex");
-    let constant = regex::Regex::new(&format!(
-        r"{MODS}(theorem|lemma|def|abbrev|instance|structure|inductive|class|axiom|opaque)\s"
-    ))
-    .expect("static regex");
+    static THEOREM: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(&format!(r"{MODS}(theorem|lemma)\s")).expect("static regex")
+    });
+    static CONSTANT: LazyLock<regex::Regex> = LazyLock::new(|| {
+        regex::Regex::new(&format!(
+            r"{MODS}(theorem|lemma|def|abbrev|instance|structure|inductive|class|axiom|opaque)\s"
+        ))
+        .expect("static regex")
+    });
     let text = lean_tier::strip_comments(src);
     Floor {
-        theorems: text.lines().filter(|l| theorem.is_match(l)).count(),
-        constants: text.lines().filter(|l| constant.is_match(l)).count(),
+        theorems: text.lines().filter(|l| THEOREM.is_match(l)).count(),
+        constants: text.lines().filter(|l| CONSTANT.is_match(l)).count(),
     }
 }
 
