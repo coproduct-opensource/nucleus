@@ -461,13 +461,18 @@ mod tests {
         p
     }
 
-    fn opening(value: u64, nonce: u8) -> BidOpening {
+    fn sample_nonce() -> [u8; 32] {
+        use proptest::prelude::Rng;
+        proptest::test_runner::TestRunner::default().rng().random()
+    }
+
+    fn opening(value: u64, nonce: [u8; 32]) -> BidOpening {
         BidOpening {
             agent_spiffe_id: "spiffe://nucleus.io/ns/agents/sa/alice".into(),
             auction_id: "a1".into(),
             effective_value_micro_usd: value,
             externality_profile: Some(mk_profile(1_000_000)),
-            nonce: [nonce; 32],
+            nonce,
         }
     }
 
@@ -480,7 +485,7 @@ mod tests {
     // encoding). The load-bearing secret for actual hiding is the nonce.
     proptest::proptest! {
         #[test]
-        fn commitment_is_distinct_and_leaks_no_plaintext_bytes(shared_nonce in proptest::prelude::any::<u8>()) {
+        fn commitment_is_distinct_and_leaks_no_plaintext_bytes(shared_nonce in proptest::prelude::any::<[u8; 32]>()) {
             let c_lo = compute_commitment(1, &opening(100_000, shared_nonce));
             let c_hi = compute_commitment(1, &opening(900_000, shared_nonce));
             // Different values → different commitments (no value leak you
@@ -491,7 +496,8 @@ mod tests {
             // Same value, different nonce → different commitment (hiding
             // across the random coin).
             let nonce_a = shared_nonce;
-            let nonce_b = nonce_a.wrapping_add(1);
+            let mut nonce_b = nonce_a;
+            nonce_b[31] ^= 1;
             let c_a = compute_commitment(1, &opening(500_000, nonce_a));
             let c_b = compute_commitment(1, &opening(500_000, nonce_b));
             assert_ne!(c_a, c_b);
@@ -510,7 +516,7 @@ mod tests {
     // the expected IntegerBid.
     #[test]
     fn faithful_reveal_verifies() {
-        let o = opening(750_000, 9);
+        let o = opening(750_000, sample_nonce());
         let c = compute_commitment(7, &o);
         let bid = verify_reveal(7, "a1", &c, &o).expect("faithful reveal verifies");
         assert_eq!(bid.bidder, o.agent_spiffe_id);
@@ -522,7 +528,7 @@ mod tests {
     // field (value, nonce, profile, identity, chain) breaks the seal.
     #[test]
     fn mismatched_reveal_is_rejected_on_value() {
-        let o = opening(750_000, 9);
+        let o = opening(750_000, sample_nonce());
         let c = compute_commitment(7, &o);
         let mut tampered = o.clone();
         tampered.effective_value_micro_usd = 750_001; // raise the bid post-hoc
@@ -532,17 +538,22 @@ mod tests {
 
     #[test]
     fn mismatched_reveal_is_rejected_on_nonce() {
-        let o = opening(750_000, 9);
+        let o = opening(750_000, sample_nonce());
         let c = compute_commitment(7, &o);
-        let mut tampered = o.clone();
-        tampered.nonce = [10u8; 32];
-        let err = verify_reveal(7, "a1", &c, &tampered).unwrap_err();
-        assert!(matches!(err, SealedBidError::CommitmentMismatch { .. }));
+        for index in 0..o.nonce.len() {
+            let mut tampered = o.clone();
+            tampered.nonce[index] ^= 1;
+            let err = verify_reveal(7, "a1", &c, &tampered).unwrap_err();
+            assert!(
+                matches!(err, SealedBidError::CommitmentMismatch { .. }),
+                "nonce byte {index}"
+            );
+        }
     }
 
     #[test]
     fn mismatched_reveal_is_rejected_on_profile() {
-        let o = opening(750_000, 9);
+        let o = opening(750_000, sample_nonce());
         let c = compute_commitment(7, &o);
         let mut tampered = o.clone();
         tampered.externality_profile = Some(mk_profile(2_000_000)); // bigger ext claim
@@ -552,7 +563,7 @@ mod tests {
 
     #[test]
     fn mismatched_reveal_is_rejected_on_identity() {
-        let o = opening(750_000, 9);
+        let o = opening(750_000, sample_nonce());
         let c = compute_commitment(7, &o);
         let mut tampered = o.clone();
         // Swap the bidder identity after committing. agent_spiffe_id is
@@ -566,7 +577,7 @@ mod tests {
 
     #[test]
     fn cross_chain_replay_is_rejected() {
-        let o = opening(750_000, 9);
+        let o = opening(750_000, sample_nonce());
         let c_chain1 = compute_commitment(1, &o);
         // Same opening, different chain → recomputation under chain 2
         // does not match a chain-1 commitment.
@@ -576,7 +587,7 @@ mod tests {
 
     #[test]
     fn cross_auction_reveal_is_rejected_early() {
-        let o = opening(750_000, 9);
+        let o = opening(750_000, sample_nonce());
         let c = compute_commitment(7, &o);
         // Verifier is clearing a different auction.
         let err = verify_reveal(7, "a2", &c, &o).unwrap_err();
@@ -585,7 +596,7 @@ mod tests {
 
     #[test]
     fn commitment_hex_roundtrips() {
-        let c = compute_commitment(1, &opening(123, 4));
+        let c = compute_commitment(1, &opening(123, sample_nonce()));
         let s = c.to_hex();
         assert_eq!(s.len(), 64);
         assert_eq!(BidCommitment::from_hex(&s).unwrap(), c);
@@ -603,7 +614,7 @@ mod tests {
             auction_id: "a1".into(),
             effective_value_micro_usd: 42,
             externality_profile: None,
-            nonce: [3u8; 32],
+            nonce: sample_nonce(),
         };
         let c = compute_commitment(1, &o);
         let bid = verify_reveal(1, "a1", &c, &o).unwrap();
@@ -612,21 +623,21 @@ mod tests {
 
     // ── Commitment SET (the OMIT defence) ──────────────────────────────
 
-    fn ack_opening(spiffe: &str, value: u64, nonce: u8) -> BidOpening {
+    fn ack_opening(spiffe: &str, value: u64) -> BidOpening {
         BidOpening {
             agent_spiffe_id: spiffe.into(),
             auction_id: "a1".into(),
             effective_value_micro_usd: value,
             externality_profile: None,
-            nonce: [nonce; 32],
+            nonce: sample_nonce(),
         }
     }
 
     fn three_commitments() -> Vec<BidCommitment> {
         vec![
-            compute_commitment(9, &ack_opening("spiffe://x/alice", 1_000_000, 1)),
-            compute_commitment(9, &ack_opening("spiffe://x/bob", 600_000, 2)),
-            compute_commitment(9, &ack_opening("spiffe://x/carol", 400_000, 3)),
+            compute_commitment(9, &ack_opening("spiffe://x/alice", 1_000_000)),
+            compute_commitment(9, &ack_opening("spiffe://x/bob", 600_000)),
+            compute_commitment(9, &ack_opening("spiffe://x/carol", 400_000)),
         ]
     }
 
@@ -659,10 +670,7 @@ mod tests {
         let full = compute_commitment_set_root(9, "a1", &cs);
         let mut padded = cs.clone();
         // A shill commitment the auctioneer slips in.
-        padded.push(compute_commitment(
-            9,
-            &ack_opening("spiffe://x/shill", 999, 9),
-        ));
+        padded.push(compute_commitment(9, &ack_opening("spiffe://x/shill", 999)));
         let extended = compute_commitment_set_root(9, "a1", &padded);
         assert_ne!(full, extended, "injecting an extra bid MUST move the root");
     }

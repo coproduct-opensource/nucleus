@@ -173,7 +173,9 @@ mod live {
     /// A container node with one upstream in its registry, whose credential is
     /// in the node's environment under `var`.
     fn node(upstream: &MockServer, var: &str) -> (tempfile::TempDir, crate::NodeState) {
-        let dir = tempfile::tempdir().expect("tempdir");
+        // The broker binds a Unix socket below the pod directory. An inherited
+        // macOS TMPDIR can leave too little room for the socket name.
+        let dir = tempfile::tempdir_in("/tmp").expect("short socket fixture directory");
         let registry = dir.path().join("upstreams.toml");
         std::fs::write(
             &registry,
