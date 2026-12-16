@@ -46,7 +46,7 @@ jobs:
         with:
           tool: cargo-hack@0.6.45
       # Scope: on pull_request, the crates the diff touches closed under
-      # reverse dependencies (scripts/affected-crates.sh); anything else, or a
+      # reverse dependencies (crates/ci-scope/); anything else, or a
       # workspace-wide change, is the full run. Outputs: full=true|false and
       # list=" a b c " (space-padded for contains()).
       - name: "Scope (pull_request: affected crates; otherwise full)"
@@ -59,7 +59,7 @@ jobs:
           full=true; list=""
           if [ "$EVENT_NAME" = "pull_request" ]; then
             git fetch -q origin "$BASE"
-            rc=0; names=$(scripts/affected-crates.sh "origin/$BASE") || rc=$?
+            rc=0; names=$(cargo run -q --frozen --manifest-path crates/ci-scope/offline/Cargo.toml --bin affected-crates -- "origin/$BASE") || rc=$?
             if [ "$rc" = 0 ] && [ -n "$names" ]; then full=false; list=" $(printf '%s' "$names" | tr '\n' ' ') "; fi
             if [ "$rc" = 0 ] && [ -z "$names" ]; then full=false; fi
           fi
@@ -109,7 +109,7 @@ jobs:
       # it is excluded here so the MSRV floor checks source, not
       # generated-artifact presence.
       # Scoped on pull_request to the crates the diff touches (closed under
-      # reverse dependencies, scripts/affected-crates.sh); the whole workspace
+      # reverse dependencies, crates/ci-scope/); the whole workspace
       # on merge_group and push. Measured 13 pool-minutes per PR for the full
       # check on the build pool — the top named job after the workspace tests.
       - name: Check on the MSRV toolchain (affected crates on a PR, workspace otherwise)
@@ -121,7 +121,7 @@ jobs:
           pk=()
           if [ "$EVENT_NAME" = "pull_request" ]; then
             git fetch -q origin "$BASE"
-            rc=0; names=$(scripts/affected-crates.sh "origin/$BASE") || rc=$?
+            rc=0; names=$(cargo run -q --frozen --manifest-path crates/ci-scope/offline/Cargo.toml --bin affected-crates -- "origin/$BASE") || rc=$?
             if [ "$rc" = 0 ] && [ -n "$names" ]; then
               while read -r n; do [ "$n" = nucleus-verifier-service ] || pk+=(-p "$n"); done <<< "$names"
               echo "MSRV check scoped to: $names"

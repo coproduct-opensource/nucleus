@@ -237,7 +237,7 @@ const GATES: &[Gate] = &[
     ("tests of affected crates", affected_tests),
 ];
 
-/// The tests of every crate this branch can affect, from `scripts/affected-crates.sh` (the crates
+/// The tests of every crate this branch can affect, from `affected-crates` (the crates
 /// whose sources changed, closed under reverse dependencies; `ALL` for a workspace-wide file).
 ///
 /// Added 2026-10-06 because tests were the most common red that reached CI: across the slow pull
@@ -251,12 +251,22 @@ const GATES: &[Gate] = &[
 /// `--lib` is then an error, not a test.
 fn affected_tests(root: &Path) -> Verdict {
     let base = std::env::var("PREPUSH_BASE").unwrap_or_else(|_| "origin/main".into());
-    let mut sel = Command::new("bash");
-    sel.args(["scripts/affected-crates.sh", &base]);
+    let mut sel = Command::new("cargo");
+    sel.args([
+        "run",
+        "-q",
+        "--frozen",
+        "--manifest-path",
+        "crates/ci-scope/offline/Cargo.toml",
+        "--bin",
+        "affected-crates",
+        "--",
+        &base,
+    ]);
     let out = match run_child(sel, root) {
         Ok(o) => o,
         Err(e) => {
-            return Verdict::CouldNotRun(format!("cannot run scripts/affected-crates.sh: {e}"));
+            return Verdict::CouldNotRun(format!("cannot run affected-crates: {e}"));
         }
     };
     let names = String::from_utf8_lossy(&out.stdout).into_owned();
@@ -269,7 +279,7 @@ fn affected_tests(root: &Path) -> Verdict {
         Some(3) => vec!["--workspace"],
         _ => {
             return Verdict::CouldNotRun(format!(
-                "scripts/affected-crates.sh {base} could not decide\n{}",
+                "affected-crates {base} could not decide\n{}",
                 combined(&out)
             ));
         }

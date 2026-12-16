@@ -263,22 +263,31 @@ jobs:
     );
     assert!(key().unwrap().is_err());
 
-    let launcher = "scripts/run-ci-scope.sh";
+    let manifest = "crates/ci-scope/offline/Cargo.toml";
+    let lock = "crates/ci-scope/offline/Cargo.lock";
     write(
         &root,
         workflow,
         &contents.replace(
             "cargo run -q --locked -p ci-scope",
-            "bash scripts/run-ci-scope.sh",
+            "cargo run -q --frozen --manifest-path crates/ci-scope/offline/Cargo.toml",
         ),
     );
-    assert!(key().is_err(), "the scope must cover the launcher");
-    write(&root, scope, &format!("{paths}{launcher}\n"));
-    write(&root, launcher, "#!/bin/bash\n");
-    git(&root, &["add", launcher]);
-    let before = key().unwrap().unwrap();
-    write(&root, launcher, "#!/bin/bash\n# updated\n");
-    assert_ne!(before, key().unwrap().unwrap());
+    let narrow = paths.replace("crates/ci-scope/**", "crates/ci-scope/src/**");
+    let inputs = [manifest, lock, "rust-toolchain.toml", ".cargo/config.toml"];
+    let covered = format!("{narrow}{}\n", inputs.join("\n"));
+    for file in inputs {
+        write(&root, file, "# original\n");
+        git(&root, &["add", file]);
+    }
+    for file in inputs {
+        write(&root, scope, &covered.replace(&format!("{file}\n"), ""));
+        assert!(key().is_err(), "offline scope omitted {file}");
+        write(&root, scope, &covered);
+        let before = key().unwrap().unwrap();
+        write(&root, file, "# updated\n");
+        assert_ne!(before, key().unwrap().unwrap(), "{file}");
+    }
 
     std::fs::remove_dir_all(&root).unwrap();
 }

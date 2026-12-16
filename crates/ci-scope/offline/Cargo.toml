@@ -1,0 +1,22 @@
+# Run the same std-only decider with an empty Cargo cache. Resolving the root
+# workspace would require unrelated registry and Git inputs before scope is known.
+[workspace]
+
+[package]
+name = "ci-scope-offline"
+default-run = "ci-scope"
+version = "0.0.0"
+edition = "2024"
+publish = false
+
+[lib]
+name = "ci_scope"
+path = "../src/lib.rs"
+
+[[bin]]
+name = "ci-scope"
+path = "../src/main.rs"
+
+[[bin]]
+name = "affected-crates"
+path = "../src/bin/affected-crates.rs"

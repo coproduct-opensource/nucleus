@@ -12,5 +12,6 @@ scripts/cross-build.sh
 .github/actions/musl-compiler-cache/action.yml
 Cargo.lock
 rust-toolchain.toml
+.cargo/**
 ci/scope/podlist-probe.paths
 crates/ci-scope/**

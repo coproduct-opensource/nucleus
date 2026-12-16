@@ -69,6 +69,7 @@ const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
 /// each is swept. A root that is not listed here fails the gate: an unlisted satellite is a
 /// place the rule would not be checked.
 const DECLARED_SATELLITES: &[&str] = &[
+    "crates/ci-scope/offline",
     "crates/nucleus-decision-protocol/fuzz",
     "crates/nucleus-egress-proxy/fuzz",
     "crates/portcullis-zkvm-guest",
