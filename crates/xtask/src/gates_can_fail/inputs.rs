@@ -300,8 +300,25 @@ impl Index {
             return hit.clone();
         }
         let mut out: BTreeSet<String> = CARGO_COMMON.iter().map(|s| (*s).to_string()).collect();
+        // Directory walks include newly added crates and workflow files that
+        // cannot be recovered from individual Rust path literals.
+        if sub == "kani-coverage" {
+            out.extend(
+                [
+                    ".kani-minimum-proofs",
+                    "crates/",
+                    ".github/workflows/",
+                    "KANI-STATUS.md",
+                ]
+                .map(str::to_owned),
+            );
+        }
         out.extend(self.pkg_dirs("xtask").into_iter().map(|d| format!("{d}/")));
         let src = "crates/xtask/src";
+        // Cargo resolves the excluded browser workspace against a separate lockfile.
+        if sub == "check-wasm-closure" {
+            out.insert("sdks/verifier-js/Cargo.lock".into());
+        }
         let mut name = sub.replace('-', "_");
         let mut module = None;
         while !name.is_empty() {

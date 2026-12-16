@@ -289,11 +289,11 @@ pub fn perturb_ledger_restore_false_row(_: &Path, t: &str) -> Perturbed {
 }
 
 pub fn perturb_twin_paths_ignore(_: &Path, t: &str) -> Perturbed {
-    let out = sed_d(t, r#"^      - "\.kani-minimum-proofs"$"#);
-    if out.contains(r#"".kani-minimum-proofs""#) {
+    let out = sed_d(t, r#"^      - "\.github/workflows/adversary-probe\.yml"$"#);
+    if out.contains(r#"".github/workflows/adversary-probe.yml""#) {
         return moved(
             out,
-            "the kani-nightly-noop paths-ignore entry changed shape;\n         this perturbation no longer applies and must be updated.",
+            "the adversary-probe-noop paths-ignore entry changed shape;\n         this perturbation no longer applies and must be updated.",
         );
     }
     ok(out)
@@ -557,15 +557,11 @@ pub fn perturb_pipefail_new_unguarded_pipe(_: &Path, t: &str) -> Perturbed {
 }
 
 pub fn perturb_wasm_closure_forbid_present(_: &Path, t: &str) -> Perturbed {
-    ok(sed_s(t, r"^FORBIDDEN=\((.*)\)$", "FORBIDDEN=(${1} serde)"))
+    ok(t.replace("]", ", \"serde\"]"))
 }
 
 pub fn perturb_dep_ceiling_raise(_: &Path, t: &str) -> Perturbed {
-    ok(sed_s(
-        t,
-        r#"^([[:space:]]*"[a-z0-9_-]+) [0-9]+""#,
-        r#"${1} 9""#,
-    ))
+    ok(sed_s(t, r"^sha2 = [0-9]+$", "sha2 = 99"))
 }
 
 /// The forbidden spelling is assembled, never written: the gate scans shell, and a payload

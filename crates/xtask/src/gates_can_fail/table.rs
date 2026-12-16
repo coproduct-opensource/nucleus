@@ -318,14 +318,14 @@ pub fn probes() -> Vec<Probe> {
             perturb: pert!(perturb_line_ratchet),
         },
         Probe {
-            family: script("check-dep-ceiling.sh", ""),
-            target: "scripts/check-dep-ceiling.sh",
+            family: xtask("check-dep-ceiling"),
+            target: "ci/dependency-ceilings.toml",
             desc: "a ceiling above the count it caps",
             perturb: pert!(perturb_dep_ceiling_raise),
         },
         Probe {
-            family: script("check-wasm-closure.sh", ""),
-            target: "scripts/check-wasm-closure.sh",
+            family: xtask("check-wasm-closure"),
+            target: "ci/wasm-closure.toml",
             desc: "a crate forbidden that is in the closure",
             perturb: pert!(perturb_wasm_closure_forbid_present),
         },
@@ -414,7 +414,7 @@ pub fn probes() -> Vec<Probe> {
             perturb: pert!(perturb_default_target_unbuilt),
         },
         Probe {
-            family: script("check-kani-proof-count.sh", "--strict"),
+            family: xtask("kani-coverage"),
             target: "crates/portcullis/src/kani.rs",
             desc: "a deleted Kani harness",
             perturb: pert!(perturb_kani_harness_deleted),
@@ -471,7 +471,7 @@ pub fn probes() -> Vec<Probe> {
         // CI-1 (crates/ci-spec): one probe per founding-defect class.
         Probe {
             family: script("check-ci-spec.sh", ""),
-            target: ".github/workflows/kani-nightly-noop.yml",
+            target: ".github/workflows/adversary-probe-noop.yml",
             desc: "a noop twin missing one of the real twin's paths",
             perturb: pert!(perturb_twin_paths_ignore),
         },
@@ -552,7 +552,6 @@ pub const SELF_FALSIFIED: &[&str] = &[
 pub const SHIM_COVERED: &[&str] = &[
     "inert-authority scripts/check-inert-authority.sh",
     "law-mechanisms  scripts/check-law-mechanisms.sh",
-    "kani-coverage   scripts/check-kani-proof-count.sh",
     // A READER for `check-lean-libs-built.sh`, which decides on what it reads and is probed
     // twice; its old exemption named a different program's needs.
     "lean-action-builds scripts/check-lean-libs-built.sh",

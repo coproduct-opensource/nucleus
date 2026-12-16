@@ -1,0 +1,16 @@
+crates/nucleus-github-oidc/**
+.github/workflows/aeneas-oidc-spiffe.yml
+.github/actions/setup-aeneas/**
+crates/xtask/src/lean_replay/**
+crates/xtask/src/lean_action_builds.rs
+ci/scope/aeneas-oidc-spiffe.paths
+crates/ci-scope/**
+crates/xtask/src/lean_tier.rs
+crates/xtask/src/main.rs
+crates/xtask/Cargo.toml
+crates/nucleus-yaml/**
+.cargo/config.toml
+Cargo.toml
+Cargo.lock
+rust-toolchain.toml
+.github/actions/hydrate-mathlib/**
