@@ -712,6 +712,13 @@ pub(crate) struct UpstreamRegistry {
     /// registry) by `federation_ingress::CallerBindings::from_files`.
     callers: Vec<crate::federation_ingress::CallerFile>,
     /// The `[[egress]]` routes, validated.
+    #[cfg_attr(
+        not(any(target_os = "linux", test)),
+        expect(
+            dead_code,
+            reason = "Validate and retain routes on every host. Only Linux launch and tests read them."
+        )
+    )]
     egress: Arc<crate::egress_proxy::EgressRoutes>,
     /// The file's `[[compartment]]` tables, validated with the callers.
     compartments: Vec<crate::federation_ingress::CompartmentFile>,
@@ -813,6 +820,7 @@ impl UpstreamRegistry {
     }
 
     /// The `[[egress]]` routes an eval cell's proxy is decided against.
+    #[cfg(any(target_os = "linux", test))]
     pub fn egress(&self) -> &Arc<crate::egress_proxy::EgressRoutes> {
         &self.egress
     }

@@ -1758,6 +1758,7 @@ impl PodAuthority {
     /// and decision listeners obtain it here; connection/listener replacement
     /// cannot mint a fresh history. Certificate restore alone is insufficient.
     /// The registry's `[[egress]]` routes, or none without a registry.
+    #[cfg(target_os = "linux")]
     pub(crate) fn egress_routes(&self) -> std::sync::Arc<crate::egress_proxy::EgressRoutes> {
         match &self.registry.current().upstreams {
             Some(registry) => std::sync::Arc::clone(registry.egress()),

@@ -39,7 +39,9 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 use clap::{Parser, Subcommand};
-use nucleus_microvm_host::contract::{self, HostContract};
+#[cfg(target_os = "linux")]
+use nucleus_microvm_host::contract;
+use nucleus_microvm_host::contract::HostContract;
 use nucleus_microvm_host::ext4::RootOwner;
 use nucleus_microvm_host::jail_user::{self, JailUser, NonRootUid};
 #[cfg(target_os = "linux")]
@@ -50,6 +52,7 @@ use nucleus_microvm_host::{relay, workspace};
 use serde::Serialize;
 
 mod public_key;
+#[cfg(target_os = "linux")]
 mod signing_key;
 
 #[derive(Parser, Debug)]

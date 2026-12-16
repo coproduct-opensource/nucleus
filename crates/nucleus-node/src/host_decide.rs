@@ -106,6 +106,7 @@ const MAX_CHANNELS_PER_POD: usize = 8;
 const KEPT_DISAGREEMENTS: usize = 64;
 
 /// The file in the pod directory that disagreements are appended to.
+#[cfg(any(target_os = "linux", test))]
 pub(crate) use nucleus_spec::host_decide_telemetry::DISAGREEMENT_LOG;
 
 // ── epochs ──────────────────────────────────────────────────────────────────
