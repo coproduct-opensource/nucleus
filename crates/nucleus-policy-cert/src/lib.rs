@@ -36,6 +36,19 @@
 //! party's trust root (the signer key). [`ResidualTrust`] records this
 //! explicitly, mirroring `nucleus-workflow-snark`'s residual manifest.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo
+    )
+)]
+
 use nucleus_policy_kernel::{Decision, Policy, Request, decide, governance_monotone};
 use serde::{Deserialize, Serialize};
 
@@ -117,7 +130,7 @@ pub const CERT_DOMAIN: &[u8] = b"nucleus/pca/cert/v1\0";
 /// commitment — so two byte-identical policies commit identically and a
 /// reordering changes the commitment.
 pub fn canonical_policy_bytes(policy: &Policy) -> Vec<u8> {
-    let mut out = Vec::with_capacity(POLICY_DOMAIN.len() + 8 + policy.rules.len() * 16);
+    let mut out = Vec::new();
     out.extend_from_slice(POLICY_DOMAIN);
     put_u64(&mut out, policy.rules.len() as u64);
     for rule in &policy.rules {
@@ -137,7 +150,7 @@ pub fn commit_policy(policy: &Policy) -> [u8; 32] {
 /// Canonical bytes of a request: `DOMAIN ‖ str(principal) ‖ str(action) ‖
 /// str(resource)`.
 pub fn canonical_request_bytes(request: &Request) -> Vec<u8> {
-    let mut out = Vec::with_capacity(REQUEST_DOMAIN.len() + 32);
+    let mut out = Vec::with_capacity(const { REQUEST_DOMAIN.len() + 32 });
     out.extend_from_slice(REQUEST_DOMAIN);
     put_str(&mut out, &request.principal);
     put_str(&mut out, &request.action);
@@ -466,8 +479,8 @@ pub const MAX_GOVERNANCE_DOMAIN: u128 = 1 << 20;
 
 /// The size of the representative-request domain `governance_monotone` would
 /// enumerate for `old → new`: `(|principal exacts|+1) · (|action exacts|+1) ·
-/// (|resource exacts|+1)`, computed in `u128` so it cannot overflow. Mirrors
-/// the kernel's `representative_requests` shape (one fresh value per field).
+/// (|resource exacts|+1)`. Saturation in `u128` places any overflow above the
+/// verification cap. Each field includes one fresh value, as in the kernel.
 fn governance_domain_size(old: &Policy, new: &Policy) -> u128 {
     use nucleus_policy_kernel::Matcher;
     use std::collections::BTreeSet;
@@ -484,7 +497,10 @@ fn governance_domain_size(old: &Policy, new: &Policy) -> u128 {
             resources.insert(s.as_str());
         }
     }
-    (principals.len() as u128 + 1) * (actions.len() as u128 + 1) * (resources.len() as u128 + 1)
+    [principals.len(), actions.len(), resources.len()]
+        .into_iter()
+        .map(|count| (count as u128).saturating_add(1))
+        .fold(1, u128::saturating_mul)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
