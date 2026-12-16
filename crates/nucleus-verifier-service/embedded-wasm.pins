@@ -210,6 +210,13 @@
 # /home/runner/_work/nucleus/nucleus gives `55ec10a7…`, byte for byte. Both are built from this
 # tree's source, so neither is a superseded artifact. The second digest goes when the lane moves
 # to CI's path: the gate image's CI_WORKSPACE plus `checkout_at`, in the gatehouse repository.
-55ec10a781572a9c0d75379dc1c4491063ac3a84b05e8da1677be522d051f825  sdks/verifier-js/pkg/nucleus_verifier_wasm_bg.wasm
-17b4e15cfcceef894dd5eaa61034409309e95069c5842477855e0d71300349e4  sdks/verifier-js/pkg/nucleus_verifier_wasm_bg.wasm
+# #3588: rebuilt ff167e72a's standalone verifier lock with gate-tools-arm64:7b426459
+# at /home/runner/_work/nucleus/nucleus (first digest) and /data/work/nucleus/nucleus
+# (second digest). Both builds emitted the JS digest below.
+# 2026-12-11: RustSec fixes in the standalone verifier lockfile. The x86_64
+# Linux replay reproduced both prior hosted artifacts before building this
+# source at the same checkout path with Rust 1.96.1 and wasm-pack 0.13.1.
+# 2026-12-12: canonical x86 Linux replay rebuilt the SDK with block-buffer 0.12.1.
+# The existing pins passed before the lockfile changed and the JS digest stayed fixed.
+fceefec11026679ed3cfc1a4e39c06ac25bf553014a00b3a607300d770e255e9  sdks/verifier-js/pkg/nucleus_verifier_wasm_bg.wasm
 8d29fea6bd0827ae40c6d058f5a1a76397eaf57cfe5a4d43d8df5f4119ad81ad  sdks/verifier-js/pkg/nucleus_verifier_wasm.js

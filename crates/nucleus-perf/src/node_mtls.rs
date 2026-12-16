@@ -63,7 +63,7 @@ impl Node {
                  accepts mTLS with a SPIFFE client identity and nothing else"
             );
         };
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let mut identity =
             std::fs::read(cert).with_context(|| format!("reading {}", cert.display()))?;
         identity.push(b'\n');

@@ -61,7 +61,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # The lockfile in docker/cli-pins/ contains npm integrity hashes verified by `npm ci`.
 COPY docker/cli-pins/package.json docker/cli-pins/package-lock.json /tmp/cli-pins/
 RUN cd /tmp/cli-pins && npm ci --ignore-scripts \
-    && npm install -g /tmp/cli-pins/node_modules/@anthropic-ai/claude-code \
+    && install -m 0755 "node_modules/@anthropic-ai/claude-code-linux-$(node -p process.arch)/claude" /usr/local/bin/claude \
     && rm -rf /tmp/cli-pins
 
 COPY --from=builder /usr/local/bin/nucleus-tool-proxy /usr/local/bin/nucleus-egress-http /usr/local/bin/

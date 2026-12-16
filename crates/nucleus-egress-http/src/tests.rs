@@ -45,7 +45,7 @@ async fn serve(backend: Router) -> Fixture {
     reason = "test client drives only the local adapter fixture"
 )]
 fn client() -> reqwest::Client {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
     reqwest::Client::builder()
         .no_proxy()
         .redirect(reqwest::redirect::Policy::none())

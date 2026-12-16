@@ -734,7 +734,7 @@ mod through_the_broker {
 
     fn source() -> Arc<FederatedSource> {
         // Workspace reqwest carries no provider; tests install ring's first.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let der = EcdsaP256Signer::generate_pkcs8().expect("keygen");
         let signer = EcdsaP256Signer::from_pkcs8(&der).expect("loads");
         Arc::new(

@@ -200,7 +200,7 @@ async fn the_old_token_and_secret_launch_is_refused_by_name() {
 /// never read.
 #[tokio::test]
 async fn a_leftover_token_is_named_and_the_identity_is_the_proof() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
     let root = tempfile::tempdir().unwrap();
     let proxy = start(
         root.path(),

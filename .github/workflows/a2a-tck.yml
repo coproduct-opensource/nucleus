@@ -46,7 +46,7 @@ jobs:
   tck:
     continue-on-error: true
     name: a2a-tck --level must (jsonrpc + http_json)
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
     # ADVISORY — the target does not pass --level must yet (79.5% MUST at
     # a2a-tck@29063fe; full breakdown in the uploaded compatibility report).
@@ -67,11 +67,14 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache: ${{ runner.environment == 'github-hosted' }}
+          # The required a2a-example job owns this cache on main.
+          cache-shared-key: a2a-example
+          cache-save-if: 'false'
+          cache-on-failure: false
           cache-workspaces: examples/a2a-server
       - name: Build the transport-conformance target
         working-directory: examples/a2a-server
-        run: cargo build --bin tck-target
+        run: cargo build --locked --bin tck-target
       - name: Start the target on :9999
         working-directory: examples/a2a-server
         run: |
@@ -92,7 +95,10 @@ jobs:
           ref: 29063fe95e903cddac5d8ff811ab94df1ad6ef86
           path: a2a-tck
           persist-credentials: false
-      - uses: astral-sh/setup-uv@1c37ad07a6a961277cf70c0d37d6f313000f5884 # v10.3.0
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          save-cache: ${{ github.ref == 'refs/heads/main' }}
+          cache-dependency-glob: .github/workflows/a2a-tck.yml
       - name: Run the TCK (MUST level)
         id: tck
         continue-on-error: true

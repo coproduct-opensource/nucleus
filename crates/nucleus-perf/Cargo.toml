@@ -49,7 +49,7 @@ sha2 = { workspace = true }
 # `guest-transcript` reaches the node over mTLS, which ureq cannot present a
 # SPIFFE client identity for (see nucleus-cli's reqwest note).
 reqwest = { workspace = true, features = ["rustls-no-provider", "json", "blocking"] }
-rustls = { workspace = true }
+nucleus-tls-provider = { path = "../nucleus-tls-provider" }
 # The node's TLS client configuration: its certificate names it by SPIFFE ID.
 nucleus-identity = { path = "../nucleus-identity" }
 serde = { workspace = true, features = ["derive"] }

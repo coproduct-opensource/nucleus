@@ -8,7 +8,7 @@ use crate::rootfs_source::HostImage;
 use proptest::prelude::*;
 use std::collections::HashSet;
 use std::ffi::OsString;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 /// Minimal valid PodSpec with all optional sections defaulted to absent.
 /// Built by deserialization so it exercises the real spec defaults rather
@@ -316,11 +316,11 @@ fn dlc_provisioning_never_rides_the_cmdline() {
     provisioned.metadata.labels = dlc.labels();
     let args = line(&provisioned);
     assert_eq!(args, line(&base_spec()), "labels changed the cmdline");
-    assert!(!args.contains(ENV_PREFIX), "{args}");
+    assert!(!args.contains(ENV_PREFIX));
     for (_, value) in dlc.env() {
         assert!(
             !args.contains(value),
-            "a provisioning value is on the cmdline: {args}"
+            "a provisioning value is on the cmdline"
         );
     }
 }
@@ -338,7 +338,7 @@ fn no_pod_carries_a_sandbox_token_on_the_cmdline() {
         let args = boot_args_with_identity(identity);
         assert!(
             !args.contains("nucleus.sandbox_token"),
-            "identity={identity}: the retired Tier-3 token must not be emitted: {args}"
+            "identity={identity}: the retired Tier-3 token must not be emitted"
         );
     }
 }
@@ -354,10 +354,10 @@ fn no_pod_carries_a_task_token_on_the_cmdline() {
         let args = boot_args_with_identity(identity);
         assert!(
             !args.contains("nucleus.task_token_hex"),
-            "identity={identity}: the task-token cmdline copy must be gone: {args}"
+            "identity={identity}: the task-token cmdline copy must be gone"
         );
-        assert!(!args.contains("nucleus.task_token_nonce"), "{args}");
-        assert!(!args.contains("nucleus.task_token_issuer"), "{args}");
+        assert!(!args.contains("nucleus.task_token_nonce"));
+        assert!(!args.contains("nucleus.task_token_issuer"));
     }
 }
 
@@ -386,8 +386,7 @@ fn no_pod_cmdline_carries_any_per_pod_secret() {
         assert!(
             leaked.is_empty(),
             "identity={identity}: /proc/cmdline carries per-pod secret material \
-                 {leaked:?} — the C1 exposure. Deliver it over the workload API instead. \
-                 Full args: {args}"
+                 {leaked:?} — the C1 exposure. Deliver it over the workload API instead."
         );
     }
 }
@@ -453,13 +452,13 @@ fn the_spec_audit_sink_is_never_rendered_unresolved() {
         None,
     );
     let args = config.boot_source.boot_args.unwrap_or_default();
-    assert!(!args.contains("nucleus.audit_s3_"), "{args}");
+    assert!(!args.contains("nucleus.audit_s3_"));
     assert_eq!(
         args.split_whitespace()
             .filter(|t| t.starts_with("init="))
             .count(),
         1,
-        "only the node's init=: {args}"
+        "only the node's init="
     );
 }
 
@@ -489,8 +488,7 @@ fn every_emitted_cmdline_key_is_classified() {
     assert!(
         emitted.len() >= 5,
         "the maximal spec emitted only {} nucleus.* keys — it has stopped \
-             exercising the emitter, so this completeness check proves nothing. \
-             Args: {args}",
+             exercising the emitter, so this completeness check proves nothing.",
         emitted.len()
     );
     for k in &emitted {
@@ -566,12 +564,12 @@ fn no_identity_outcome_reintroduces_a_cmdline_token() {
         assert!(
             !args.contains("nucleus.sandbox_token="),
             "identity_enabled={enabled} granted={granted}: the retired Tier-3 token \
-                 must never reappear: {args}"
+                 must never reappear"
         );
         assert!(
             !args.contains("nucleus.task_token_hex="),
             "identity_enabled={enabled} granted={granted}: the retired task-token copy \
-                 must never reappear: {args}"
+                 must never reappear"
         );
     }
 }
@@ -973,11 +971,12 @@ impl JailFixture {
         let p = PathBuf::from("/etc/passwd");
         let m = std::fs::metadata(&p).expect("/etc/passwd must exist for an unprivileged run");
         assert!(
-            m.uid() != self.who.uid && m.mode() & 0o006 == 0o004,
-            "an unprivileged run needs a world-readable file it does not own and cannot write; \
-             /etc/passwd is {:o} owned by {}",
-            m.mode(),
-            m.uid()
+            m.uid() != self.who.uid,
+            "the unprivileged jail fixture must be owned by another user"
+        );
+        assert!(
+            m.mode() & 0o006 == 0o004,
+            "the unprivileged jail fixture must be world-readable and not world-writable"
         );
         p
     }
@@ -1049,7 +1048,7 @@ fn an_unlinkable_writable_resource_refuses_rather_than_copying() {
         .expect_err("an unlinkable WRITABLE resource must fail the launch");
     assert!(
         err.contains("WRITABLE") && err.contains("discard"),
-        "the error must explain why a copy is not an acceptable fallback: {err}"
+        "the error must explain why a copy is not an acceptable fallback"
     );
     assert!(
         !dest.exists(),
@@ -1065,7 +1064,7 @@ fn an_unlinkable_writable_resource_refuses_rather_than_copying() {
     let err = place(&readable, &dest, fx.who).expect_err("nowhere to place it");
     assert!(
         err.contains("hard link failed") && err.contains("copy failed"),
-        "a failed fallback must report both attempts: {err}"
+        "a failed fallback must report both attempts"
     );
 }
 
@@ -1275,7 +1274,7 @@ fn an_artifact_the_jail_user_cannot_read_is_refused_by_name() {
     .expect_err("a kernel the jail user cannot read must be refused, not chowned");
     assert!(
         err.contains("image.kernel_path") && err.contains("vmlinux") && err.contains("cannot read"),
-        "the refusal must name the field and the file: {err}"
+        "the refusal must name the field and the file"
     );
     let m = std::fs::metadata(src.join("vmlinux")).expect("meta");
     assert_eq!((m.uid(), m.mode() & 0o7777), (me.uid, 0o600));
@@ -1364,7 +1363,7 @@ async fn waiting_for_seccomp_still_fails_closed() {
     );
     assert!(
         err.contains("waited"),
-        "the error should say it gave the filter time to appear: {err}"
+        "the error should say it gave the filter time to appear"
     );
 }
 
@@ -2061,16 +2060,16 @@ fn the_node_writes_init_pci_and_ipv6_exactly_once() {
     let toks: Vec<&str> = args.split_whitespace().collect();
     let count = |want: &str| toks.iter().filter(|t| **t == want).count();
     let keyed = |key: &str| toks.iter().filter(|t| t.starts_with(key)).count();
-    assert_eq!(count(&format!("init={INIT}")), 1, "{args}");
-    assert_eq!(keyed("init="), 1, "{args}");
-    assert_eq!(count("pci=off"), 1, "{args}");
-    assert_eq!(keyed("pci="), 1, "{args}");
-    assert_eq!(count("ipv6.disable=1"), 1, "{args}");
-    assert_eq!(keyed("ipv6."), 1, "{args}");
-    assert_eq!(count(&plan.kernel_arg()), 1, "{args}");
-    assert_eq!(keyed("nucleus.net="), 1, "{args}");
+    assert_eq!(count(&format!("init={INIT}")), 1);
+    assert_eq!(keyed("init="), 1);
+    assert_eq!(count("pci=off"), 1);
+    assert_eq!(keyed("pci="), 1);
+    assert_eq!(count("ipv6.disable=1"), 1);
+    assert_eq!(keyed("ipv6."), 1);
+    assert_eq!(count(&plan.kernel_arg()), 1);
+    assert_eq!(keyed("nucleus.net="), 1);
     for spec_tok in ["quiet", "loglevel=3", "twosafety.canary=abc-123"] {
-        assert_eq!(count(spec_tok), 1, "{spec_tok} missing: {args}");
+        assert_eq!(count(spec_tok), 1, "{spec_tok} missing");
     }
 }
 
@@ -2254,6 +2253,7 @@ fn a_spec_asking_for_huge_pages_reaches_the_machine_config() {
             cpu_cores: Some(2),
             memory_mib: Some(12288),
             huge_pages: pages,
+            accelerators: None,
         });
         FirecrackerConfig::from_spec(
             &spec,
@@ -2387,4 +2387,98 @@ fn a_write_to_the_callers_file_after_placement_does_not_reach_an_eval_cells_gues
                 && r.placement() == Placement::GuestWritesThrough),
         "a standard pod's caller scratch is still linked: {standard:?}"
     );
+}
+
+// ----- Invariant (5): a surviving writable drive only for a service guest, and never a NIC ----
+
+/// A service volume from the operator's registry: the only way to construct one.
+fn service_volume() -> crate::pod_launch::service_guest::ServiceVolume {
+    let reg = crate::pod_launch::service_guest::ServiceRegistry::from_toml_str(
+        r#"
+[[service]]
+name = "console"
+spec = "/etc/nucleus/services/console.json"
+volume = { size_mib = 1024 }
+restart = { policy = "never" }
+"#,
+    )
+    .expect("registry");
+    let spec: PodSpec = serde_json::from_str(
+        r#"{"apiVersion":"nucleus/v1","kind":"Pod","spec":{"policy":{"type":"profile","name":"default"}}}"#,
+    )
+    .unwrap();
+    reg.plan(
+        &crate::pod_launch::service_guest::ServiceName::new("console").unwrap(),
+        &spec,
+        Path::new("/var/lib/nucleus"),
+    )
+    .unwrap()
+    .unwrap()
+    .volume()
+    .cloned()
+    .expect("a volume")
+}
+
+/// An ordinary pod's drives carry no volume, whatever its image, and with no network policy it
+/// lowers to zero NICs.
+#[test]
+fn an_ordinary_pod_lowers_no_service_volume_and_no_nic() {
+    for scratch in [false, true] {
+        for jailed in [false, true] {
+            let drives = lower_drives(&host(&image(true, scratch)), jailed);
+            assert!(drives.iter().all(|d| d.drive_id != "volume"));
+            assert_eq!(
+                drives.iter().filter(|d| !d.is_read_only).count(),
+                usize::from(scratch)
+            );
+        }
+    }
+    let plan = net::NetnsPlan::decide(true, base_spec().spec.network.as_ref());
+    assert!(!plan.allocate_net_plan);
+    assert!(lower_network_interfaces(None).is_empty());
+}
+
+/// A service volume is writable, non-root, at its fixed in-jail name (and its derived host path
+/// unjailed), and attaching it adds a drive and nothing else: no NIC.
+#[test]
+fn a_service_volume_is_a_writable_drive_and_adds_no_nic() {
+    let v = service_volume();
+    let jailed = lower_service_volume(&v, true);
+    assert_eq!(jailed.drive_id, "volume");
+    assert_eq!(jailed.path_on_host, in_jail::VOLUME);
+    assert!(!jailed.is_read_only && !jailed.is_root_device);
+    assert_eq!(
+        lower_service_volume(&v, false).path_on_host,
+        "/var/lib/nucleus/services/console/volume.img"
+    );
+
+    let mut base = full_config();
+    base.network_interfaces.clear();
+    let before = base.drives.len();
+    assert!(!base.has_service_volume());
+    let with = base.with_service_volume(&v, true);
+    assert!(with.has_service_volume());
+    assert_eq!(with.drives.len(), before + 1);
+    assert_eq!(with.nic_count(), 0, "a service volume brought a NIC");
+}
+
+/// The same through the real lowering, where `from_spec` exists.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_service_guest_lowered_from_its_spec_has_no_nic() {
+    let config = FirecrackerConfig::from_spec(
+        &base_spec(),
+        std::path::Path::new("/unused/firecracker.log"),
+        std::path::Path::new("/unused/vsock.sock"),
+        &host(&image(true, true)),
+        None,
+        "aa00bb11-approval-pubkeys",
+        Some(15012),
+        None,
+        None,
+    );
+    assert_eq!(config.nic_count(), 0);
+    let config = config.with_service_volume(&service_volume(), false);
+    assert_eq!(config.nic_count(), 0);
+    assert!(config.has_service_volume());
 }

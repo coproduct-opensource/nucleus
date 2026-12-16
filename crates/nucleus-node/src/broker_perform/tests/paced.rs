@@ -17,7 +17,7 @@ fn meter(dir: &std::path::Path) -> Arc<crate::egress_meter::EgressMeter> {
 
 #[tokio::test]
 async fn ordinary_perform_crosses_windows_and_replay_sends_nothing() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
     let received = Arc::new(Mutex::new(Vec::new()));
     let sink = received.clone();
     let app = axum::Router::new().route(

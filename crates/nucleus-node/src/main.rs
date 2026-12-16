@@ -87,11 +87,14 @@ use api_error::ApiError;
 use container_mediation::container_driver_reject_unsupported_network_policy;
 #[cfg(feature = "local-driver")]
 mod bare_tier_opt_in;
+mod bare_tier_separation;
 mod boot_trace;
 #[cfg(feature = "local-driver")]
-use bare_tier_opt_in::{local_driver_opt_in, unsandboxed_proxy_flag};
+use bare_tier_opt_in::local_driver_opt_in;
 #[cfg(feature = "local-driver")]
 mod local_transport;
+#[cfg(feature = "local-driver")]
+use local_transport::LocalPod;
 // Reached only from the Firecracker launch path, which is `cfg(target_os = "linux")`.
 // On any other host every item here is genuinely dead, and CI builds release
 // binaries with `RUSTFLAGS=-D warnings`, so the warning is an error that fails the
@@ -129,6 +132,7 @@ mod jailer_limits;
 mod launch_resources;
 mod lifecycle;
 mod node_drain;
+mod operator_identity;
 mod pod_reaper;
 #[cfg(all(test, feature = "local-driver"))]
 use pod_reaper::reap_once;
@@ -184,6 +188,8 @@ struct Args {
     /// State directory for pod metadata/logs.
     #[arg(long, env = "NUCLEUS_NODE_STATE_DIR", default_value = "./nucleus-node")]
     state_dir: PathBuf,
+    #[command(flatten)]
+    operator_identity: operator_identity::OperatorIdentityArgs,
     #[command(flatten)]
     authority: pod_authority::AuthorityArgs,
     #[command(flatten)]
@@ -486,13 +492,10 @@ struct NodeState {
     driver: DriverKind,
     #[cfg(feature = "local-driver")]
     tool_proxy_path: PathBuf,
-    /// Whether this node's local driver deliberately runs its tool-proxies
-    /// on the bare host tier, decided once at startup by
-    /// [`local_driver_opt_in`]. It is what puts `--unsandboxed` on a proxy's
-    /// command line, so the flag traces to the operator's
-    /// `--driver local --allow-local-driver` and to nothing else.
+    /// What local-driver children run as, decided at startup (Program C, C2): what puts
+    /// `--unsandboxed` and any `--subordinate-ids` on a proxy's command line.
     #[cfg(feature = "local-driver")]
-    local_driver_opt_in: nucleus::UnsandboxedOptIn,
+    local_children: bare_tier_separation::LocalChildren,
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
     firecracker_path: PathBuf,
     #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
@@ -665,13 +668,6 @@ enum DriverState {
     Container(Box<ContainerPod>),
 }
 
-#[cfg(feature = "local-driver")]
-#[derive(Debug)]
-struct LocalPod {
-    child: Mutex<tokio::process::Child>,
-    signed_proxy: Mutex<Option<signed_proxy::SignedProxy>>,
-}
-
 #[derive(Debug)]
 #[cfg_attr(not(target_os = "linux"), allow(dead_code))]
 struct FirecrackerPod {
@@ -758,7 +754,7 @@ async fn main() -> Result<(), ApiError> {
     // open /proc/<node>/environ, mem or fd, or ptrace the node.
     let _seal = nucleus::seal_runtime().map_err(insecure_mode::seal_failed)?;
     // Install the ring crypto provider for rustls (must be done before any TLS operations)
-    rustls::crypto::ring::default_provider()
+    nucleus_tls_provider::ring_provider()
         .install_default()
         .map_err(|_| ApiError::Driver("failed to install rustls crypto provider".to_string()))?;
 
@@ -789,7 +785,8 @@ async fn main() -> Result<(), ApiError> {
         ));
     }
     // The bare tier is a declared insecure mode (Program C, C0).
-    let evidence_tier = insecure_mode::start(&args).map_err(ApiError::Driver)?;
+    #[cfg_attr(not(feature = "local-driver"), allow(unused_variables))]
+    let (evidence_tier, local_children) = insecure_mode::start(&args).map_err(ApiError::Driver)?;
     // What #2446 step 3 deleted, refused by name rather than ignored.
     retired_config::refuse(&retired_config::Retired {
         proxy_auth_secret: args.proxy_auth_secret.as_deref(),
@@ -843,6 +840,7 @@ async fn main() -> Result<(), ApiError> {
             "identity manager initialized with trust domain '{}'",
             args.identity_trust_domain
         );
+        operator_identity::write(&args, &manager).await?;
         Some(manager)
     };
 
@@ -991,7 +989,7 @@ async fn main() -> Result<(), ApiError> {
         #[cfg(feature = "local-driver")]
         tool_proxy_path: args.tool_proxy_path.clone(),
         #[cfg(feature = "local-driver")]
-        local_driver_opt_in: local_driver_opt_in(&args.driver, args.allow_local_driver),
+        local_children,
         firecracker_path: args.firecracker_path.clone(),
         firecracker_pool: build_firecracker_pool(&args),
         firecracker_api_boot: args.firecracker_api_boot,
@@ -1406,10 +1404,10 @@ async fn create_pod_internal(
     // The issued lattice AND the admitted credentialed upstreams replace what the spec requested,
     // inside `admit_pod`, and the plan it returns is the only thing a driver spawns (#2600). The
     // pod's owner is the issued root identity (ADR 0001: its tenant).
-    // The host's label for the pod before its guest says anything: the join of what the host
-    // puts into the cell, an eval cell untrusted whatever it carries (ADR 0014 §3).
-    let starting =
-        host_decide::StartingLabel::of(profile, &workspace_scan::sources(&spec, &state.driver));
+    // The host's label for the pod before its guest says anything (ADR 0014 §3): the join of what
+    // the host puts into the cell, an eval cell untrusted whatever it carries, and its operator's
+    // declaration about its workspace, refused where that is a host directory the pod shares (§10).
+    let starting = host_decide::HostStart::of(profile, &spec, &state.driver)?;
     // How this node's driver hands the guest its spec, decided once: the plan derives the
     // delivered bytes and the pod's manifest hash from the applied spec (`delivered_spec`, G-1).
     let delivery = delivered_spec::Delivery::for_driver(
@@ -1664,9 +1662,11 @@ async fn spawn_local_pod(
         .append(true)
         .open(&log_path)?;
 
+    let (bare_tier, workload_door, subordinate_ids) =
+        bare_tier_separation::proxy_args(state, pod_dir, &spec.spec.work_dir)?;
     let mut command = Command::new(&state.tool_proxy_path);
     command
-        .args(unsandboxed_proxy_flag(state.local_driver_opt_in))
+        .args(bare_tier)
         .arg("--spec")
         .arg(&spec_path)
         // The peer-verified socket, not loopback TCP and a shared secret: that
@@ -1674,16 +1674,8 @@ async fn spawn_local_pod(
         .arg("--listen-unix")
         .arg(&socket)
         .arg("--announce-path")
-        .arg(&announce_path)
-        // The workload door, in the pod's own directory: the guest default
-        // (`guest_layout::WORKLOAD_DOOR`, under /run) is not writable by a
-        // host-side proxy. Bound only when the pod has a workload.
-        .arg("--workload-door")
-        .arg(lifecycle::local_workload_door(pod_dir)?);
-    // No shared secret, and none inherited from the node's own environment.
-    command.env_remove("NUCLEUS_TOOL_PROXY_AUTH_SECRET");
-    command.env_remove("NUCLEUS_TOOL_PROXY_APPROVAL_SECRET");
-    command.envs(local_transport::proxy_env(state));
+        .arg(&announce_path); // the workload door is in `bare_tier`, not the guest default
+    local_transport::provision(&mut command, state); // and no shared secret
     let audit_path = pod_dir.join("audit.log");
     command.env(
         "NUCLEUS_TOOL_PROXY_AUDIT_LOG",
@@ -1818,6 +1810,8 @@ async fn spawn_local_pod(
     let handle = LocalPod {
         child: Mutex::new(child),
         signed_proxy: Mutex::new(signed_proxy),
+        subordinate_ids,
+        workload_door,
     };
 
     info!("spawned local pod {}", id);
@@ -1854,15 +1848,16 @@ async fn spawn_container_pod(
     // name (#2446). An image that cannot be inspected is "cannot tell" (`admit_image`), said so
     // here; create then reports a missing image itself.
     if state.container_mediation.runs_tool_proxy() {
-        let labels = match docker.inspect_image(&state.container_image).await {
-            Ok(inspected) => inspected.config.and_then(|c| c.labels),
-            Err(error) => {
-                tracing::info!(image = %state.container_image, %error,
+        let version =
+            match container_transport::inspect_version(docker, &state.container_image).await {
+                Ok(version) => version,
+                Err(error) => {
+                    tracing::info!(image = %state.container_image, %error,
                     "could not inspect the container image; its tool-proxy release is unknown");
-                None
-            }
-        };
-        let version = container_transport::image_version(labels.as_ref());
+                    None
+                }
+            };
+        let version = version.as_deref();
         container_transport::admit_image(&state.container_image, version)?;
         container_broker::admit_image(&state.container_image, version, spec)?;
         decision_provisioning::admit_image(&state.container_image, version, spec)?;
@@ -1935,19 +1930,13 @@ async fn spawn_container_pod(
     )?;
 
     let size = pod_resources::PodSize::of(spec);
-    let container_memory = i64::try_from(size.memory_bytes()).unwrap_or(i64::MAX);
     let host_config = bollard::models::HostConfig {
         network_mode: Some(network_mode.clone()),
         binds: Some(binds),
-        // Always the admitted size (#3130); an absent spec field is the node's default, never
-        // unlimited. Swap equal to memory means none beyond it.
-        memory: Some(container_memory),
-        memory_swap: Some(container_memory),
-        nano_cpus: Some(i64::from(size.vcpus()) * 1_000_000_000),
-        pids_limit: Some(pod_resources::CONTAINER_PIDS_MAX),
         // The proxy must be the container's init: its broker admits that pid alone.
         init: proxy_mode.then_some(false),
-        ..Default::default()
+        // Always the admitted size (#3130), and the admitted accelerators or none.
+        ..container_resources::host_limits(size)
     };
 
     let config = bollard::models::ContainerCreateBody {

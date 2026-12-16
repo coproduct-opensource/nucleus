@@ -34,7 +34,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     // Workspace reqwest is built with `rustls-no-provider`, so a crypto
     // provider MUST be installed before any TLS client is constructed or the
     // process panics at Client-build time. Workspace convention is ring.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
 
     // 1. Read the runner-injected request endpoint + bearer. These exist ONLY
     //    in a job with `id-token: write`.

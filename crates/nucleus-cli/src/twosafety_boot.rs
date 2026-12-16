@@ -903,7 +903,7 @@ mod tests {
     fn booter(dir: &std::path::Path, planted: Vec<PlantedRun>) -> PodBoot {
         // Even a client that will never send a request installs TLS
         // internals eagerly on the `rustls-no-provider` feature.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         PodBoot {
             host: Tier2Host::Local,
             // Unused by these tests — they exercise attribution/snapshot

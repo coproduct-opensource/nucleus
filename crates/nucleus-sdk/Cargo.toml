@@ -20,7 +20,7 @@ portcullis = { path = "../portcullis" }
 
 # Async HTTP for tool-proxy
 reqwest = { workspace = true, features = ["rustls-no-provider", "json"] }
-rustls = { workspace = true }
+nucleus-tls-provider = { path = "../nucleus-tls-provider" }
 
 # gRPC for node service
 tonic = { workspace = true }

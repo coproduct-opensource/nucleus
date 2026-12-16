@@ -30,9 +30,11 @@
 //! waits for upload completion; response streaming, including SSE, is preserved.
 //!
 //! The decision includes actual WebFetch authority and the guest's declared
-//! operation. Trusted mappings of remote API semantics, revocation, and runtime
-//! cost settlement remain separate work. Download bytes are not charged by the
-//! upload-only egress ledger; [`StreamLimits`] bounds each response.
+//! operation. Trusted mappings of remote API semantics and revocation remain
+//! separate work. A metered upstream (`crate::upstreams::metering`) is priced from its
+//! reported usage after the response; any excess over the tariff is debited then.
+//! Download bytes are not charged by the upload-only egress ledger;
+//! [`StreamLimits`] bounds each response.
 
 mod staged;
 pub(crate) mod staging_budget;
@@ -459,6 +461,15 @@ struct CallRecord {
     /// media type: forwarded proposals and the operator's fixed headers.
     /// Empty when refused.
     headers_forwarded: Vec<String>,
+    /// Whether this call was a push checked against the upstream's push ref
+    /// patterns (refused or not). Only then does the record carry the two
+    /// fields below, so every other call's record is as it was.
+    push_refs_checked: bool,
+    /// The refs a checked push named, every one inside the patterns. A
+    /// refused push names the first ref outside them in `reason`. Refnames
+    /// are what the push DOES, as the path is what a call does, so they are
+    /// recorded as the path is.
+    ref_updates: Vec<String>,
 }
 
 /// A media type the host will put in a request header: visible ASCII and
@@ -495,7 +506,7 @@ pub async fn serve_stream<R, W>(
     // headers: what the call was, without copying values that may carry data
     // the workload read (`query_parameter_names`). The effect digest in the
     // host's signed evidence binds the values.
-    let detail = serde_json::json!({
+    let mut detail = serde_json::json!({
         "target": req.target,
         "method": req.method.as_str(),
         "path": req.path,
@@ -508,8 +519,12 @@ pub async fn serve_stream<R, W>(
         "status": record.status,
         "upload_bytes": record.upload_bytes,
         "download_bytes": record.download_bytes,
-    })
-    .to_string();
+    });
+    if record.push_refs_checked {
+        detail["push_refs_checked"] = true.into();
+        detail["ref_updates"] = record.ref_updates.into();
+    }
+    let detail = detail.to_string();
     ctx.egress.record_call(&detail).await;
 }
 
@@ -558,6 +573,8 @@ where
         upload_bytes,
         download_bytes: 0,
         headers_forwarded: Vec::new(),
+        push_refs_checked: false,
+        ref_updates: Vec::new(),
     }
 }
 
@@ -593,17 +610,26 @@ where
         path: &req.path,
         query: req.query.as_deref(),
     };
-    let Some(resolved) =
-        crate::broker_perform::resolve(&asked, ctx.identity, ctx.policy, ctx.upstreams, now)
-    else {
-        return refuse(
-            &Refusal::NotPermitted,
-            0,
-            Remaining::MayFollow,
-            reader,
-            writer,
-        )
-        .await;
+    let resolved = match crate::broker_perform::resolve(
+        &asked,
+        ctx.identity,
+        ctx.policy,
+        ctx.upstreams,
+        now,
+    ) {
+        Ok(resolved) => resolved,
+        Err(denial) => {
+            let record = refuse(
+                &Refusal::NotPermitted,
+                0,
+                Remaining::MayFollow,
+                reader,
+                writer,
+            )
+            .await;
+            denial.observe_refusal(ctx.egress, record.outcome == "refused");
+            return record;
+        }
     };
     if !header_safe(&req.content_type) {
         return refuse(&Refusal::Malformed, 0, Remaining::MayFollow, reader, writer).await;
@@ -652,6 +678,49 @@ where
         let reason = Refusal::Named(format!("a {} carries no request body", req.method.as_str()));
         return refuse(&reason, 0, Remaining::Ended, reader, writer).await;
     }
+    // 3b. A push names only the refs the operator allows. Read from the
+    //     staged bytes the host owns, so what is checked is what would be
+    //     sent; before approval capture, the credential and any upstream I/O.
+    let mut ref_updates = Vec::new();
+    if resolved.entry().push_refs().is_some() {
+        let head = match staged
+            .head(nucleus_cred_protocol::egress::push_refs::MAX_COMMAND_LIST_BYTES)
+            .await
+        {
+            Ok(head) => head,
+            Err(()) => {
+                let reason = Refusal::Named("host upload staging unavailable".into());
+                return refuse(&reason, 0, Remaining::Ended, reader, writer).await;
+            }
+        };
+        let encoding = forwarded
+            .iter()
+            .find(|(name, _)| name.eq_ignore_ascii_case("content-encoding"))
+            .map(|(_, value)| value.as_str());
+        match crate::broker_perform::check_push_refs(&asked, resolved.entry(), encoding, &head) {
+            Ok(updates) => {
+                ref_updates = updates
+                    .unwrap_or_default()
+                    .into_iter()
+                    .map(|u| u.refname)
+                    .collect();
+            }
+            Err(reason) => {
+                let mut record =
+                    refuse(&Refusal::Named(reason), 0, Remaining::Ended, reader, writer).await;
+                record.push_refs_checked = true;
+                return record;
+            }
+        }
+    }
+    // The upload is staged, so its size is known: a metered call reserves its
+    // ceiling before any upstream traffic, as the buffered path does.
+    let call_charge = match resolved.entry().metering() {
+        Some(metering) => {
+            call_charge.reserving(metering.ceiling(staged.len(), call_charge.micro_usd()))
+        }
+        None => call_charge,
+    };
     let current_time = || {
         let elapsed = started.elapsed();
         now.saturating_add(elapsed.as_secs())
@@ -716,7 +785,7 @@ where
     {
         Ok(charge) => charge,
         Err(reason) => {
-            return refuse(
+            let record = refuse(
                 &Refusal::Named(reason.to_string()),
                 0,
                 Remaining::Ended,
@@ -724,6 +793,10 @@ where
                 writer,
             )
             .await;
+            if record.outcome == "refused" {
+                ctx.egress.observe_ceiling_refusal(reason, &req.operation);
+            }
+            return record;
         }
     };
     let upload_deadline = tokio::time::Instant::now() + UPSTREAM_IDLE_TIMEOUT;
@@ -749,7 +822,7 @@ where
     // Re-run its checker (ADR 0007 C-1), never extend a stale grant's expiry.
     // These immutable inputs resolve the same effect; the shared host policy
     // was checked above and is checked again when committing below.
-    let Some(resolved) = crate::broker_perform::resolve(
+    let Ok(resolved) = crate::broker_perform::resolve(
         &asked,
         ctx.identity,
         ctx.policy,
@@ -813,6 +886,9 @@ where
     let (tx, rx) = mpsc::channel(4);
     use nucleus_spec::host_effect::outcome::Termination;
     let (permit, mut observation) = permit.observe(ctx.host_policy.clone(), current_time());
+    if let Some(metering) = resolved.entry().metering() {
+        observation.meter(metering, call_charge.micro_usd(), staged.len());
+    }
     // The body owns the charge through HTTP handoff and cancellation.
     let call = (ctx.streams.caller)(StreamCall {
         _permit: permit,
@@ -891,6 +967,8 @@ where
         upload_bytes: uploaded,
         download_bytes: 0,
         headers_forwarded: forwarded.keys().cloned().collect(),
+        push_refs_checked: !ref_updates.is_empty(),
+        ref_updates,
     };
     if write_line(writer, &encode_line(&head)).await.is_err() {
         record.outcome = "guest_gone";
@@ -1111,7 +1189,10 @@ mod tests {
     use tokio::io::{AsyncWriteExt, BufReader};
     use tokio_stream::StreamExt;
 
-    const KEY: &[u8] = b"test-broker-capability";
+    fn fresh_nonce() -> String {
+        uuid::Uuid::new_v4().to_string()
+    }
+
     const TOKEN: &str = "test-token-123";
     const MIB: usize = 1024 * 1024;
 
@@ -1204,6 +1285,7 @@ mod tests {
 
     /// One pod, as the listener would hold it.
     struct Pod {
+        broker_key: [u8; 32],
         host_policy: crate::host_decide::SharedPodPolicy,
         identity: PodIdentity,
         policy: PermissionLattice,
@@ -1225,13 +1307,16 @@ mod tests {
         fn holding(base: &str, ceiling: u64, limits: StreamLimits, held: &[&str]) -> Self {
             // `main` installs this before any client exists; reqwest is built
             // with `rustls-no-provider`, so `Client::new()` panics without it.
-            let _ = rustls::crypto::ring::default_provider().install_default();
+            let _ = nucleus_tls_provider::ring_provider().install_default();
             let mut store = CredentialStore::new();
             for name in held {
                 store.insert(*name, Credential::new(TOKEN));
             }
             let dir = tempfile::tempdir().expect("tempdir");
             Self {
+                broker_key: ring::rand::generate(&ring::rand::SystemRandom::new())
+                    .expect("test broker key")
+                    .expose(),
                 host_policy: crate::host_decide::test_policy(PermissionLattice::permissive()),
                 identity: PodIdentity::observed_by_host("spiffe://nucleus/pod/stream"),
                 policy: PermissionLattice::permissive(),
@@ -1261,7 +1346,7 @@ mod tests {
                 identity: &self.identity,
                 policy: &self.policy,
                 credentials: &self.credentials,
-                broker_secret: Some(KEY),
+                broker_secret: Some(&self.broker_key),
                 upstreams: &self.upstreams,
                 ledger: &self.ledger,
                 egress: &self.egress,
@@ -1275,14 +1360,14 @@ mod tests {
         }
     }
 
-    fn open(target: &str, nonce: &str) -> StreamRequest {
+    fn open(target: &str) -> StreamRequest {
         StreamRequest {
             require_approval: false,
             approval_wait_seconds: 0,
             operation: "WebFetch".into(),
             target: target.into(),
             justification: "credentialed egress".into(),
-            nonce: nonce.into(),
+            nonce: fresh_nonce(),
             method: nucleus_cred_protocol::EgressMethod::Post,
             path: "/complete".into(),
             query: None,
@@ -1315,7 +1400,10 @@ mod tests {
     ) -> Heard {
         let open_line = format!(
             "{}\n",
-            nucleus_cred_protocol::frame::sign(KEY, &serde_json::to_string(req).expect("json"))
+            nucleus_cred_protocol::frame::sign(
+                &pod.broker_key,
+                &serde_json::to_string(req).expect("json")
+            )
         );
         let (client, server) = tokio::io::duplex(256 * 1024);
         let serving = pod.serving();
@@ -1376,11 +1464,45 @@ mod tests {
             .into_iter()
             .map(|entry| entry.with_call_charge(1_000_000))
             .collect();
-        let first = drive(&pod, &open("model-api", "paid"), b"request").await;
+        let first = drive(&pod, &open("model-api"), b"request").await;
         assert!(first.head.granted);
-        let second = drive(&pod, &open("model-api", "exhausted"), b"request").await;
+        let second = drive(&pod, &open("model-api"), b"request").await;
         assert!(!second.head.granted);
         assert!(second.head.reason.contains("budget exhausted"));
+        assert_eq!(seen.lock().unwrap().len(), 1);
+    }
+
+    /// 2026-10-31: the streamed path reserves a metered call's ceiling as the
+    /// buffered one does. A pod with a positive balance below one ceiling is
+    /// refused before the upstream sees a byte; it was admitted on `3ee48704b`.
+    #[tokio::test]
+    async fn a_streamed_call_whose_ceiling_does_not_fit_is_refused_before_upstream_io() {
+        let (base, seen) = upstream().await;
+        let mut pod = Pod::new(&base, 1 << 30, StreamLimits::DEFAULT);
+        // One cent; the 7-byte request's ceiling at the live rates is 0.245766 USD.
+        pod.policy.budget.max_cost_usd = rust_decimal::Decimal::new(10_000, 6);
+        pod.host_policy = crate::host_decide::test_policy(pod.policy.clone());
+        pod.upstreams = pod
+            .upstreams
+            .into_iter()
+            .map(|entry| entry.with_metering(crate::upstreams::metering::Metering::live_rates()))
+            .collect();
+        let refused = drive(&pod, &open("model-api"), b"request").await;
+        assert!(!refused.head.granted);
+        assert!(
+            refused.head.reason.contains("budget"),
+            "{}",
+            refused.head.reason
+        );
+        assert!(
+            seen.lock().unwrap().is_empty(),
+            "the upstream saw no request"
+        );
+        // Exactly one ceiling fits, and the call that runs is charged at most it.
+        pod.policy.budget.max_cost_usd = rust_decimal::Decimal::new(245_766, 6);
+        pod.host_policy = crate::host_decide::test_policy(pod.policy.clone());
+        let ran = drive(&pod, &open("model-api"), b"request").await;
+        assert!(ran.head.granted, "{}", ran.head.reason);
         assert_eq!(seen.lock().unwrap().len(), 1);
     }
 
@@ -1406,7 +1528,7 @@ mod tests {
                 portcullis::kernel::Kernel::new(pod.policy.clone()),
                 evidence,
             );
-            let heard = drive(&pod, &open("model-api", "observed"), b"request").await;
+            let heard = drive(&pod, &open("model-api"), b"request").await;
             assert!(heard.head.granted);
             assert_eq!(heard.end.unwrap().complete, !truncated);
             let record: outcome::SignedOutcome = serde_json::from_str(
@@ -1479,7 +1601,7 @@ mod tests {
                 std::future::pending().await
             })
         });
-        let request = open("model-api", "cancelled");
+        let request = open("model-api");
         let mut serving = Box::pin(drive(&pod, &request, b"request"));
         tokio::select! {
             _ = &mut serving => panic!("upstream must remain pending"),
@@ -1507,7 +1629,7 @@ mod tests {
     #[tokio::test]
     async fn a_staged_body_is_sent_with_its_length_not_chunked() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let payload = br#"{"model":"m","messages":[]}"#.to_vec();
@@ -1593,7 +1715,7 @@ mod tests {
     #[tokio::test]
     async fn dropping_a_stream_response_closes_the_real_upstream_reader() {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
         let upstream = tokio::spawn(async move {
@@ -1679,7 +1801,7 @@ mod tests {
                 })
             })
         });
-        let heard = drive(&pod, &open("model-api", "reader-gone"), b"request").await;
+        let heard = drive(&pod, &open("model-api"), b"request").await;
         assert!(heard.head.granted);
         assert!(!heard.end.unwrap().complete);
     }
@@ -1693,7 +1815,7 @@ mod tests {
             panic!("policy update interrupted");
         }));
         assert!(fault.is_err());
-        let heard = drive(&pod, &open("model-api", "after-fault"), b"request").await;
+        let heard = drive(&pod, &open("model-api"), b"request").await;
         assert!(!heard.head.granted);
         assert_eq!(heard.head.reason, "host policy unavailable");
         assert!(heard.body.is_empty());
@@ -1712,7 +1834,7 @@ mod tests {
     async fn a_mebibyte_request_streams_up_and_an_sse_reply_streams_back() {
         let (base, seen) = upstream().await;
         let pod = Pod::new(&base, 1 << 30, StreamLimits::DEFAULT);
-        let heard = drive(&pod, &open("model-api", "n-1"), &mebibyte()).await;
+        let heard = drive(&pod, &open("model-api"), &mebibyte()).await;
 
         assert!(heard.head.granted, "{:?}", heard.head);
         // The guest never sent an Observe frame. The broker owns this fact.
@@ -1781,7 +1903,8 @@ mod tests {
         let (base, seen) = upstream().await;
         let ceiling = 200 * 1024;
         let pod = Pod::new(&base, ceiling, StreamLimits::DEFAULT);
-        let heard = drive(&pod, &open("model-api", "n-1"), &mebibyte()).await;
+        pod.egress.sample_eval_refusals();
+        let heard = drive(&pod, &open("model-api"), &mebibyte()).await;
 
         assert!(!heard.head.granted);
         assert!(
@@ -1799,6 +1922,15 @@ mod tests {
         assert!(seen.lock().expect("log").is_empty(), "no upstream call");
         assert_eq!(pod.egress.counted(), 0, "unsent bytes are not charged");
         assert!(pod.audit().contains("egress_budget_exhausted"));
+        let sample = std::fs::read(
+            pod.dir
+                .path()
+                .join(nucleus_spec::live_boot::EVAL_CELL_HOST_DECISIONS),
+        )
+        .unwrap();
+        let record: serde_json::Value = serde_json::from_slice(&sample).unwrap();
+        assert_eq!(record["decision"]["enforced"], "denied");
+        assert_eq!(record["decision"]["refusal_gate"], "byte_ceiling");
     }
 
     #[tokio::test]
@@ -1810,7 +1942,7 @@ mod tests {
             .obligations
             .insert(portcullis::Operation::WebFetch);
         pod.host_policy = crate::host_decide::test_policy(pod.policy.clone());
-        let req = open("model-api", "request-approval");
+        let req = open("model-api");
         let body = mebibyte();
         let refused = drive(&pod, &req, &body).await;
         assert!(!refused.head.granted);
@@ -1848,28 +1980,18 @@ mod tests {
         // Same OPEN metadata with an altered late payload byte cannot use it.
         let mut changed = body.clone();
         *changed.last_mut().unwrap() ^= 1;
-        assert!(
-            !drive(&pod, &open("model-api", "changed-payload"), &changed)
-                .await
-                .head
-                .granted
-        );
-        let mut content_type = open("model-api", "changed-media");
+        assert!(!drive(&pod, &open("model-api"), &changed).await.head.granted);
+        let mut content_type = open("model-api");
         content_type.content_type = "text/plain".into();
         assert!(!drive(&pod, &content_type, &body).await.head.granted);
-        let mut path = open("model-api", "changed-path");
+        let mut path = open("model-api");
         path.path = "/different".into();
         assert!(!drive(&pod, &path, &body).await.head.granted);
         assert!(seen.lock().unwrap().is_empty());
-        let granted = drive(&pod, &open("model-api", "approved"), &body).await;
+        let granted = drive(&pod, &open("model-api"), &body).await;
         assert!(granted.head.granted, "{:?}", granted.head);
         assert_eq!(seen.lock().unwrap().len(), 1);
-        assert!(
-            !drive(&pod, &open("model-api", "reused-approval"), &body)
-                .await
-                .head
-                .granted
-        );
+        assert!(!drive(&pod, &open("model-api"), &body).await.head.granted);
         assert_eq!(seen.lock().unwrap().len(), 1);
         assert_eq!(
             pod.host_policy
@@ -1893,7 +2015,7 @@ mod tests {
             .obligations
             .insert(portcullis::Operation::WebFetch);
         pod.host_policy = crate::host_decide::test_policy(pod.policy.clone());
-        let req = open("model-api", "approval-request");
+        let req = open("model-api");
         assert!(!drive(&pod, &req, b"{}").await.head.granted);
         let now = std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -1929,12 +2051,7 @@ mod tests {
             crate::broker_perform::handle_perform(&buffered, &ctx, now, |c| caller(c)).await;
         assert!(reply.granted, "{reply:?}");
         assert_eq!(seen.lock().unwrap().len(), 1);
-        assert!(
-            !drive(&pod, &open("model-api", "streamed-again"), b"{}")
-                .await
-                .head
-                .granted
-        );
+        assert!(!drive(&pod, &open("model-api"), b"{}").await.head.granted);
         assert_eq!(seen.lock().unwrap().len(), 1);
     }
 
@@ -1950,7 +2067,7 @@ mod tests {
             invoked.fetch_add(1, Ordering::SeqCst);
             caller(call)
         });
-        let mut req = open("model-api", "late-taint");
+        let mut req = open("model-api");
         req.operation = "GitCommit".into();
         // More than the duplex capacity: completing this upload requires the
         // host to read it, so the assertion cannot pass just from no scheduling.
@@ -1971,7 +2088,7 @@ mod tests {
         for scenario in ["budget", "taint", "network"] {
             let (base, seen) = upstream().await;
             let mut pod = Pod::new(&base, 1 << 30, StreamLimits::DEFAULT);
-            let mut req = open("model-api", "denied");
+            let mut req = open("model-api");
             let mut host_policy = pod.policy.clone();
             match scenario {
                 "budget" => host_policy.budget.max_cost_usd = rust_decimal::Decimal::ZERO,
@@ -2013,7 +2130,7 @@ mod tests {
             StreamLimits::DEFAULT,
             &["model-api", "not-configured"],
         );
-        let heard = drive(&pod, &open("not-configured", "n-1"), b"{}").await;
+        let heard = drive(&pod, &open("not-configured"), b"{}").await;
         assert!(!heard.head.granted);
         assert_eq!(heard.head.reason, "not permitted");
         assert!(
@@ -2022,7 +2139,7 @@ mod tests {
         );
 
         // Non-vacuity: the configured name on the same pod is served.
-        let heard = drive(&pod, &open("model-api", "n-2"), b"{}").await;
+        let heard = drive(&pod, &open("model-api"), b"{}").await;
         assert!(heard.head.granted, "{:?}", heard.head);
     }
 
@@ -2031,13 +2148,9 @@ mod tests {
     async fn a_replayed_open_frame_is_refused() {
         let (base, seen) = upstream().await;
         let pod = Pod::new(&base, 1 << 30, StreamLimits::DEFAULT);
-        assert!(
-            drive(&pod, &open("model-api", "once"), b"{}")
-                .await
-                .head
-                .granted
-        );
-        let again = drive(&pod, &open("model-api", "once"), b"{}").await;
+        let request = open("model-api");
+        assert!(drive(&pod, &request, b"{}").await.head.granted);
+        let again = drive(&pod, &request, b"{}").await;
         assert!(!again.head.granted);
         assert_eq!(again.head.reason, "stream nonce already used");
         assert_eq!(seen.lock().expect("log").len(), 1);
@@ -2051,7 +2164,7 @@ mod tests {
         let limits =
             StreamLimits::new(256 * 1024, DEFAULT_MAX_STREAM_RESPONSE_BYTES).expect("limits");
         let pod = Pod::new(&base, 1 << 30, limits);
-        let heard = drive(&pod, &open("model-api", "n-1"), &mebibyte()).await;
+        let heard = drive(&pod, &open("model-api"), &mebibyte()).await;
         assert!(!heard.head.granted);
         assert!(
             heard
@@ -2072,7 +2185,7 @@ mod tests {
         let (base, _seen) = upstream().await;
         let limits = StreamLimits::new(DEFAULT_MAX_STREAM_REQUEST_BYTES, 10).expect("limits");
         let pod = Pod::new(&base, 1 << 30, limits);
-        let heard = drive(&pod, &open("model-api", "n-1"), b"{}").await;
+        let heard = drive(&pod, &open("model-api"), b"{}").await;
         assert!(heard.head.granted);
         assert_eq!(heard.body.len(), 10);
         let end = heard.end.expect("an end");
@@ -2097,12 +2210,17 @@ mod tests {
     #[test]
     fn a_full_nonce_memory_refuses() {
         let nonces = StreamNonces::new();
-        for i in 0..STREAM_NONCE_CAPACITY {
-            assert_eq!(nonces.claim(&format!("n{i}"), 0), NonceClaim::Fresh);
+        let first = fresh_nonce();
+        assert_eq!(nonces.claim(&first, 0), NonceClaim::Fresh);
+        for _ in 1..STREAM_NONCE_CAPACITY {
+            assert_eq!(nonces.claim(&fresh_nonce(), 0), NonceClaim::Fresh);
         }
-        assert_eq!(nonces.claim("one-more", 0), NonceClaim::Full);
-        assert_eq!(nonces.claim("n0", 0), NonceClaim::Seen);
+        assert_eq!(nonces.claim(&fresh_nonce(), 0), NonceClaim::Full);
+        assert_eq!(nonces.claim(&first, 0), NonceClaim::Seen);
         // Past the TTL the memory empties and the nonce is fresh again.
-        assert_eq!(nonces.claim("n0", STREAM_NONCE_TTL_SECS), NonceClaim::Fresh);
+        assert_eq!(
+            nonces.claim(&first, STREAM_NONCE_TTL_SECS),
+            NonceClaim::Fresh
+        );
     }
 }

@@ -57,13 +57,14 @@ concurrency:
 jobs:
   tpm-credential-activation:
     name: TPM ActivateCredential accepts make_credential_ecc (C9)
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache: ${{ runner.environment == 'github-hosted' }}
+          cache-save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: false
 
       - name: Install swtpm + tpm2-tools + xxd
         # Also on the self-hosted pods (they have sudo): image 0.2.2 bakes

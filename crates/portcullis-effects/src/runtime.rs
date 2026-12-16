@@ -349,8 +349,8 @@ impl ReadOutput {
 /// reach a function requiring `ConfAtMost<Public>`. That is a compile error, not
 /// a check someone runs.
 ///
-/// It is applied to **two** of the twenty-four kinds the runtime IFC
-/// distinguishes. The rest are tracked by `FlowTracker` at runtime, which is
+/// The registry lists the kinds lifted at a production boundary. Other kinds
+/// are tracked by `FlowTracker` at runtime, which is
 /// sound but is a check rather than a proof — and a check has to be reached.
 ///
 /// This registry is how the gap gets a number. Each row says "this `NodeKind`
@@ -362,13 +362,74 @@ impl ReadOutput {
 /// A row cannot over-claim: the gate checks the named type exists and carries a
 /// `Labeled<` field. A row naming a type that does not, or does not label, is a
 /// failure rather than a free point.
-pub const LIFTED_TO_TYPES: [(&str, &str); 2] = [
+pub const LIFTED_TO_TYPES: [(&str, &str); 4] = [
     // A file read is trusted input at internal confidentiality.
     ("FileRead", "ReadOutput"),
     // Web content is adversarial at public confidentiality: passing it where
     // `Trusted` is required does not compile.
     ("WebContent", "FetchOutput"),
+    ("ToolResponse", "ToolResponseOutput"),
+    ("HTTPResponse", "NodeHttpResponse"),
 ];
+
+/// Payload from the authenticated node management API.
+/// The tags match the runtime HTTP response observation.
+pub struct NodeHttpResponse<T> {
+    payload: Labeled<T, labeled::Untrusted, labeled::Internal>,
+}
+
+impl<T> std::fmt::Debug for NodeHttpResponse<T> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NodeHttpResponse").finish_non_exhaustive()
+    }
+}
+
+impl<T> NodeHttpResponse<T> {
+    pub fn from_node_payload(payload: T) -> Self {
+        Self {
+            payload: Labeled::new(payload),
+        }
+    }
+
+    /// Release the value at the authorized workload response boundary. The caller
+    /// remains responsible for runtime flow observation.
+    pub fn into_workload_payload(self) -> T {
+        self.payload.into_inner()
+    }
+}
+
+/// Binary tool response at the authenticated artifact read boundary.
+/// Its label agrees with the intrinsic IFC label of `NodeKind::ToolResponse`.
+///
+/// ```
+/// use portcullis_core::labeled::{ConfAtMost, Internal, Labeled, Untrusted};
+/// use portcullis_effects::runtime::ToolResponseOutput;
+/// fn internal_sink<C: ConfAtMost<Internal>>(_: Labeled<Vec<u8>, Untrusted, C>) {}
+/// internal_sink(ToolResponseOutput::from_bytes(vec![42]).into_data());
+/// ```
+///
+/// ```compile_fail,E0277
+/// use portcullis_core::labeled::{ConfAtMost, Public, Labeled, Untrusted};
+/// use portcullis_effects::runtime::ToolResponseOutput;
+/// fn public_sink<C: ConfAtMost<Public>>(_: Labeled<Vec<u8>, Untrusted, C>) {}
+/// public_sink(ToolResponseOutput::from_bytes(vec![42]).into_data());
+/// ```
+pub struct ToolResponseOutput {
+    data: Labeled<Vec<u8>, labeled::Untrusted, labeled::Internal>,
+}
+
+impl ToolResponseOutput {
+    /// Attach the tool response label as soon as the bounded read succeeds.
+    pub fn from_bytes(bytes: Vec<u8>) -> Self {
+        Self {
+            data: Labeled::new(bytes),
+        }
+    }
+
+    pub fn into_data(self) -> Labeled<Vec<u8>, labeled::Untrusted, labeled::Internal> {
+        self.data
+    }
+}
 
 /// Output from [`NucleusRuntime::fetch_url`].
 ///
@@ -1557,6 +1618,14 @@ impl NucleusRuntimeBuilder {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn node_http_response_tags_match_runtime_flow_labels() {
+        let response = NodeHttpResponse::from_node_payload(());
+        let label = portcullis_core::flow::intrinsic_label(NodeKind::HTTPResponse, 0);
+        assert_eq!(response.payload.integrity_level(), label.integrity);
+        assert_eq!(response.payload.conf_level(), label.confidentiality);
+    }
 
     // ── PR-B token helpers ──────────────────────────────────────────────
     //

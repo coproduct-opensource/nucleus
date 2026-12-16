@@ -383,6 +383,7 @@ var = "SEARCH_API_TOKEN"
         WorkloadSpec {
             command: "/opt/agent".into(),
             namespace: nucleus_spec::WorkloadNamespace::Runtime {},
+            workspace_bind: None,
             args: strings(&["--lead", "task"]),
             env: BTreeMap::new(),
             artifacts: BTreeMap::new(),

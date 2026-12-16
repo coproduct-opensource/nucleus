@@ -41,8 +41,8 @@ fn copy_tree() -> tempfile::TempDir {
         .parent()
         .unwrap();
     let dir = tempfile::tempdir().unwrap();
-    let files = git_ok(root, &["ls-files"]).unwrap();
-    for name in files.lines() {
+    let files = git_ok(root, &["ls-files", "-z"]).unwrap();
+    for name in files.split_terminator('\0') {
         let from = root.join(name);
         if from.is_file() {
             let to = dir.path().join(name);
@@ -282,11 +282,6 @@ fn every_probe_family_refuses_absent_ci_wiring_before_touching_the_subject() {
             sub: "fixture",
             flags: "--strict",
         },
-        Family::XtaskPartial {
-            sub: "fixture",
-            ci_flags: "--strict",
-            marker: "defect",
-        },
         Family::XtaskGenerated {
             sub: "fixture",
             ci_flags: "--input generated",
@@ -335,4 +330,42 @@ fn a_self_falsified_xtask_row_needs_its_self_test_in_ci() {
         fs::write(path, text).unwrap();
     }
     assert_eq!(account(&mut harness(root, Mode::Probe), &probes), 0);
+}
+
+#[test]
+fn git_scope_preserves_literal_names_and_falls_back_on_line_breaks() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    let git = |args: &[&str]| git_ok(root, args).unwrap();
+    git(&["init", "-q"]);
+    let commit = || {
+        git(&["add", "."]);
+        git(&[
+            "-c",
+            "user.name=Fixture",
+            "-c",
+            "user.email=test@example.invalid",
+            "-c",
+            "commit.gpgsign=false",
+            "commit",
+            "-qm",
+            "fixture",
+            "--allow-empty",
+        ]);
+    };
+    commit();
+    let Ok(Request::Run(opts)) = parse(&["--changed-from".into(), "HEAD^1".into()]) else {
+        panic!("expected a scoped run")
+    };
+    let literal = "src/tab\tand space.rs";
+    write(root, literal, "fn f() {}");
+    commit();
+    let (scope, _) = scope_for(root, &opts);
+    assert_eq!(scope.changed, [literal]);
+    assert!(scope.all.is_none());
+
+    write(root, "src/line\nbreak.rs", "fn g() {}");
+    commit();
+    let (scope, _) = scope_for(root, &opts);
+    assert!(scope.all.is_some());
 }

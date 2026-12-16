@@ -17,7 +17,7 @@ const ASSERTION: &str = "eyJhbGciOi.eyJzdWIiOi.c2ln";
 const MINTED: &str = "minted-access-token-value";
 
 fn client() -> reqwest::Client {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
     default_client().unwrap()
 }
 

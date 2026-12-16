@@ -193,10 +193,14 @@ mod linux {
         .await
         .unwrap_err();
         let pid: u32 = std::fs::read_to_string(&pid_file).unwrap().parse().unwrap();
-        VmmProcess::adopt_for_test(pid).kill().await.unwrap();
         assert!(
             matches!(&err, Handoff::NotNamespaceInit { nspid: Some(n), .. } if n.len() == 1),
             "{err}"
+        );
+        // Refusal drops the pidfd and signals the child. Reopening that pid races its exit.
+        assert!(
+            gone_within(pid, Duration::from_secs(5)).await,
+            "refused VMM is still running"
         );
     }
 

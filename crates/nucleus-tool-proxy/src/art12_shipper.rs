@@ -214,7 +214,7 @@ mod tests {
         reason = "#1216: ships the proxy's own Article 12 records to a configured collector, not agent-directed egress"
     )]
     fn client() -> reqwest::Client {
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         reqwest::Client::new()
     }
 

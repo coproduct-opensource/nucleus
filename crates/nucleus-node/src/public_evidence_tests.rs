@@ -233,7 +233,7 @@ fn the_bucket_refills_at_its_rate_and_never_past_one_second() {
 async fn served_over_tls_to_a_client_with_no_certificate() {
     // The real transport: an operator certificate for a DNS name, an HTTPS
     // client that trusts it and presents NO client certificate.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
     let key = rcgen::KeyPair::generate_for(&rcgen::PKCS_ECDSA_P256_SHA256).unwrap();
     let cert = rcgen::CertificateParams::new(vec!["localhost".to_string()])
         .unwrap()

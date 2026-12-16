@@ -101,7 +101,10 @@ fn sign_now(source: &Arc<KeyDirSigner>, msg: &[u8]) -> (String, Option<[u8; 64]>
 fn the_issuer_key_and_its_rotation_stay_in_the_tpm() {
     let tpm = Swtpm::start();
     let custody = tpm.custody();
-    let dir = tempfile::tempdir().unwrap();
+    let mut builder = tempfile::Builder::new();
+    #[cfg(unix)]
+    builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+    let dir = builder.tempdir().unwrap();
     let keys = KeyDir::new(dir.path());
 
     let first = keys.create_current(&custody).unwrap();

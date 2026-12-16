@@ -1,4 +1,4 @@
-//! Admission inventory comes from the host's effective spec, without contacting
+//! Admission inventory comes from the host’s effective spec, without contacting
 //! a guest or reading an execution receipt. Never export workload env or secrets.
 use axum::{
     Json,
@@ -10,24 +10,17 @@ use uuid::Uuid;
 use crate::{ApiError, DriverState, NodeState, pod_api};
 
 /// The workload door the pod's proxy binds, by where that proxy runs. The
-/// launcher of each driver names the same path: the local driver passes
-/// [`crate::lifecycle::local_workload_door`], the container driver
+/// launcher of each driver names the same path: the local driver records the
+/// door it passed on the pod (`LocalPod::workload_door`), the container driver
 /// `CONTAINER_WORKLOAD_DOOR`, and a microVM guest's proxy binds its default,
 /// `guest_layout::WORKLOAD_DOOR`, which the node does not override.
-fn workload_door(
-    state: &NodeState,
-    pod: &crate::PodHandle,
-    id: Uuid,
-) -> Result<std::path::PathBuf, ApiError> {
-    Ok(match &pod.driver_state {
+fn workload_door(pod: &crate::PodHandle) -> std::path::PathBuf {
+    match &pod.driver_state {
         #[cfg(feature = "local-driver")]
-        DriverState::Local(_) => {
-            crate::lifecycle::local_workload_door(&crate::lifecycle::pod_dir(&state.state_dir, id))
-                .map_err(|e| ApiError::Driver(format!("workload door path: {e}")))?
-        }
+        DriverState::Local(local) => local.workload_door.clone(),
         DriverState::Container(_) => crate::container_transport::CONTAINER_WORKLOAD_DOOR.into(),
         DriverState::Firecracker(_) => nucleus_spec::guest_layout::WORKLOAD_DOOR.into(),
-    })
+    }
 }
 
 pub(super) async fn get(
@@ -46,7 +39,7 @@ pub(super) async fn get(
     // What the runtime injects into the workload's environment, from the same
     // function the launcher calls, so a verifier derives these inputs from this
     // record rather than restating them (#3219).
-    let door = nucleus_client::endpoint::ProxyEndpoint::unix(&workload_door(&state, &pod, id)?);
+    let door = nucleus_client::endpoint::ProxyEndpoint::unix(&workload_door(&pod));
     let runtime_environment_inputs = nucleus_spec::workload_egress::injected_env(
         &spec.spec.credentialed_egress,
         &door.to_string(),
@@ -55,16 +48,12 @@ pub(super) async fn get(
         // Read off the admission decider for this pod's backend, never off
         // the request: a spec this runtime cannot enforce has no admission
         // record to publish.
-        namespace: workload
-            .namespace
-            .admit(
-                workload.uid,
-                crate::spec_posture::namespace_enforcement(Some(super::backend_of(
-                    &pod.driver_state,
-                ))),
-            )
-            .map_err(|e| ApiError::InvalidSpec(e.to_string()))?
-            .setup(),
+        namespace: super::admitted_namespace(
+            workload,
+            super::backend_of(&pod.driver_state),
+            state.trust_gate.tier.claim_tier(),
+            super::assigned_ids(&pod.driver_state),
+        )?,
         pod_id: id.to_string(),
         created_at_unix: pod.created_at,
         source_commit: label("build.source.commit"),

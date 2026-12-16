@@ -251,7 +251,10 @@ pub trait ShellEffect {
     /// discharged obligation bundle (minted by `preflight_action`). It is
     /// required by type but otherwise unused (`_proof`); its presence is the
     /// enforcement.
-    #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "The sealed spawn keeps the authority and execution inputs explicit"
+    )]
     fn run_argv(
         &self,
         program: &str,
@@ -286,7 +289,11 @@ pub trait ShellEffect {
 #[cfg(feature = "async")]
 pub trait AsyncShellSpawnEffect {
     /// Async (tokio) variant of [`ShellEffect::run_argv`].
-    #[allow(clippy::too_many_arguments, async_fn_in_trait)]
+    #[expect(
+        clippy::too_many_arguments,
+        async_fn_in_trait,
+        reason = "The sealed async spawn mirrors the explicit inputs of the synchronous trait"
+    )]
     async fn run_argv_async(
         &self,
         program: &str,
@@ -341,7 +348,11 @@ pub enum NetCapability {
 #[cfg(feature = "net")]
 pub trait NetEffect {
     /// Perform the sealed agent HTTP egress and return the raw response.
-    #[allow(clippy::too_many_arguments, async_fn_in_trait)]
+    #[expect(
+        clippy::too_many_arguments,
+        async_fn_in_trait,
+        reason = "The sealed egress method takes an explicit capability, authority, and HTTP request"
+    )]
     async fn fetch(
         &self,
         client: &reqwest::Client,
@@ -1794,7 +1805,7 @@ mod tests {
             clippy::let_underscore_must_use,
             reason = "ADR 0007 C-5: idempotent process-global init; Err means another test installed it first"
         )]
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
 
         let fx = PolicyEnforced {
             inner: RecordingEffects::new(),
@@ -1843,7 +1854,7 @@ mod tests {
             clippy::let_underscore_must_use,
             reason = "ADR 0007 C-5: idempotent process-global init; Err means another test installed it first"
         )]
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
 
         NetEffect::fetch(
             &fx,
@@ -2419,7 +2430,7 @@ mod tests {
             clippy::let_underscore_must_use,
             reason = "ADR 0007 C-5: idempotent process-global init; Err means another test installed it first"
         )]
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let fx = production_effects_concrete(CapabilityLattice::bottom());
         let client = reqwest::Client::new();
         let url: reqwest::Url = "https://example.com/".parse().unwrap();

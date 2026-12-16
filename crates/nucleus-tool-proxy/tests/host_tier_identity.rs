@@ -132,7 +132,7 @@ async fn launch(root: &Path) -> (Proxy, std::path::PathBuf) {
 /// a read is served over the socket with no secret anywhere.
 #[tokio::test]
 async fn a_host_tier_proxy_is_proven_by_its_minted_identity() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
     let root = tempfile::tempdir().unwrap();
     let (_proxy, socket) = launch(root.path()).await;
     let client = reqwest::Client::builder()

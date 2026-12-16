@@ -90,7 +90,7 @@ pub async fn run_lockdown_watcher(
 async fn connect(
     config: &LockdownWatcherConfig,
 ) -> Result<Channel, Box<dyn std::error::Error + Send + Sync>> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
     if reqwest::Url::parse(&config.node_grpc_url)?.scheme() != "https" {
         return Err("lockdown stream requires HTTPS".into());
     }
@@ -457,7 +457,7 @@ mod mtls_tests {
         // The server task's TLS accept races `connect()`'s own install — do
         // it here too so whichever runs first doesn't leave the other
         // without a provider.
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
 
         let trust_domain = "lockdown-client-mtls-test.nucleus.local";
         let ca = SelfSignedCa::new(trust_domain).unwrap();

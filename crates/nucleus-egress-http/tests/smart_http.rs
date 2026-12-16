@@ -182,7 +182,7 @@ async fn host_call(
 fn door(dir: &Path, remote: String) -> String {
     let path = dir.join("door.sock");
     let listener = tokio::net::UnixListener::bind(&path).unwrap();
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
     let host = Host {
         remote,
         client: reqwest::Client::builder()

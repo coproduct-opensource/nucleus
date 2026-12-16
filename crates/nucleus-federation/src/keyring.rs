@@ -1339,8 +1339,15 @@ mod tests {
         RotationPolicy::default()
     }
 
+    fn key_directory() -> tempfile::TempDir {
+        let mut builder = tempfile::Builder::new();
+        #[cfg(unix)]
+        builder.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o700));
+        builder.tempdir().expect("create key directory")
+    }
+
     fn fresh() -> (tempfile::TempDir, KeyDir) {
-        let dir = tempfile::tempdir().expect("tempdir");
+        let dir = key_directory();
         let keys = KeyDir::new(dir.path());
         keys.create_current(&FILE).expect("creates");
         (dir, keys)
@@ -1760,7 +1767,7 @@ mod tests {
 
     #[test]
     fn an_unreachable_tpm_creates_no_key() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = key_directory();
         let keys = KeyDir::new(dir.path());
         assert!(matches!(
             keys.create_current(&unreachable_tpm(dir.path())),
@@ -1784,7 +1791,7 @@ mod tests {
     /// and gets exactly what the node would then sign with and publish.
     #[test]
     fn init_creates_the_first_key_in_an_empty_directory() {
-        let dir = tempfile::tempdir().unwrap();
+        let dir = key_directory();
         let keys = KeyDir::new(dir.path());
         assert!(matches!(
             keys.state(T0),
@@ -1818,7 +1825,7 @@ mod tests {
             before
         );
 
-        let staged_only = tempfile::tempdir().unwrap();
+        let staged_only = key_directory();
         let keys = KeyDir::new(staged_only.path());
         keys.write_atomic(NEXT_KEY_FILE, b"staged").unwrap();
         assert!(matches!(

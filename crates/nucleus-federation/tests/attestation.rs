@@ -440,7 +440,7 @@ fn an_omitted_claim_is_refused_not_read_as_a_value() {
 /// inbound validator), then its platform claims re-appraised.
 #[tokio::test]
 async fn a_signed_assertion_verifies_end_to_end() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
     let s = signer();
     let now = i64::try_from(
         std::time::SystemTime::now()

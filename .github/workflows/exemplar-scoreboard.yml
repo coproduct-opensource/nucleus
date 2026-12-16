@@ -18,7 +18,7 @@ name: exemplar-scoreboard
 on:
   push:
     branches: [main]
-    paths: ['**/*.rs', '**/*.lean', '**/Cargo.toml', 'scripts/exemplar-baseline.json', 'ci/egress-decisions.toml', 'ci/egress-proofs.json']
+    paths: ['**/*.rs', '**/*.lean', '**/Cargo.toml', 'scripts/exemplar-baseline.json', 'ci/egress-decisions.toml', 'ci/egress-proofs.json', 'ci/badges/egress-proofs.json']
   # REQUIRED since 2026-10-02 (owner decision), so the pull_request trigger is
   # UNFILTERED and `merge_group:` is present. A required context must be
   # reported on every PR and on every queue group: a path filter here would
@@ -48,7 +48,7 @@ permissions:
 jobs:
   scoreboard:
     name: exemplar metrics ratchet
-    runs-on: ${{ vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     # Required, so it must fit the merge queue's check budget (CI-I7).
     timeout-minutes: 15
     steps:
@@ -56,7 +56,10 @@ jobs:
 
       - uses: actions-rust-lang/setup-rust-toolchain@ecabd13d1c56bd1345c230e542e9144811ad706f # v2.0.0
         with:
-          cache: ${{ runner.environment == 'github-hosted' }}
+          # Both gates build the same xtask package. CI-1 maintains its main cache.
+          cache-shared-key: ci-spec
+          cache-save-if: 'false'
+          cache-on-failure: false
       # Measure and decide in ONE command, so the two cannot run on different
       # trees. The measurement was scripts/exemplar-scoreboard.sh; it is now
       # crates/xtask/src/exemplar_scoreboard.rs, which also excludes a

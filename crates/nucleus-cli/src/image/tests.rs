@@ -329,7 +329,7 @@ fn serve(fake: Arc<Fake>) -> String {
 // ── helpers ─────────────────────────────────────────────────────────────────
 
 fn crypto() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
 }
 
 fn plan(cache: &Path, insecure: &[String], credentials: CredentialLookup) -> ImportPlan {

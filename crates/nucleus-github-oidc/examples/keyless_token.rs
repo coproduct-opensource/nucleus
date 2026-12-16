@@ -19,7 +19,7 @@ use nucleus_github_oidc::token_exchange::{GRANT_JWT_BEARER, exchange_jwt_bearer}
 async fn main() {
     // Workspace reqwest is rustls-no-provider; install a provider before building
     // a Client (never exercised against a mock, required at Client-build time).
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
 
     let jwt = require_env("LLM_OIDC_JWT");
     let endpoint = require_env("LLM_OAUTH_TOKEN_URL");

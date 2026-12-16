@@ -37,6 +37,8 @@ fn private_file() -> (tempfile::TempDir, PathBuf) {
     (dir, file)
 }
 
+// Assertion failures must identify the failed predicate without printing refusal
+// details, child output, or file contents into the CI log.
 fn admit(children: Vec<ChildUid>, item: Held) -> Result<(), String> {
     ChildReach::for_test(children).admit(&[item], &RuntimeSeal::unsealed())
 }
@@ -53,16 +55,10 @@ fn the_bare_tier_holds_no_durable_or_secret_file_and_names_session_files() {
     let bare = vec![ChildUid::SharedWithRuntime];
     let refused = admit(bare.clone(), held(Exposure::Durable, at(&file)))
         .expect_err("a bare-tier child could rewrite it");
-    assert!(
-        refused.contains("--held (durable authority)") && refused.contains("bare host tier"),
-        "{refused}"
-    );
+    assert!(refused.contains("--held (durable authority)") && refused.contains("bare host tier"));
     let refused = admit(bare.clone(), held(Exposure::Secret, at(&file)))
         .expect_err("a bare-tier child could read it");
-    assert!(
-        refused.contains("--held (a secret)") && refused.contains("bare host tier"),
-        "{refused}"
-    );
+    assert!(refused.contains("--held (a secret)") && refused.contains("bare host tier"));
     let items = [
         held(Exposure::Session, at(&file)),
         held(Exposure::Secret, At::Env),
@@ -105,22 +101,19 @@ fn a_separated_child_is_refused_by_ownership_bits_and_directories() {
         held(Exposure::Session, at(&file)),
     )
     .unwrap_err();
-    assert!(
-        refused.contains(&format!("uid {}, which a child runs as, owns", me())),
-        "{refused}"
-    );
+    assert!(refused.contains(&format!("uid {}, which a child runs as, owns", me())));
 
     // Other-readable: a secret is reached, a durable item is not.
     chmod(&file, 0o644);
     let refused = admit(other.clone(), held(Exposure::Secret, at(&file))).unwrap_err();
-    assert!(refused.contains("is readable by a child"), "{refused}");
+    assert!(refused.contains("is readable by a child"));
     assert!(admit(other.clone(), held(Exposure::Durable, at(&file))).is_ok());
 
     // Other-writable: every class is reached.
     chmod(&file, 0o606);
     for exposure in [Exposure::Secret, Exposure::Durable, Exposure::Session] {
         let refused = admit(other.clone(), held(exposure, at(&file))).unwrap_err();
-        assert!(refused.contains("is writable by a child"), "{refused}");
+        assert!(refused.contains("is writable by a child"));
     }
     chmod(&file, 0o600);
 
@@ -128,7 +121,7 @@ fn a_separated_child_is_refused_by_ownership_bits_and_directories() {
     // the file can be replaced. With the sticky bit it cannot.
     chmod(dir.path(), 0o777);
     let refused = admit(other.clone(), held(Exposure::Durable, at(&file))).unwrap_err();
-    assert!(refused.contains("is replaceable"), "{refused}");
+    assert!(refused.contains("is replaceable"));
     chmod(dir.path(), 0o1777);
     assert!(admit(other.clone(), held(Exposure::Durable, at(&file))).is_ok());
     // But a name not created yet in a directory the child can write, sticky
@@ -138,7 +131,7 @@ fn a_separated_child_is_refused_by_ownership_bits_and_directories() {
         held(Exposure::Session, at(&dir.path().join("not-yet"))),
     )
     .unwrap_err();
-    assert!(refused.contains("can create"), "{refused}");
+    assert!(refused.contains("can create"));
     chmod(dir.path(), 0o700);
     assert!(
         admit(
@@ -166,7 +159,7 @@ fn a_symlink_is_followed_to_the_file_it_names() {
         held(Exposure::Secret, at(&link)),
     )
     .unwrap_err();
-    assert!(refused.contains("is replaceable"), "{refused}");
+    assert!(refused.contains("is replaceable"));
 }
 
 /// #3461: a secret on the command line is reachable by every child; in the
@@ -182,7 +175,7 @@ fn argv_is_reached_by_every_child_and_the_environment_only_unsealed() {
     }
     for child in [ChildUid::SharedWithRuntime, ChildUid::Distinct(stranger())] {
         let refused = admit(vec![child], held(Exposure::Secret, At::Argv)).unwrap_err();
-        assert!(refused.contains("command line"), "{refused}");
+        assert!(refused.contains("command line"));
     }
     assert!(
         admit(
@@ -196,7 +189,7 @@ fn argv_is_reached_by_every_child_and_the_environment_only_unsealed() {
         held(Exposure::Secret, At::Env),
     )
     .unwrap_err();
-    assert!(refused.contains("environment"), "{refused}");
+    assert!(refused.contains("environment"));
     #[cfg(target_os = "linux")]
     {
         let sealed = nucleus::seal_runtime().expect("a Linux harness can seal itself");
@@ -228,10 +221,7 @@ fn a_delivered_key_is_reached_only_as_the_environment_is() {
         held(Exposure::Secret, At::Delivered),
     )
     .unwrap_err();
-    assert!(
-        refused.contains("--held (a secret) is in this process's memory"),
-        "{refused}"
-    );
+    assert!(refused.contains("--held (a secret) is in this process's memory"));
 }
 
 /// #3461: `--peer-uids` naming a child's uid serves that child as the host.
@@ -243,10 +233,7 @@ fn a_front_door_peer_that_is_a_child_is_refused() {
         held(Exposure::Session, At::FrontDoorPeer(child)),
     )
     .unwrap_err();
-    assert!(
-        refused.contains(&format!("admits uid {child}")),
-        "{refused}"
-    );
+    assert!(refused.contains(&format!("admits uid {child}")));
     assert!(
         admit(
             vec![ChildUid::Distinct(child)],
@@ -270,6 +257,7 @@ fn a_workload_companion_is_one_of_the_children() {
         artifacts: Default::default(),
         args: vec![],
         namespace: nucleus_spec::WorkloadNamespace::Runtime {},
+        workspace_bind: None,
         uid: None,
         env: Default::default(),
         companion: Some(nucleus_spec::CompanionSpec {
@@ -291,10 +279,7 @@ fn a_workload_companion_is_one_of_the_children() {
         let refused = reach
             .admit(std::slice::from_ref(&item), &RuntimeSeal::unsealed())
             .unwrap_err();
-        assert!(
-            refused.contains(&format!("uid {companion}, which a child runs as, owns")),
-            "{refused}"
-        );
+        assert!(refused.contains(&format!("uid {companion}, which a child runs as, owns")));
     } else {
         assert!(reach.admit(&[item], &RuntimeSeal::unsealed()).is_ok());
     }
@@ -370,9 +355,9 @@ fn the_census_holds_what_is_read_where_clap_found_it() {
             ])
             .is_err()
     );
-    let flag = parse(&["--approval-secret", "s3cret"]);
+    let flag = parse(&["--audit-secret", "s3cret"]);
     assert!(flag.contains(&Held {
-        name: "NUCLEUS_TOOL_PROXY_APPROVAL_SECRET",
+        name: "NUCLEUS_TOOL_PROXY_AUDIT_SECRET",
         exposure: Exposure::Secret,
         at: At::Argv,
     }));
@@ -415,6 +400,7 @@ async fn run_probe(script: String, work_dir: &Path) -> String {
         artifacts: Default::default(),
         args: vec!["-c".into(), script],
         namespace: nucleus_spec::WorkloadNamespace::Runtime {},
+        workspace_bind: None,
         uid: None,
         env: Default::default(),
         companion: None,
@@ -453,6 +439,7 @@ fn harness_reach() -> ChildReach {
             artifacts: Default::default(),
             args: vec![],
             namespace: nucleus_spec::WorkloadNamespace::Runtime {},
+            workspace_bind: None,
             uid: None,
             env: Default::default(),
             companion: None,
@@ -502,16 +489,19 @@ async fn a_workload_child_reaches_no_durable_or_secret_file() {
                 let seen = run_probe(probe, workspace.path()).await;
                 assert!(
                     !seen.contains("held-bytes") && !seen.contains("READ"),
-                    "{exposure:?}: {seen}"
+                    "{exposure:?}: unexpected child read"
                 );
-                assert!(!seen.contains("WROTE"), "{exposure:?}: {seen}");
-                assert_eq!(std::fs::read(&file).unwrap(), b"held-bytes");
+                assert!(
+                    !seen.contains("WROTE"),
+                    "{exposure:?}: unexpected child write"
+                );
+                assert!(std::fs::read(&file).unwrap() == b"held-bytes");
             }
             Err(refused) => {
-                assert!(refused.contains("bare host tier"), "{refused}");
+                assert!(refused.contains("bare host tier"));
                 // Positive control: the refusal is not vacuous.
                 let seen = run_probe(probe, workspace.path()).await;
-                assert!(seen.contains("READ") && seen.contains("WROTE"), "{seen}");
+                assert!(seen.contains("READ") && seen.contains("WROTE"));
             }
         }
     }
@@ -542,16 +532,19 @@ async fn sealing_closes_the_environment_to_a_same_uid_child() {
     };
     let bare = !nix::unistd::geteuid().is_root();
     let before = run_probe(probe(), workspace.path()).await;
-    assert!(before.contains("RAN"), "{before}");
+    assert!(before.contains("RAN"));
     if bare {
         // Positive control: unsealed, a same-uid child reads it.
-        assert!(before.contains("ENVIRON"), "{before}");
+        assert!(before.contains("ENVIRON"));
     }
     let seal = nucleus::seal_runtime().unwrap();
     assert_eq!(seal.environment(), EnvironmentReach::ClosedToSameUid);
     let after = run_probe(probe(), workspace.path()).await;
-    assert!(after.contains("RAN"), "{after}");
-    assert!(!after.contains("ENVIRON"), "sealed, yet read: {after}");
+    assert!(after.contains("RAN"));
+    assert!(
+        !after.contains("ENVIRON"),
+        "child read the sealed environment"
+    );
     let item = Held {
         name: "PATH",
         exposure: Exposure::Secret,
@@ -596,10 +589,10 @@ async fn a_workload_child_inherits_no_descriptor_the_proxy_holds() {
     )
     .await;
     // Non-vacuity: the probe ran and listed at least its own stdout.
-    assert!(seen.contains("RAN") && seen.contains("pipe:"), "{seen}");
+    assert!(seen.contains("RAN") && seen.contains("pipe:"));
     assert!(
         !seen.contains(marker.path().to_str().unwrap()),
-        "the child inherited the proxy's descriptor:\n{seen}"
+        "the child inherited the proxy's descriptor"
     );
     // The sweep is the child's: this process's descriptor still works.
     assert!(held_fd.metadata().is_ok());

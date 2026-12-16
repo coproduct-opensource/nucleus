@@ -7,11 +7,15 @@ on:
       - "crates/portcullis-core/lean/**"
       - "crates/nucleus-ifc-kernel/src/**"
       - ".github/workflows/aeneas.yml"
+      - ".github/actions/setup-aeneas/action.yml"
+      - ".github/actions/hydrate-mathlib/action.yml"
   pull_request:
     paths:
       - "crates/portcullis-core/lean/**"
       - "crates/nucleus-ifc-kernel/src/**"
       - ".github/workflows/aeneas.yml"
+      - ".github/actions/setup-aeneas/action.yml"
+      - ".github/actions/hydrate-mathlib/action.yml"
   # Weekly canary to catch Mathlib/toolchain drift
   schedule:
     - cron: "0 8 * * 1"  # Every Monday at 8am UTC
@@ -41,7 +45,7 @@ env:
 jobs:
   aeneas-translate:
     name: Aeneas (Rust → Lean 4)
-    runs-on: ${{ vars.CI_BUILD_RUNNER || vars.CI_RUNNER || 'ubuntu-latest' }}
+    runs-on: ubuntu-24.04
     timeout-minutes: 30
 
     steps:
@@ -49,7 +53,7 @@ jobs:
 
       # --- Rust nightly for Charon MIR extraction ---
       - name: Install Rust nightly for Charon
-        uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # master
+        uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: ${{ env.CHARON_NIGHTLY }}
           components: rustc-dev,llvm-tools-preview,rust-src
@@ -70,62 +74,10 @@ jobs:
           key: charon-${{ env.CHARON_NIGHTLY }}-${{ env.AENEAS_RELEASE }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
-      # --- Cache the Aeneas pre-built binary tarball by release tag ---
-      # The tarball is ~100 MB. Without caching, every run re-downloads it.
-      # Cache-poisoning ignored: formal-proof build only, no published artifacts.
-      - name: Cache Aeneas binary
-        id: cache-aeneas-bin
-        if: ${{ runner.environment == 'github-hosted' }}
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v5 # zizmor: ignore[cache-poisoning]
+      - name: Install verified Aeneas and Charon
+        uses: ./.github/actions/setup-aeneas
         with:
-          path: /tmp/aeneas-bin
-          key: aeneas-bin-${{ runner.os }}-${{ runner.arch }}-${{ env.AENEAS_RELEASE }}
-
-      # --- Download pre-built Aeneas + Charon (no OCaml build required) ---
-      - name: Download Aeneas pre-built binaries
-        if: steps.cache-aeneas-bin.outputs.cache-hit != 'true' && runner.environment == 'github-hosted'
-        run: |
-          gh release download "$AENEAS_RELEASE" \
-            --repo AeneasVerif/aeneas \
-            --pattern "aeneas-linux-$(uname -m).tar.gz" \
-            --dir /tmp
-          mkdir -p /tmp/aeneas-bin
-          tar xzf /tmp/aeneas-linux-"$(uname -m)".tar.gz -C /tmp/aeneas-bin
-        env:
-          GH_TOKEN: ${{ github.token }}
-
-      - name: Add Aeneas to PATH
-        # Self-hosted: use the baked copy when the image has one, and otherwise
-        # install to the machine's persistent volume.
-        run: |
-          set -euo pipefail
-          if [ "${{ runner.environment }}" = "github-hosted" ]; then
-            echo "/tmp/aeneas-bin" >> "$GITHUB_PATH"
-          elif [ -x /opt/aeneas/aeneas ]; then
-            echo "/opt/aeneas" >> "$GITHUB_PATH"
-          else
-            # Not baked, and on the Fly pool it cannot be: Charon + Aeneas do not
-            # fit under Fly's 8 GB uncompressed rootfs cap, which is why the
-            # image that tried took the pool down (#2719, #2721). The machine's
-            # 40 GB volume has room, so this downloads once per MACHINE rather
-            # than once per job, and falls back to scratch where there is no
-            # volume so the lane never depends on one existing.
-            dir="${AENEAS_CACHE:-/data/cache/aeneas}/$AENEAS_RELEASE"
-            mkdir -p "$dir" 2>/dev/null || dir="${RUNNER_TEMP:-/tmp}/aeneas/$AENEAS_RELEASE"
-            mkdir -p "$dir"
-            if [ ! -x "$dir/aeneas" ]; then
-              tmp="$(mktemp -d)"
-              gh release download "$AENEAS_RELEASE" \
-                --repo AeneasVerif/aeneas \
-                --pattern "aeneas-linux-$(uname -m).tar.gz" \
-                --dir "$tmp"
-              tar xzf "$tmp/aeneas-linux-$(uname -m).tar.gz" -C "$dir"
-              rm -rf "$tmp"
-            fi
-            echo "$dir" >> "$GITHUB_PATH"
-          fi
-        env:
-          GH_TOKEN: ${{ github.token }}
+          release: ${{ env.AENEAS_RELEASE }}
 
       - name: Verify tools
         run: |
@@ -284,7 +236,9 @@ jobs:
           SEGMENT_DOWNLOAD_TIMEOUT_MINS: "5"
         with:
           path: |
-            crates/portcullis-core/lean/.lake
+            crates/portcullis-core/lean/.lake/*
+            !crates/portcullis-core/lean/.lake/packages
+            crates/portcullis-core/lean/.lake/packages/*
             !crates/portcullis-core/lean/.lake/packages/mathlib
           key: lake-v1-portcullis-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/portcullis-core/lean/lean-toolchain', 'crates/portcullis-core/lean/lake-manifest.json', 'crates/portcullis-core/lean/lakefile.lean') }}-${{ github.job }}-${{ hashFiles('crates/portcullis-core/lean/**/*.lean', '!crates/portcullis-core/lean/.lake/**') }}
           restore-keys: |
@@ -292,35 +246,66 @@ jobs:
             lake-v1-portcullis-core-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/portcullis-core/lean/lean-toolchain', 'crates/portcullis-core/lean/lake-manifest.json', 'crates/portcullis-core/lean/lakefile.lean') }}-
 
       # --- Verify proofs type-check ---
+      - name: Hydrate Mathlib artifacts
+        uses: ./.github/actions/hydrate-mathlib
+        with:
+          package: crates/portcullis-core/lean
       - name: Build Lean project with cached artifacts
-        uses: leanprover/lean-action@f061402b660e0c34644504b324e830f2991d4865 # v1
+        working-directory: crates/portcullis-core/lean
         env:
           LEAN_NUM_THREADS: "4"
-        with:
-          lake-package-directory: crates/portcullis-core/lean
-          auto-config: "false"
-          build: "true"
-          test: "false"
-          lint: "false"
-          use-mathlib-cache: "true"
-          use-github-cache: "false"
-          build-args: >-
-            PortcullisCoreBridge
-            ExposureProofs
-            DecidePureProofs
-            DeclassifyProofs
-            FlowProofs
-            FlowGraphProofs
-            CompartmentProofs
-            DelegationProofs
-            DerivationProofs
-            UnwindingNoninterference
-            UnwindingIFC
-            SessionCeilingProofs
+        run: |
+          lake build \
+            PortcullisCoreBridge \
+            ExposureProofs \
+            DecidePureProofs \
+            DeclassifyProofs \
+            FlowProofs \
+            FlowGraphProofs \
+            CompartmentProofs \
+            DelegationProofs \
+            DerivationProofs \
+            UnwindingNoninterference \
+            UnwindingIFC \
+            SessionCeilingProofs \
             ReceiptChainProofs
 
-      # Only reached when the build above succeeded, so a failed build never
-      # becomes the next run's starting point.
+      - name: Reject sorry (proof holes)
+        working-directory: crates/portcullis-core/lean
+        shell: bash
+        run: |
+          proofs=(
+            PortcullisCoreBridge.lean
+            ExposureProofs.lean
+            DecidePureProofs.lean
+            DeclassifyProofs.lean
+            FlowProofs.lean
+            FlowGraphProofs.lean
+            CompartmentProofs.lean
+            DelegationProofs.lean
+            DerivationProofs.lean
+            UnwindingNoninterference.lean
+            UnwindingIFC.lean
+            SessionCeilingProofs.lean
+            ReceiptChainProofs.lean
+            generated/PortcullisCore/FunsExternal.lean
+            generated/PortcullisCore/CoreFuns.lean
+          )
+          for proof in "${proofs[@]}"; do
+            if [[ ! -f "$proof" || ! -s "$proof" ]]; then
+              echo "::error::missing or empty Lean proof input: $proof"
+              exit 1
+            fi
+          done
+          status=0
+          grep -n 'sorry' "${proofs[@]}" || status=$?
+          case "$status" in
+            0) echo "::error::Lean proofs contain 'sorry'"; exit 1 ;;
+            1) echo "No sorry found in the declared proof inputs." ;;
+            *) echo "::error::the Lean proof scan failed"; exit 1 ;;
+          esac
+
+      # Publish only after the proof build and proof-hole check pass.
       - name: Save Lake build output
         if: ${{ github.ref == 'refs/heads/main' && steps.lake-cache.outputs.cache-hit != 'true' }}
         continue-on-error: true
@@ -328,15 +313,8 @@ jobs:
         uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: |
-            crates/portcullis-core/lean/.lake
+            crates/portcullis-core/lean/.lake/*
+            !crates/portcullis-core/lean/.lake/packages
+            crates/portcullis-core/lean/.lake/packages/*
             !crates/portcullis-core/lean/.lake/packages/mathlib
           key: ${{ steps.lake-cache.outputs.cache-primary-key }}
-
-      - name: Reject sorry (proof holes)
-        working-directory: crates/portcullis-core/lean
-        run: |
-          if grep -rn 'sorry' PortcullisCoreBridge.lean ExposureProofs.lean DecidePureProofs.lean DeclassifyProofs.lean FlowProofs.lean FlowGraphProofs.lean CompartmentProofs.lean DelegationProofs.lean DerivationProofs.lean UnwindingNoninterference.lean UnwindingIFC.lean SessionCeilingProofs.lean ReceiptChainProofs.lean generated/PortcullisCore/FunsExternal.lean generated/PortcullisCore/CoreFuns.lean; then
-            echo "ERROR: Lean proofs contain 'sorry' — proof has holes."
-            exit 1
-          fi
-          echo "✓ No sorry found — all proofs complete"

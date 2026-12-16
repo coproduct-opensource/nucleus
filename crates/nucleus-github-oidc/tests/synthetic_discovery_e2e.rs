@@ -138,7 +138,7 @@ async fn spawn_synthetic_oidc_issuer() -> String {
 /// using `DiscoveryKeyResolver` MUST install a crypto provider exactly once
 /// before constructing a reqwest client. Tests share one install.
 fn install_crypto_provider() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
 }
 
 #[tokio::test]

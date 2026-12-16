@@ -148,6 +148,9 @@ impl Files {
     }
 }
 
+/// Sample of the first post-authentication host policy refusal on an admitted eval cell.
+pub const EVAL_CELL_HOST_DECISIONS: &str = "eval-cell-host-decisions.jsonl";
+
 /// The coverage pod's call log, by its bundle name.
 pub const COVERAGE_CALLS_FILE: &str = "coverage-calls.json";
 

@@ -80,7 +80,7 @@ jobs:
             echo "relevant=false" >> "$GITHUB_OUTPUT"
             echo "nothing in this merge group touches the probe's inputs; skipping (the PR that touched them ran it)"
           fi
-      - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f # master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         if: steps.scope.outputs.relevant == 'true'
         with:
           toolchain: stable

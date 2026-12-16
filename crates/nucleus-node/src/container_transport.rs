@@ -137,6 +137,22 @@ fn remedy() -> &'static str {
      older images spoke is deleted (#2446)"
 }
 
+pub(crate) async fn inspect_version(
+    docker: &bollard::Docker,
+    image: &str,
+) -> Result<Option<String>, bollard::errors::Error> {
+    let details = docker
+        .inspect_image(
+            image,
+            None::<bollard::query_parameters::InspectImageOptions>,
+        )
+        .await?;
+    Ok(details
+        .config
+        .and_then(|config| config.labels)
+        .and_then(|labels| image_version(Some(&labels)).map(str::to_owned)))
+}
+
 /// The release an image's labels name, if any.
 pub(crate) fn image_version(labels: Option<&HashMap<String, String>>) -> Option<&str> {
     labels?.get(IMAGE_VERSION_LABEL).map(String::as_str)

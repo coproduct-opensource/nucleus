@@ -67,42 +67,9 @@ pub fn pools_json(manager_toml: &str) -> Result<String> {
     bail!("{MANAGER_TOML}: no POOLS assignment")
 }
 
-/// How a `runs-on:` variable is expected to resolve.
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum RunnerVar {
-    /// It must name a label some pool in `POOLS` declares.
-    Pool,
-    /// It names a runner provisioned outside the Fly manager, with the reason.
-    Outside(&'static str),
-}
-
-/// Every `vars.*` a `runs-on:` in this repository may use.
-///
-/// The VALUES live in GitHub's repository variables, which a checkout cannot read — so this is not
-/// "the variable is set to the right label", which needs the API. It is the question a checkout
-/// CAN answer and that nothing asked: **is this a runner anybody decided on?** A workflow routing
-/// jobs at `vars.CI_HEAVY_RUNNER` is syntactically perfect, passes actionlint, and queues forever
-/// against a pool nobody deployed; GitHub reports a job waiting for a runner exactly the way it
-/// reports a busy pool, which is why it reads as capacity and gets waited on rather than fixed.
-const RUNNER_VARS: &[(&str, RunnerVar)] = &[
-    ("CI_BUILD_RUNNER", RunnerVar::Pool),
-    ("CI_RUNNER", RunnerVar::Pool),
-    (
-        "CI_MACOS_RUNNER",
-        RunnerVar::Outside("Apple hardware; no Fly pool can host it"),
-    ),
-    (
-        "ARM64_METAL_RUNNER",
-        RunnerVar::Outside("bare-metal arm64 with KVM and vsock, provisioned per-fork"),
-    ),
-];
-
-/// Self-hosted labels a `runs-on:` may name as a LITERAL without a pool declaring them. Listed
-/// rather than omitted, each with the reason, and shrink-only.
-const OUTSIDE_LABELS: &[(&str, &str)] = &[(
-    "nucleus-k3s",
-    "runner-smoke.yml's default target: a k3s runner the smoke test provisions for itself",
-)];
+/// No CI jobs currently route through repository variables. Any new route
+/// needs an explicit entry with its hardware requirement.
+const RUNNER_VARS: &[(&str, &str)] = &[];
 
 /// GitHub-hosted label families. A `runs-on:` naming one of these needs no pool.
 const HOSTED_PREFIXES: &[&str] = &["ubuntu-", "macos-", "windows-", "self-hosted"];
@@ -119,8 +86,7 @@ struct Site {
 /// the job that owns it.
 ///
 /// The `if:` matters and collecting it is the point: an expression that can evaluate to the empty
-/// string is only safe when something refuses the empty case, and in this repository exactly one
-/// site relies on that.
+/// string needs a guard that refuses the empty case.
 fn runs_on_sites(root: &Path) -> Result<Vec<Site>> {
     let mut out = Vec::new();
     let dir = root.join(".github/workflows");
@@ -295,31 +261,17 @@ fn routing(root: &Path, pools: &[ci_fly_runner::PoolSpec]) -> Result<()> {
         }
 
         for v in &vars {
-            let Some((_, kind)) = RUNNER_VARS.iter().find(|(n, _)| n == v) else {
+            if !RUNNER_VARS.iter().any(|(name, _)| name == v) {
                 println!(
-                    "  FAIL  {}:{} routes at `vars.{v}`, which is not a runner variable this \
-                     repository has decided on. Add it to RUNNER_VARS as a pool label or as a \
-                     runner provisioned elsewhere, with the reason — a variable nobody declared \
-                     is a pool nobody deployed, and the job waits for it the same way it waits \
-                     for a busy one.",
+                    "  FAIL  {}:{} routes at undeclared runner variable `vars.{v}`",
                     s.file, s.line
                 );
-                failures += 1;
-                continue;
-            };
-            if let RunnerVar::Outside(_) = kind {
-                continue;
-            }
-            // `Pool`: nothing here can read the variable's value, and saying so is better than
-            // implying it was checked. What IS decided is that a pool exists to be named.
-            if pools.is_empty() {
-                println!("  FAIL  vars.{v} must name a pool, and POOLS declares none");
                 failures += 1;
             }
         }
 
         for l in &lits {
-            if is_hosted(l) || OUTSIDE_LABELS.iter().any(|(n, _)| n == l) {
+            if is_hosted(l) {
                 continue;
             }
             if pools.iter().any(|p| p.label == *l) {
@@ -327,7 +279,7 @@ fn routing(root: &Path, pools: &[ci_fly_runner::PoolSpec]) -> Result<()> {
             }
             println!(
                 "  FAIL  {}:{} can route to the literal label {l:?}, which is not a GitHub-hosted \
-                 family, not a label {MANAGER_TOML} declares, and not a listed exception.",
+                 family or a label {MANAGER_TOML} declares.",
                 s.file, s.line
             );
             failures += 1;
@@ -340,14 +292,10 @@ fn routing(root: &Path, pools: &[ci_fly_runner::PoolSpec]) -> Result<()> {
         );
     }
     println!(
-        "ok: {} `runs-on:` site(s), all routable — {} pool variable(s), {} guarded against an unset variable, {} listed exception(s)",
+        "ok: {} `runs-on:` site(s), all routable — {} hardware variable(s), {} guarded against an unset variable",
         sites.len(),
-        RUNNER_VARS
-            .iter()
-            .filter(|(_, k)| *k == RunnerVar::Pool)
-            .count(),
-        guarded,
-        OUTSIDE_LABELS.len()
+        RUNNER_VARS.len(),
+        guarded
     );
     Ok(())
 }
@@ -613,8 +561,8 @@ fn readme_site_counts(root: &Path, joined: &str) -> Result<()> {
 
     let mut wrong = Vec::new();
     for (claim, actual, what) in [
-        ("`runs-on` sites)", build, "build"),
-        (" sites), opt-in", gate, "gate"),
+        (" build `runs-on` sites)", build, "build"),
+        (" gate `runs-on` sites)", gate, "gate"),
     ] {
         // The number immediately before the claim phrase, e.g. "(27 `runs-on` sites)".
         let Some(before) = joined
@@ -692,13 +640,6 @@ mod tests {
             sites.len(),
             super::MIN_SITES
         );
-        // The block-scalar site must come through as one expression, not as the bare `>-`.
-        assert!(
-            sites
-                .iter()
-                .any(|s| s.expr.contains("needs.scope.outputs.relevant")),
-            "the `runs-on: >-` block scalar was not joined"
-        );
         // And a bare literal must survive as itself, or the 79 bare sites go unchecked.
         assert!(
             sites.iter().any(|s| s.expr == "ubuntu-latest"),
@@ -706,10 +647,22 @@ mod tests {
         );
     }
 
-    /// Exactly one site in this repository routes at a variable with no literal fallback, and it
-    /// is safe only because an `if:` refuses the unset case. If that pairing is ever broken the
-    /// gate must be the thing that notices, so this pins that the guard is FOUND, not just that
-    /// the gate passes.
+    #[test]
+    fn folded_runner_expression_ends_at_the_next_job_key() {
+        let root = tempfile::tempdir().unwrap();
+        let workflows = root.path().join(".github/workflows");
+        std::fs::create_dir_all(&workflows).unwrap();
+        std::fs::write(
+            workflows.join("probe.yml"),
+            "jobs:\n  probe:\n    runs-on: >-\n      ${{ vars.CI_RUNNER\n      || 'ubuntu-latest' }}\n    timeout-minutes: 5\n",
+        )
+        .unwrap();
+        let sites = super::runs_on_sites(root.path()).unwrap();
+        assert_eq!(sites.len(), 1);
+        assert_eq!(sites[0].expr, "${{ vars.CI_RUNNER || 'ubuntu-latest' }}");
+    }
+
+    /// Each route with no literal fallback needs a guard for its own variable.
     #[test]
     fn the_unfallbacked_site_is_guarded_by_its_own_variable() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");

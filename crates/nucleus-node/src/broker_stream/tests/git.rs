@@ -8,6 +8,7 @@ use nucleus_cred_protocol::EgressMethod;
 
 mod declassify;
 mod human_paced;
+mod push_refs;
 
 /// What the fake remote saw of one request.
 #[derive(Debug, Clone)]
@@ -125,8 +126,8 @@ fn declared(base: &str, policy: PermissionLattice) -> Pod {
 
 /// A stream open for `method path?query`, labelled by the shared classifier
 /// exactly as the guest's tool-proxy labels it.
-fn git_open(method: EgressMethod, path: &str, query: Option<&str>, nonce: &str) -> StreamRequest {
-    let mut req = open("git-remote", nonce);
+fn git_open(method: EgressMethod, path: &str, query: Option<&str>) -> StreamRequest {
+    let mut req = open("git-remote");
     req.method = method;
     req.path = path.into();
     req.query = query.map(str::to_string);
@@ -143,14 +144,9 @@ fn git_open(method: EgressMethod, path: &str, query: Option<&str>, nonce: &str) 
     req
 }
 
-fn advertise(service: &str, nonce: &str) -> StreamRequest {
+fn advertise(service: &str) -> StreamRequest {
     let query = format!("service={service}");
-    git_open(
-        EgressMethod::Get,
-        "org/repo.git/info/refs",
-        Some(&query),
-        nonce,
-    )
+    git_open(EgressMethod::Get, "org/repo.git/info/refs", Some(&query))
 }
 
 fn operator() -> crate::host_decide::effects::Operator {
@@ -198,7 +194,7 @@ fn without_push() -> PermissionLattice {
 async fn a_ref_advertisement_is_a_get_with_its_query_and_the_hosts_credential() {
     let (base, hits) = remote().await;
     let pod = declared(&base, PermissionLattice::permissive());
-    let mut req = advertise("git-upload-pack", "advertise");
+    let mut req = advertise("git-upload-pack");
     req.headers = BTreeMap::from([
         ("git-protocol".into(), "version=2".into()),
         ("accept".into(), "*/*".into()),
@@ -264,12 +260,7 @@ async fn a_ref_advertisement_is_a_get_with_its_query_and_the_hosts_credential() 
 async fn a_push_is_refused_by_the_pdp_under_a_profile_without_push() {
     let (base, hits) = remote().await;
     let pod = declared(&base, without_push());
-    let mut send = git_open(
-        EgressMethod::Post,
-        "org/repo.git/git-receive-pack",
-        None,
-        "push",
-    );
+    let mut send = git_open(EgressMethod::Post, "org/repo.git/git-receive-pack", None);
     send.content_type = "application/x-git-receive-pack-request".into();
     let pack = drive(&pod, &send, b"0000PACK").await;
     assert!(!pack.head.granted, "a push was performed: {:?}", pack.head);
@@ -281,8 +272,8 @@ async fn a_push_is_refused_by_the_pdp_under_a_profile_without_push() {
 
     // The control: a fetch is a read, and this profile reads; so is the
     // push's advertisement, which carries nothing up and answers the refs.
-    for (service, nonce) in [("git-upload-pack", "fetch"), ("git-receive-pack", "adv")] {
-        let read = drive(&pod, &advertise(service, nonce), b"").await;
+    for service in ["git-upload-pack", "git-receive-pack"] {
+        let read = drive(&pod, &advertise(service), b"").await;
         assert!(read.head.granted, "{service}: {:?}", read.head);
     }
     assert_eq!(hits.lock().unwrap().len(), 2);
@@ -292,7 +283,7 @@ async fn a_push_is_refused_by_the_pdp_under_a_profile_without_push() {
     let pod = declared(&base, PermissionLattice::permissive());
     // A push is an exfiltration vector, so the host kernel still asks the
     // operator: the refusal is now an approval request, not "not permitted".
-    send.nonce = "push-allowed".into();
+    send.nonce = fresh_nonce();
     let asked = drive(&pod, &send, b"0000PACK").await;
     assert!(
         asked.head.reason.starts_with("host approval required:"),
@@ -300,7 +291,7 @@ async fn a_push_is_refused_by_the_pdp_under_a_profile_without_push() {
         asked.head
     );
     grant_pending(&pod);
-    send.nonce = "push-approved".into();
+    send.nonce = fresh_nonce();
     let pushed = drive(&pod, &send, b"0000PACK").await;
     assert!(pushed.head.granted, "{:?}", pushed.head);
     assert_eq!(pushed.body, RESULT);
@@ -309,13 +300,8 @@ async fn a_push_is_refused_by_the_pdp_under_a_profile_without_push() {
 }
 
 /// The pack of a push: the request that carries the session's data up.
-fn receive_pack(nonce: &str) -> StreamRequest {
-    let mut send = git_open(
-        EgressMethod::Post,
-        "org/repo.git/git-receive-pack",
-        None,
-        nonce,
-    );
+fn receive_pack() -> StreamRequest {
+    let mut send = git_open(EgressMethod::Post, "org/repo.git/git-receive-pack", None);
     send.content_type = "application/x-git-receive-pack-request".into();
     send
 }
@@ -325,7 +311,7 @@ fn receive_pack(nonce: &str) -> StreamRequest {
 async fn the_safe_pr_fixer_profile_cannot_push() {
     let (base, hits) = remote().await;
     let pod = declared(&base, PermissionLattice::safe_pr_fixer());
-    let heard = drive(&pod, &receive_pack("fixer"), b"0000PACK").await;
+    let heard = drive(&pod, &receive_pack(), b"0000PACK").await;
     assert!(!heard.head.granted, "{:?}", heard.head);
     assert!(hits.lock().unwrap().is_empty());
 }
@@ -339,17 +325,11 @@ async fn a_push_labelled_as_a_fetch_is_refused() {
     let (base, hits) = remote().await;
     let pod = declared(&base, PermissionLattice::permissive());
     for mut req in [
-        git_open(
-            EgressMethod::Post,
-            "org/repo.git/git%2Dreceive-pack",
-            None,
-            "label-send",
-        ),
+        git_open(EgressMethod::Post, "org/repo.git/git%2Dreceive-pack", None),
         git_open(
             EgressMethod::Post,
             "org/repo.git/info/refs",
             Some("service=git-receive-pack"),
-            "label-query",
         ),
     ] {
         assert_eq!(req.operation, "GitPush");
@@ -367,20 +347,12 @@ async fn a_push_labelled_as_a_fetch_is_refused() {
 async fn a_credential_looking_query_is_refused_before_upstream_io() {
     let (base, hits) = remote().await;
     let pod = declared(&base, PermissionLattice::permissive());
-    for (n, query) in [
+    for query in [
         "service=git-upload-pack&access_token=abc",
         "token=abc",
         "service=git-upload-pack&private-token=abc",
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let req = git_open(
-            EgressMethod::Get,
-            "org/repo.git/info/refs",
-            Some(query),
-            &format!("cred-{n}"),
-        );
+    ] {
+        let req = git_open(EgressMethod::Get, "org/repo.git/info/refs", Some(query));
         let heard = drive(&pod, &req, b"").await;
         assert!(!heard.head.granted, "{query}: {:?}", heard.head);
     }
@@ -388,12 +360,11 @@ async fn a_credential_looking_query_is_refused_before_upstream_io() {
         EgressMethod::Get,
         "org/repo.git/info/refs?access_token=abc",
         None,
-        "smuggled",
     );
     assert!(!drive(&pod, &smuggled, b"").await.head.granted);
     assert!(hits.lock().unwrap().is_empty());
     assert!(
-        drive(&pod, &advertise("git-upload-pack", "clean"), b"")
+        drive(&pod, &advertise("git-upload-pack"), b"")
             .await
             .head
             .granted
@@ -411,7 +382,7 @@ async fn a_get_with_a_body_is_refused() {
         ("git-upload-pack", &b"x"[..]),
         ("git-receive-pack", &b"0000PACK"[..]),
     ] {
-        let heard = drive(&pod, &advertise(service, service), body).await;
+        let heard = drive(&pod, &advertise(service), body).await;
         assert!(!heard.head.granted);
         assert_eq!(heard.head.reason, "a GET carries no request body");
     }
@@ -435,7 +406,7 @@ async fn an_approval_for_a_get_cannot_be_spent_as_a_post_or_another_query() {
     );
     let pod = declared(&base, gated);
     let approved = || {
-        let mut req = advertise("git-upload-pack", "ask");
+        let mut req = advertise("git-upload-pack");
         req.headers = BTreeMap::from([("git-protocol".into(), "version=2".into())]);
         req
     };
@@ -451,13 +422,13 @@ async fn an_approval_for_a_get_cannot_be_spent_as_a_post_or_another_query() {
     );
     assert_eq!(review.request.request_headers["git-protocol"], "version=2");
     let mut as_post = approved();
-    as_post.nonce = "as-post".into();
+    as_post.nonce = fresh_nonce();
     as_post.method = EgressMethod::Post;
     let mut other_query = approved();
-    other_query.nonce = "other-query".into();
+    other_query.nonce = fresh_nonce();
     other_query.query = Some("service=git-upload-pack&page=2".into());
     let mut other_header = approved();
-    other_header.nonce = "other-header".into();
+    other_header.nonce = fresh_nonce();
     other_header.headers = BTreeMap::from([("git-protocol".into(), "version=1".into())]);
     for changed in [&as_post, &other_query, &other_header] {
         let heard = drive(&pod, changed, b"").await;
@@ -465,7 +436,7 @@ async fn an_approval_for_a_get_cannot_be_spent_as_a_post_or_another_query() {
     }
     assert!(hits.lock().unwrap().is_empty());
     let mut original = approved();
-    original.nonce = "approved".into();
+    original.nonce = fresh_nonce();
     let granted = drive(&pod, &original, b"").await;
     assert!(granted.head.granted, "{:?}", granted.head);
     assert_eq!(hits.lock().unwrap()[0].method, "GET");
@@ -494,7 +465,7 @@ async fn a_2_3_guest_open_without_a_method_is_refused_not_read_as_a_post() {
         refusal_for(&pod, &released_2_3.to_string()).await,
         "malformed request"
     );
-    let mut unknown = serde_json::to_value(advertise("git-upload-pack", "unknown")).unwrap();
+    let mut unknown = serde_json::to_value(advertise("git-upload-pack")).unwrap();
     unknown["method"] = "PUT".into();
     assert_eq!(
         refusal_for(&pod, &unknown.to_string()).await,
@@ -506,7 +477,10 @@ async fn a_2_3_guest_open_without_a_method_is_refused_not_read_as_a_post() {
 /// Send `payload` as a signed open frame with an empty body, and return the
 /// refusal the host answers with.
 async fn refusal_for(pod: &Pod, payload: &str) -> String {
-    let line = format!("{}\n", nucleus_cred_protocol::frame::sign(KEY, payload));
+    let line = format!(
+        "{}\n",
+        nucleus_cred_protocol::frame::sign(&pod.broker_key, payload)
+    );
     let (client, server) = tokio::io::duplex(64 * 1024);
     let serving = pod.serving();
     let serve = serve_connection_with_timeout(server, &serving, Duration::from_secs(10));
@@ -607,7 +581,7 @@ async fn drive_approved(pod: &Pod, req: &StreamRequest, body: &[u8]) -> Heard {
     }
     grant_pending(pod);
     let mut again = req.clone();
-    again.nonce = format!("{}-approved", req.nonce);
+    again.nonce = fresh_nonce();
     drive(pod, &again, body).await
 }
 
@@ -618,28 +592,18 @@ async fn drive_approved(pod: &Pod, req: &StreamRequest, body: &[u8]) -> Heard {
 /// (`flow_refused`), which is a separate property from the one under test.
 /// Returns what the guest heard of each request, and every pod's record.
 async fn ls_remote_and_push(base: &str, tokens: &str, encoding: &str) -> (Vec<Heard>, String) {
-    let mut upload = git_open(
-        EgressMethod::Post,
-        "org/repo.git/git-upload-pack",
-        None,
-        "upload",
-    );
+    let mut upload = git_open(EgressMethod::Post, "org/repo.git/git-upload-pack", None);
     upload.headers = BTreeMap::from([("git-protocol".into(), "version=2".into())]);
-    let mut receive = git_open(
-        EgressMethod::Post,
-        "org/repo.git/git-receive-pack",
-        None,
-        "receive",
-    );
+    let mut receive = git_open(EgressMethod::Post, "org/repo.git/git-receive-pack", None);
     receive.content_type = "application/x-git-receive-pack-request".into();
     let mut heard = Vec::new();
     let mut audit = String::new();
     for pods in [
         vec![
-            (advertise("git-upload-pack", "ls-adv"), &b""[..]),
+            (advertise("git-upload-pack"), &b""[..]),
             (upload, &b"0014command=ls-refs\n0000"[..]),
         ],
-        vec![(advertise("git-receive-pack", "push-adv"), &b""[..])],
+        vec![(advertise("git-receive-pack"), &b""[..])],
         vec![(receive, &b"0000PACK"[..])],
     ] {
         let pod = federated(base, tokens, encoding);
@@ -677,7 +641,10 @@ async fn a_basic_only_remote_accepts_the_minted_token_for_ls_remote_and_push() {
         assert!(h.head.granted, "request {n}: {:?}", h.head);
         assert_eq!(h.head.status, 200, "request {n}: {:?}", h.head);
         for secret in ["minted-token-1", BASIC_MINTED, "dG9rZW4tdXNlcjpt"] {
-            assert!(!h.raw.contains(secret), "{secret:?} reached the guest");
+            assert!(
+                !h.raw.contains(secret),
+                "a sensitive value reached the guest"
+            );
         }
     }
     assert_eq!(heard[1].body, RESULT);
@@ -707,7 +674,10 @@ async fn a_basic_only_remote_accepts_the_minted_token_for_ls_remote_and_push() {
         "no call was recorded: {audit}"
     );
     for secret in ["minted-token-1", BASIC_MINTED, "token-user"] {
-        assert!(!audit.contains(secret), "{secret:?} reached the record");
+        assert!(
+            !audit.contains(secret),
+            "a sensitive value reached the record"
+        );
     }
 
     // A-19: raw, prefixed the only way the registry could express it before.

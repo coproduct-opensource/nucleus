@@ -226,7 +226,7 @@ fn init_logging(verbose: bool) {
 #[tokio::main]
 async fn main() -> Result<()> {
     // Install rustls crypto provider before any TLS connections (via ureq).
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
 
     let cli = Cli::parse();
     // A credential helper's reader merges stderr into the stdout it parses,

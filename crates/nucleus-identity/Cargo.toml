@@ -12,6 +12,8 @@ keywords = ["spiffe", "identity", "mtls", "security", "workload"]
 categories = ["cryptography", "network-programming"]
 
 [features]
+experimental-composite-svid = ["dep:ml-dsa", "dep:ml-kem", "dep:zeroize", "dep:p521", "dep:yasna"]
+experimental-durable-svid = ["experimental-composite-svid", "dep:redb"]
 default = []
 # Enable SPIRE integration for production deployments
 spire = ["dep:spiffe", "dep:futures-util"]
@@ -29,7 +31,15 @@ test-helpers = []
 # Enable HTTP-based did:web resolution (requires network)
 resolver = ["dep:reqwest"]
 
+[target.'cfg(unix)'.dependencies]
+redb = { workspace = true, optional = true }
+
 [dependencies]
+ml-dsa = { version = "=0.1.2", optional = true, features = ["zeroize"] }
+ml-kem = { version = "=0.3.4", optional = true, features = ["zeroize", "getrandom"] }
+zeroize = { version = "1.9", optional = true }
+yasna = { version = "0.6", features = ["time"], optional = true }
+p521 = { version = "=0.14.1", optional = true, features = ["getrandom"] }
 nucleus-proto = { path = "../nucleus-proto" }
 tonic = { workspace = true }
 tokio-stream = { version = "0.1", features = ["net"] }
@@ -39,6 +49,7 @@ tokio-stream = { version = "0.1", features = ["net"] }
 # restart. Without it, `SelfSignedCa` can only sign with the `CertificateParams`
 # it built in-memory at construction, which is why the root was ephemeral.
 rcgen = { version = "0.14", features = ["x509-parser"] }
+nucleus-tls-provider = { path = "../nucleus-tls-provider" }
 rustls = { workspace = true }
 x509-parser = { workspace = true }
 ring = "0.17"
@@ -88,7 +99,7 @@ tracing = { workspace = true }
 reqwest = { workspace = true, features = ["rustls-no-provider", "json"], optional = true }
 
 # SPIRE integration (optional)
-spiffe = { version = "0.18", optional = true, features = ["workload-api-x509"] }
+spiffe = { version = "0.19", optional = true, features = ["workload-api-x509"] }
 futures-util = { version = "0.3", optional = true }
 
 [dev-dependencies]
@@ -106,3 +117,11 @@ rand = "0.10"
 
 [lints]
 workspace = true
+
+[[example]]
+name = "check_composite_components"
+required-features = ["experimental-composite-svid"]
+
+[[example]]
+name = "benchmark_composite_rotation"
+required-features = ["experimental-composite-svid"]

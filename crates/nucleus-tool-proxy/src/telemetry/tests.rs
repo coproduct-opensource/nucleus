@@ -5,7 +5,7 @@ fn http_runtime_child() {
         return;
     }
     // Match main's crypto initialization before telemetry startup.
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
     tokio::runtime::Runtime::new().unwrap().block_on(async {
         let guard = super::init_memory_metrics().unwrap().unwrap();
         guard.0.force_flush().unwrap();

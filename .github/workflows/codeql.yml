@@ -5,16 +5,14 @@ on:
     branches: [main]
   pull_request:
   merge_group:
+  workflow_dispatch:
   schedule:
-    # Nightly. `Analyze (rust)` runs on this trigger only — see the job comment.
+    # Refresh findings against the latest queries even when main is quiet.
     - cron: "30 4 * * *"
 
 concurrency:
-  # Supersede a PR's older in-flight runs; NEVER cancel anything else.
-  # cancel-in-progress is scoped to pull_request on purpose: cancelling a
-  # merge_group run would abort a queue entry mid-flight, and cancelling a
-  # push to main would drop the signal for a commit that already landed.
-  group: ${{ github.workflow }}-${{ github.head_ref || github.ref }}
+  # Each landed revision gets its own scan. Supersede older revisions of one PR.
+  group: ${{ github.workflow }}-${{ github.event_name }}-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
@@ -31,32 +29,29 @@ jobs:
       security-events: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: github/codeql-action/init@24c54180a607b1449ed407dd24f251e4e9147c8d # v4
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: actions
-      - uses: github/codeql-action/analyze@24c54180a607b1449ed407dd24f251e4e9147c8d # v4
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
 
   # The runtime itself. Build-free extraction (no cargo build), so it costs extraction time
   # only; it is what makes CodeQL a SAST tool for this repo rather than a linter for its CI
   # (Scorecard SAST). Not a required context.
   #
-  # NIGHTLY ONLY, and that is load-bearing. The merge queue ruleset uses grouping_strategy
-  # ALLGREEN, which waits for *every* check on the merge group -- not only the required ones.
-  # At ~30 min this job was therefore the merge cadence: the slowest required check is Code
-  # Coverage at ~7.4 min, but observed inter-merge gaps sat at ~30 min, matching this job.
-  # Advisory findings do not justify gating every merge on them, so it runs on the schedule
-  # instead, off the queue path entirely.
+  # Scan landed revisions and refresh nightly. Maintainers can also dispatch a
+  # branch scan to confirm a repair before merging. Keep Rust analysis off the
+  # merge queue critical path.
   analyze-rust:
     name: Analyze (rust)
-    if: github.event_name == 'schedule'
+    if: github.event_name == 'push' || github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 90
     permissions:
       security-events: write
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: github/codeql-action/init@24c54180a607b1449ed407dd24f251e4e9147c8d # v4
+      - uses: github/codeql-action/init@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5
         with:
           languages: rust
           build-mode: none
-      - uses: github/codeql-action/analyze@24c54180a607b1449ed407dd24f251e4e9147c8d # v4
+      - uses: github/codeql-action/analyze@915412ff23e8b7659517e607487dbeae018f2934 # v4.39.5

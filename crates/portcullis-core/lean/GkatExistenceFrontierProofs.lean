@@ -3,11 +3,9 @@ import GkatSyntaxProofs
 /-!
 # Where the LeftDistrib obstruction bites: n=2 existence WITHOUT left-distribution
 
-`GkatFrontierProofs.two_cycle_solvable_of_left_distrib` showed the existence half of
-the n=2 (mutual-recursion) case of GKAT completeness reduces to `LeftDistrib`
-`p·(a +_c b) ≡ p·a +_c p·b`, and `GkatGuardedStringProofs.left_distrib_not_gkat_theorem`
-showed `LeftDistrib` is not a GKAT theorem — so the textbook Gaussian-elimination
-route to solving the two-state system is genuinely blocked.
+The conditional construction below uses left distribution to solve a cycle.
+`GkatGS.left_distrib_not_gkat_theorem` refutes the unrestricted law. That rules
+out using it as a general rewrite. Other constructions may still work.
 
 But that route uses `LeftDistrib` to expand `e₀·(e₁·g₀ +_{b₁} f₁)` — pushing the
 prefix `e₀` past the *inner branch* `+_{b₁}`. That branch only exists if **state 1
@@ -28,6 +26,57 @@ moment either state is deterministic, existence holds constructively without
 delimits it. The two theorems depend on **no axioms at all** — they are pure
 derivations inside the GKAT equational system (congruence + S1 + W3), `sorryAx`-free.
 -/
+
+namespace GkatFrontier
+
+open GkatSyntax
+
+variable {A T : Type}
+
+/-- The law used by the historical elimination argument (proof-gkat-frontier). -/
+def LeftDistrib (A T : Type) : Prop :=
+  ∀ (p : A) (c : BExp T) (a b : Exp A T),
+    Equiv (.seq (.act p) (.ite c a b)) (.ite c (.seq (.act p) a) (.seq (.act p) b))
+
+def TwoCycleSolvable (p q : A) (b c : BExp T) (f1 f2 : Exp A T) : Prop :=
+  ∃ g1 g2 : Exp A T,
+    Equiv g1 (.ite b (.seq (.act p) g2) f1) ∧
+    Equiv g2 (.ite c (.seq (.act q) g1) f2)
+
+/-- Elimination only needs the rewrite at the inner branch of this system.
+    The hypothesis is sufficient. This argument establishes no converse. -/
+theorem two_cycle_of_inner_branch (p q : A) (b c : BExp T) (f1 f2 : Exp A T)
+    (dist : ∀ x : Exp A T, Equiv (.seq (.act p) (.ite c (.seq (.act q) x) f2))
+      (.ite c (.seq (.act p) (.seq (.act q) x)) (.seq (.act p) f2))) :
+    TwoCycleSolvable p q b c f1 f2 := by
+  let pq : Exp A T := .seq (.act p) (.act q)
+  let rest : Exp A T := .ite b (.seq (.act p) f2) f1
+  let g1 : Exp A T := .seq (.wh (.and c b) pq) rest
+  refine ⟨g1, .ite c (.seq (.act q) g1) f2, ?_, Equiv.refl _⟩
+  have inner := Equiv.trans (dist g1)
+    (Equiv.ite_c (Equiv.s1 (.act p) (.act q) g1).symm (Equiv.refl _))
+  exact Equiv.trans (salomaa_solution_exists (.and c b) pq rest)
+    (Equiv.trans (Equiv.ite_c inner (Equiv.refl f1))
+      (Equiv.u3 c b (.seq pq g1) (.seq (.act p) f2) f1)).symm
+
+theorem two_cycle_solvable_of_left_distrib (hld : LeftDistrib A T)
+    (p q : A) (b c : BExp T) (f1 f2 : Exp A T) :
+    TwoCycleSolvable p q b c f1 f2 :=
+  two_cycle_of_inner_branch p q b c f1 f2 fun x => hld p c (.seq (.act q) x) f2
+
+def SequentialTwoStateSolvable (p q : A) (b c : BExp T) (f : Exp A T) : Prop :=
+  ∃ g1 g2 : Exp A T,
+    Equiv g1 (.ite b (.seq (.act p) g1) g2) ∧
+    Equiv g2 (.ite c (.seq (.act q) g2) f)
+
+/-- Solve the second loop first, then use its solution as the first loop's exit. -/
+theorem sequential_two_state_solvable (p q : A) (b c : BExp T) (f : Exp A T) :
+    SequentialTwoStateSolvable p q b c f := by
+  let g2 : Exp A T := .seq (.wh c (.act q)) f
+  exact ⟨.seq (.wh b (.act p)) g2, g2, salomaa_solution_exists b (.act p) g2,
+    salomaa_solution_exists c (.act q) f⟩
+
+end GkatFrontier
 
 namespace GkatExistFrontier
 

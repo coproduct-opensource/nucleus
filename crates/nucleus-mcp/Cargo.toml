@@ -22,7 +22,7 @@ rust_decimal = { workspace = true }
 serde = { workspace = true }
 serde_json = { workspace = true }
 nucleus-yaml = { path = "../nucleus-yaml" }
-rustls = { workspace = true }
+nucleus-tls-provider = { path = "../nucleus-tls-provider" }
 ureq = { workspace = true }
 uuid = { workspace = true }
 

@@ -101,7 +101,7 @@ impl Adapter {
         if !safe_segment(&upstream) {
             return Err("upstream must be a nonempty name without path syntax".into());
         }
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let client = reqwest::Client::builder()
             .no_proxy()
             .unix_socket(socket)

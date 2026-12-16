@@ -16,6 +16,8 @@ pub enum NamespaceSetup {
     /// Retain the runtime's user and network namespaces, with ordinary workload
     /// confinement.
     Runtime {},
+    /// Private user namespace mapping just the subordinate host UID and GID; network inherited.
+    SubordinateUser { uid: u32, gid: u32 },
     /// Empty network namespace for an isolated host service.
     PrivateNetwork {},
     /// Fresh user/network namespaces with stated loopback and exactly one mapped ID.
@@ -36,6 +38,7 @@ impl NamespaceSetup {
     pub fn canonical(self) -> String {
         match self {
             Self::Unrecorded {} => "unrecorded".into(),
+            Self::SubordinateUser { uid, gid } => format!("subordinate_user:{uid}:{gid}"),
             Self::Runtime {} => "runtime".into(),
             Self::PrivateNetwork {} => "private_network".into(),
             Self::PrivateUserNetwork {

@@ -43,6 +43,27 @@ pub fn check(m: &Model) -> Vec<Finding> {
                 );
                 continue;
             };
+            for step in &j.steps {
+                if let Some(limit) = step.timeout_minutes
+                    && limit >= t
+                {
+                    out.push(
+                        finding(
+                            "CI-I7-STEP",
+                            Severity::High,
+                            &w.path,
+                            step.line,
+                            j.display_name(),
+                            format!(
+                                "step '{}' has a {limit}-minute timeout inside a {t}-minute job",
+                                step.name
+                            ),
+                            "allow time for the step to report before the job deadline",
+                        )
+                        .in_job(&j.id),
+                    );
+                }
+            }
             if t > budget {
                 out.push(
                     finding(

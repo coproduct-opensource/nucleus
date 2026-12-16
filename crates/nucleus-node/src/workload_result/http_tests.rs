@@ -8,7 +8,7 @@ async fn result_fetch_requires_fresh_proxy_observation_authority() {
     use crate::signed_proxy::{ProxyProofConfig, SignedProxy};
     use base64::Engine;
     use nucleus_identity::dpop::{DpopHeader, DpopProofBuilder};
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
     let key = nucleus_identity::CsrOptions::new("spiffe://test/ns/client/sa/tool")
         .generate()
         .unwrap();
@@ -70,7 +70,7 @@ async fn result_fetch_requires_fresh_proxy_observation_authority() {
 }
 
 async fn probe(status: StatusCode, body: &str) -> Result<WorkloadResult, ApiError> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
     let address = listener.local_addr().unwrap();
     let body = body.to_owned();
@@ -128,7 +128,7 @@ async fn invalid_and_refused_observations_are_not_transient() {
 /// production deadline, which a real-time test could not tell from any shorter one.
 #[tokio::test(start_paused = true)]
 async fn supervisor_transport_timeout_is_reported_as_unavailable() {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    let _ = nucleus_tls_provider::ring_provider().install_default();
     // A live listener that never accepts keeps TCP connected but supplies no
     // HTTP response. Exercise the production ten-second observation deadline.
     let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();

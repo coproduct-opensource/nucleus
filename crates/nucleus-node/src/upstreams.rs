@@ -105,6 +105,11 @@
 //! # `value_prefix + credential`. `value_prefix` is refused beside `basic`; a
 //! # username that is empty or contains ':' refuses the registry.
 //! value_encoding = { basic = { username = "token-user" } }
+//! # Optional: the refs a push may create, update or delete. The host reads
+//! # each push's command list and refuses the whole push, before any byte
+//! # goes upstream, when one ref matches none of these. `*` is one segment,
+//! # a final `**` one or more. Default: a push is unrestricted by ref.
+//! push_refs = ["refs/heads/studio/**"]
 //!
 //! [upstream.credential.env]
 //! var = "GIT_REMOTE_TOKEN"
@@ -177,6 +182,8 @@
 //! `credential_env` would be one source spelled differently from the other,
 //! and nothing outside this branch ever wrote one.
 
+pub(crate) mod metering;
+
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 use std::time::Duration;
@@ -203,6 +210,10 @@ struct RegistryFile {
     /// credential" on the type the broker injects from (ADR 0007 B-2).
     #[serde(default)]
     egress: Vec<crate::egress_proxy::EgressFile>,
+    /// Named compartments (`federation_ingress::CompartmentFile`): operator-defined ceilings a
+    /// `[[caller]]` may name, carried into every certificate the binding mints.
+    #[serde(default)]
+    compartment: Vec<crate::federation_ingress::CompartmentFile>,
 }
 
 #[derive(Deserialize)]
@@ -242,6 +253,16 @@ struct EntryFile {
     /// model's method and not every API that shares the base.
     #[serde(default)]
     paths: Vec<String>,
+    /// Operator per-token prices and where the upstream reports usage and
+    /// refusal reasons. Absent: only the flat `call_charge_micro_usd` is debited.
+    #[serde(default)]
+    metering: Option<metering::MeteringFile>,
+    /// The refs a push to this upstream may create, update or delete, as
+    /// ref patterns (`refs/heads/studio/**`). Empty (the default) leaves a
+    /// push unrestricted by ref, as before this field existed. Host-only: a
+    /// guest never sees or chooses it (`nucleus_cred_protocol::egress::push_refs`).
+    #[serde(default)]
+    push_refs: Vec<String>,
 }
 
 /// `value_encoding = "raw"` or `value_encoding = { basic = { username = "…" } }`.
@@ -411,6 +432,11 @@ pub(crate) struct RegistryEntry {
     header_policy: HeaderPolicy,
     /// Exact paths the guest may call; empty is any path under the base. Validated at load.
     paths: BTreeSet<String>,
+    /// Post-call pricing from reported usage; `None` keeps the flat tariff only.
+    metering: Option<metering::Metering>,
+    /// The refs a push may name; empty is any. Validated at load. See
+    /// [`RegistryEntry::push_refs`].
+    push_refs: Vec<nucleus_cred_protocol::egress::push_refs::RefPattern>,
 }
 
 /// What the operator fixed about an upstream's request headers beyond the
@@ -446,38 +472,84 @@ impl HeaderPolicy {
     }
 }
 
-/// A fixed operator tariff for one authorized dispatch attempt, never guest usage.
+/// A fixed operator tariff for one authorized dispatch attempt, never guest usage,
+/// and, for a metered upstream, the rest of the call's ceiling held with it.
+///
+/// The tariff is debited when the call is authorized and is what the signed
+/// authorization records. The hold is reserved beside it, so a call is admitted
+/// only if its worst-case price fits the balance, and is released when the
+/// call's outcome settles (2026-10-31; before, a zero tariff admitted any pod
+/// with a positive balance to a call that could cost its whole ceiling).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) struct CallCharge(u64);
+pub(crate) struct CallCharge {
+    tariff: u64,
+    hold: u64,
+}
 
 impl CallCharge {
-    /// The operator's tariff as written in the registry. The only way to
-    /// hold one outside this module: a registry loader that read a price.
+    /// The operator's tariff as written in the registry, holding nothing
+    /// beyond it. The only way to hold one outside this module: a registry
+    /// loader that read a price.
     pub(crate) fn operator(micro_usd: u64) -> Self {
-        Self(micro_usd)
+        Self::tariff(micro_usd)
     }
+    fn tariff(micro_usd: u64) -> Self {
+        Self {
+            tariff: micro_usd,
+            hold: 0,
+        }
+    }
+    /// The tariff, in micro-USD.
     pub(crate) fn micro_usd(self) -> u64 {
-        self.0
+        self.tariff
     }
+    /// The tariff, in USD.
     pub(crate) fn usd(self) -> rust_decimal::Decimal {
-        rust_decimal::Decimal::from_i128_with_scale(i128::from(self.0), 6)
+        rust_decimal::Decimal::from_i128_with_scale(i128::from(self.tariff), 6)
+    }
+    /// Reserve up to `ceiling_micro_usd` for this call: the tariff plus a hold of
+    /// the rest. A ceiling below the tariff holds nothing more.
+    pub(crate) fn reserving(self, ceiling_micro_usd: u64) -> Self {
+        Self {
+            hold: ceiling_micro_usd.saturating_sub(self.tariff),
+            ..self
+        }
+    }
+    /// Micro-USD held beyond the tariff until the call settles.
+    pub(crate) fn hold_micro(self) -> u64 {
+        self.hold
+    }
+    /// Everything the call must find room for before it runs, in USD.
+    pub(crate) fn reserved_usd(self) -> rust_decimal::Decimal {
+        rust_decimal::Decimal::from_i128_with_scale(
+            i128::from(self.tariff) + i128::from(self.hold),
+            6,
+        )
     }
     #[cfg(test)]
     pub(crate) fn free() -> Self {
-        Self(0)
+        Self::tariff(0)
     }
     /// What an approval held for a guest-performed call shows the operator
     /// (ADR 0014 S4): nothing, because the host dispatches nothing for it.
     pub(crate) fn guest_call() -> Self {
-        Self(0)
+        Self::tariff(0)
     }
 }
 
 impl RegistryEntry {
     #[cfg(test)]
     pub(crate) fn with_call_charge(mut self, micro_usd: u64) -> Self {
-        self.call_charge = Some(CallCharge(micro_usd));
+        self.call_charge = Some(CallCharge::tariff(micro_usd));
         self
+    }
+    #[cfg(test)]
+    pub(crate) fn with_metering(mut self, metering: crate::upstreams::metering::Metering) -> Self {
+        self.metering = Some(metering);
+        self
+    }
+    pub(crate) fn metering(&self) -> Option<&metering::Metering> {
+        self.metering.as_ref()
     }
     pub(crate) fn call_charge(&self) -> Result<CallCharge, &'static str> {
         self.call_charge
@@ -522,6 +594,25 @@ impl RegistryEntry {
             || self
                 .paths
                 .contains(&format!("/{}", path.trim_start_matches('/')))
+    }
+
+    /// The refs a push to this upstream may name, or `None` when the operator
+    /// declared none and a push is unrestricted by ref. With `Some`, the host
+    /// reads every push's command list and refuses the whole push when one
+    /// ref matches no pattern, before any upstream byte
+    /// (`nucleus_cred_protocol::egress::push_refs::check`).
+    pub fn push_refs(&self) -> Option<&[nucleus_cred_protocol::egress::push_refs::RefPattern]> {
+        (!self.push_refs.is_empty()).then_some(self.push_refs.as_slice())
+    }
+
+    /// This entry with `patterns` as its push ref patterns: for tests.
+    #[cfg(test)]
+    pub(crate) fn with_push_refs(mut self, patterns: &[&str]) -> Self {
+        self.push_refs = nucleus_cred_protocol::egress::push_refs::parse_patterns(
+            patterns.iter().map(|p| (*p).to_string()).collect(),
+        )
+        .expect("valid patterns");
+        self
     }
 
     /// Whether a guest-proposed request header `name` is forwarded to this
@@ -605,6 +696,8 @@ impl RegistryEntry {
             request_headers: BTreeSet::new(),
             header_policy: HeaderPolicy::none(),
             paths: BTreeSet::new(),
+            metering: None,
+            push_refs: Vec::new(),
         }
     }
 }
@@ -620,6 +713,8 @@ pub(crate) struct UpstreamRegistry {
     callers: Vec<crate::federation_ingress::CallerFile>,
     /// The `[[egress]]` routes, validated.
     egress: Arc<crate::egress_proxy::EgressRoutes>,
+    /// The file's `[[compartment]]` tables, validated with the callers.
+    compartments: Vec<crate::federation_ingress::CompartmentFile>,
 }
 
 impl UpstreamRegistry {
@@ -681,12 +776,20 @@ impl UpstreamRegistry {
             let effects = nucleus_spec::EffectTable::from_parts(up.kind, up.effects)
                 .map_err(|e| format!("upstream {:?}: {e}", up.name))?;
             let paths = paths(&up.name, up.paths)?;
+            let metering = up
+                .metering
+                .map(|m| metering::Metering::from_file(&up.name, m))
+                .transpose()?;
+            let push_refs = nucleus_cred_protocol::egress::push_refs::parse_patterns(up.push_refs)
+                .map_err(|e| format!("upstream {:?}: push_refs: {e}", up.name))?;
             entries.push(RegistryEntry {
                 value_encoding,
                 paths,
+                metering,
+                push_refs,
                 request_headers,
                 header_policy,
-                call_charge: up.call_charge_micro_usd.map(CallCharge),
+                call_charge: up.call_charge_micro_usd.map(CallCharge::tariff),
                 spec: CredentialedEgressSpec::registry_projection(
                     up.name,
                     up.base_url,
@@ -705,6 +808,7 @@ impl UpstreamRegistry {
             specs,
             callers: file.caller,
             egress: Arc::new(egress),
+            compartments: file.compartment,
         })
     }
 
@@ -716,6 +820,11 @@ impl UpstreamRegistry {
     /// The `[[caller]]` tables of this file, unvalidated.
     pub fn callers(&self) -> &[crate::federation_ingress::CallerFile] {
         &self.callers
+    }
+
+    /// The `[[compartment]]` tables of this file, unvalidated.
+    pub fn compartments(&self) -> &[crate::federation_ingress::CompartmentFile] {
+        &self.compartments
     }
 
     /// Every entry's projection, for admission to clamp against.
@@ -1063,6 +1172,24 @@ mod parity_tests;
 mod tests {
     use super::*;
 
+    #[test]
+    fn unexpected_acceptance_never_formats_the_registry() {
+        let failure = std::panic::catch_unwind(|| rejection(ONE)).unwrap_err();
+        assert_eq!(
+            failure.downcast_ref::<&str>().copied(),
+            Some("invalid upstream configuration was accepted")
+        );
+    }
+
+    // A failing negative test must never dump a parsed registry or its input.
+    #[track_caller]
+    fn rejection(text: &str) -> String {
+        match UpstreamRegistry::from_toml_str(text) {
+            Err(reason) => reason,
+            Ok(_) => panic!("invalid upstream configuration was accepted"),
+        }
+    }
+
     const ONE: &str = r#"
 [[upstream]]
 name = "model-api"
@@ -1146,6 +1273,52 @@ policy_id = "example-policy-0001"
     /// forwarded. The per-call check also stands on its own: an entry whose
     /// list was never validated still forwards neither `authorization` nor
     /// its own credential header.
+    /// `push_refs` loads as validated patterns, stays out of the projection a
+    /// pod spec selects by (the guest neither sees nor chooses it), and a
+    /// pattern that is not one refuses the registry by the entry's name.
+    #[test]
+    fn push_refs_load_as_patterns_and_stay_host_only() {
+        let with = |list: &str| {
+            format!(
+                "[[upstream]]\nname = \"git-remote\"\nbase_url = \"https://forge.invalid/\"\n\
+                 header = \"authorization\"\npush_refs = {list}\n\
+                 [upstream.credential.env]\nvar = \"GIT_REMOTE_KEY\"\n"
+            )
+        };
+        let reg = UpstreamRegistry::from_toml_str(&with(r#"["refs/heads/studio/**"]"#))
+            .expect("a pattern loads");
+        let entry = &reg.resolve(reg.entries())[0];
+        let patterns: Vec<&str> = entry
+            .push_refs()
+            .expect("declared")
+            .iter()
+            .map(|p| p.as_str())
+            .collect();
+        assert_eq!(patterns, ["refs/heads/studio/**"]);
+        assert!(
+            !serde_json::to_string(&reg.entries()[0])
+                .unwrap()
+                .contains("studio")
+        );
+        let unscoped = UpstreamRegistry::from_toml_str(&with("[]")).unwrap();
+        assert!(
+            unscoped.resolve(unscoped.entries())[0]
+                .push_refs()
+                .is_none()
+        );
+        for bad in [
+            r#"["heads/studio/*"]"#,
+            r#"["refs/heads/studio*"]"#,
+            r#"["refs/**/x"]"#,
+        ] {
+            let err = rejection(&with(bad));
+            assert!(
+                err.contains("git-remote") && err.contains("push_refs"),
+                "push ref rejection must identify the upstream and field"
+            );
+        }
+    }
+
     #[test]
     fn request_headers_admit_protocol_headers_and_never_a_credential() {
         let with = |list: &str| {
@@ -1179,11 +1352,10 @@ policy_id = "example-policy-0001"
             "private-token",
             "host",
         ] {
-            let err = UpstreamRegistry::from_toml_str(&with(&format!("[{refused:?}]")))
-                .expect_err(refused);
+            let err = rejection(&with(&format!("[{refused:?}]")));
             assert!(
                 err.contains("request_headers may not list") && err.contains(refused),
-                "{err}"
+                "header rejection must identify the forbidden request header"
             );
         }
 
@@ -1253,8 +1425,8 @@ policy_id = "example-policy-0001"
             ("fixed_headers = { \"x-v\" = \"a\\nb\" }", "not a"),
             ("secret_headers = [\"x bind\"]", "not a header name"),
         ] {
-            let err = UpstreamRegistry::from_toml_str(&with(extra)).expect_err(extra);
-            assert!(err.contains(refused), "{extra}: {err}");
+            let err = rejection(&with(extra));
+            assert!(err.contains(refused), "expected header rule {refused}");
         }
 
         let unvalidated = RegistryEntry::env(reg.entries()[0].clone())
@@ -1367,13 +1539,12 @@ requested_token_type = "urn:ietf:params:oauth:token-type:access_token"
     /// not supported yet, and nothing else is.
     #[test]
     fn a_client_certificate_subject_is_reserved_and_refused() {
-        let err = UpstreamRegistry::from_toml_str(CLIENT_CERTIFICATE)
-            .expect_err("the client-certificate subject is not served");
-        assert!(err.contains(NOT_YET), "{err}");
-        assert!(err.contains("object-store"), "{err}");
+        let err = rejection(CLIENT_CERTIFICATE);
+        assert!(err.contains(NOT_YET));
+        assert!(err.contains("object-store"));
         let node = CLIENT_CERTIFICATE.replace("\"pod-svid\"", "\"node-svid\"");
-        let err = UpstreamRegistry::from_toml_str(&node).expect_err("not served either");
-        assert!(err.contains(NOT_YET), "{err}");
+        let err = rejection(&node);
+        assert!(err.contains(NOT_YET));
     }
 
     /// The reserved form is validated in full, so each of these is refused
@@ -1428,11 +1599,10 @@ requested_token_type = "urn:ietf:params:oauth:token-type:access_token"
             ),
         ];
         for (text, what) in cases {
-            let err = UpstreamRegistry::from_toml_str(&text)
-                .expect_err(&format!("{what} must refuse to load"));
+            let err = rejection(&text);
             assert!(
                 !err.contains(NOT_YET),
-                "{what} was refused only as unsupported: {err}"
+                "{what} was refused only as unsupported"
             );
         }
         // An assertion-subject entry may not name a client certificate.
@@ -1564,18 +1734,18 @@ requested_token_type = "urn:ietf:params:oauth:token-type:access_token"
             (r#"{ basic = { username = "token\nuser" } }"#, "control"),
             (long.as_str(), "longer"),
         ] {
-            let err = UpstreamRegistry::from_toml_str(&encoded(encoding)).expect_err(encoding);
+            let err = rejection(&encoded(encoding));
             assert!(
                 err.contains("model-api") && err.contains(why),
-                "{encoding}: {err}"
+                "expected encoding rejection for {why}"
             );
         }
         let with_prefix = ONE.replace(
             "[upstream.credential",
             "value_encoding = { basic = { username = \"token-user\" } }\n\n[upstream.credential",
         );
-        let err = UpstreamRegistry::from_toml_str(&with_prefix).expect_err("prefix + basic");
-        assert!(err.contains("value_prefix"), "{err}");
+        let err = rejection(&with_prefix);
+        assert!(err.contains("value_prefix"));
         for unknown in [
             r#""bearer""#,
             r#"{ digest = { username = "token-user" } }"#,
@@ -1584,7 +1754,7 @@ requested_token_type = "urn:ietf:params:oauth:token-type:access_token"
         ] {
             assert!(
                 UpstreamRegistry::from_toml_str(&encoded(unknown)).is_err(),
-                "{unknown} loaded"
+                "unrecognized credential encoding loaded"
             );
         }
         // The shipped git-remote example loads, and encodes as Basic.

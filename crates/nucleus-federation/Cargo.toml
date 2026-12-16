@@ -50,7 +50,7 @@ zeroize = { version = "1", features = ["zeroize_derive"] }
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread"] }
 # Workspace reqwest carries no default crypto provider; a test that builds a
 # Client installs ring's first (workspace convention).
-rustls = { workspace = true }
+nucleus-tls-provider = { path = "../nucleus-tls-provider" }
 # Hermetic mock token endpoint and discovery/JWKS server, same version the
 # rest of the workspace uses.
 wiremock = "0.6"

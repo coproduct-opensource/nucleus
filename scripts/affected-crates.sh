@@ -22,7 +22,7 @@ case "${1:-}" in
     "") echo "usage: $0 <base-ref> [--cargo] | --crates <name>... [--cargo]" >&2; exit 2 ;;
     *)  base=$1; shift
         changed=$(git diff --name-only "$base...HEAD")
-        if printf '%s\n' "$changed" | grep -qE '^(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|\.cargo/|\.github/)'; then
+        if grep -qE '^(Cargo\.toml|Cargo\.lock|rust-toolchain(\.toml)?|\.cargo/|\.github/)' <<<"$changed"; then
             echo ALL; exit 3
         fi
         while read -r c; do [ -n "$c" ] && seeds+=("$c"); done < <(printf '%s\n' "$changed" | grep -oE '^crates/[^/]+' | sed 's#^crates/##' | sort -u)
@@ -45,7 +45,7 @@ edges=$(printf '%s' "$meta" | jq -r '
 
 declare -a affected=()
 for s in "${seeds[@]}"; do
-    n=$(printf '%s\n' "$edges" | awk -v d="$s" '$1=="DIR" && $2==d {print $3; exit}')
+    n=$(awk -v d="$s" '$1=="DIR" && $2==d {print $3; exit}' <<<"$edges")
     if [ -z "$n" ]; then
         # Not a member directory. It may still be a package name (`--crates` takes those), and
         # otherwise it is a directory under crates/ that cargo has never heard of: four of them

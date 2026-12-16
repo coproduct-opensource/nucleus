@@ -2031,7 +2031,7 @@ mod tests {
             .await
             .unwrap();
 
-        let _ = rustls::crypto::ring::default_provider().install_default();
+        let _ = nucleus_tls_provider::ring_provider().install_default();
         let mut identity_pem = client_cert.chain_pem().into_bytes();
         identity_pem.push(b'\n');
         identity_pem.extend_from_slice(client_cert.private_key_pem().as_bytes());

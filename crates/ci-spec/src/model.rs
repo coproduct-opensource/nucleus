@@ -79,6 +79,8 @@ pub struct Job {
     /// `name:` if declared.
     pub name: Option<String>,
     pub runs_on: String,
+    /// Statically declared runner labels. Absent if routing uses a group or an unresolved expression.
+    pub runner_labels: Option<Vec<String>>,
     /// Job-level `if:`.
     pub if_expr: Option<String>,
     pub needs: Vec<String>,
@@ -136,6 +138,8 @@ impl Job {
 /// One step.
 #[derive(Debug, Clone)]
 pub struct Step {
+    /// Literal step deadline in minutes, when declared.
+    pub timeout_minutes: Option<u64>,
     pub name: String,
     pub id: Option<String>,
     pub run: Option<String>,

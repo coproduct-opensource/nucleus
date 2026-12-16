@@ -181,7 +181,7 @@ fn options() -> serde_saphyr::Options {
         ignore_binary_tag_for_string: false,
         no_schema: false,
         reject_unsupported_tags: true,
-        reject_non_finite_typeless_float: true,
+        non_finite_float_policy: serde_saphyr::options::NonFiniteFloatPolicy::Reject,
         with_snippet: false,
         crop_radius: 0,
     }
@@ -190,7 +190,9 @@ fn options() -> serde_saphyr::Options {
 /// The writer settings. The ONLY place they are chosen.
 fn ser_options() -> serde_saphyr::SerializerOptions {
     serde_saphyr::ser_options! {
-        empty_as_braces: true,
+        // Empty collections are `{}` and `[]`: serde-saphyr 2.1 deprecates `empty_as_braces` and
+        // asks callers to leave it at that default, so a test pins it
+        // (`empty_collections_are_written_as_flow_markers`).
         indent_step: 2,
         compact_list_indent: true,
         tagged_enums: false,
@@ -211,16 +213,31 @@ pub fn from_str<T: DeserializeOwned>(text: &str) -> Result<T, Error> {
     if text.len() > MAX_INPUT_BYTES {
         return Err(Error::TooLarge { len: text.len() });
     }
-    #[expect(
-        clippy::disallowed_methods,
-        reason = "ADR 0007 G-1: this is the one YAML reader the rule points at"
-    )]
-    let value = serde_saphyr::from_str_with_options(text, options())
-        .map_err(|e| Error::Parse(e.to_string()))?;
+    // serde_json rejects large integers during deserialization. Recover our
+    // scalar diagnostic only after a budgeted, type-independent pass accepts
+    // the document. An unsuccessful typed read can never become a success.
+    let value = read_with_budget(text).map_err(|error| {
+        let message = error.to_string();
+        if message.starts_with("JSON number out of range at line ")
+            && read_with_budget::<serde::de::IgnoredAny>(text).is_ok()
+            && let Err(ambiguity @ Error::Ambiguous { .. }) = refuse_ambiguous(text)
+        {
+            return ambiguity;
+        }
+        Error::Parse(message)
+    })?;
     // After the budgeted parse, so the second pass only ever sees input the
     // budget already admitted.
     refuse_ambiguous(text)?;
     Ok(value)
+}
+
+#[expect(
+    clippy::disallowed_methods,
+    reason = "ADR 0007 G-1: this is the one YAML reader the rule points at"
+)]
+fn read_with_budget<T: DeserializeOwned>(text: &str) -> Result<T, serde_saphyr::Error> {
+    serde_saphyr::from_str_with_options(text, options())
 }
 
 /// [`from_str`] over bytes, which must be UTF-8.
@@ -259,7 +276,10 @@ fn refuse_ambiguous(text: &str) -> Result<(), Error> {
     let mut parser = Parser::new_from_str(text);
     while let Some(next) = parser.next_event() {
         let (event, span) = next.map_err(|e| Error::Parse(e.to_string()))?;
-        let Event::Scalar(value, style, _anchor, tag) = event else {
+        let Event::Scalar {
+            value, style, tag, ..
+        } = event
+        else {
             continue;
         };
         let line = span.start.line();
@@ -269,7 +289,7 @@ fn refuse_ambiguous(text: &str) -> Result<(), Error> {
                 return Err(Error::BinaryTag { line, column });
             }
             Some(_) => {}
-            None if style == ScalarStyle::Plain => {
+            None if matches!(style, ScalarStyle::Plain { .. }) => {
                 if let Some(ambiguity) = ambiguity(&value) {
                     return Err(Error::Ambiguous {
                         ambiguity,

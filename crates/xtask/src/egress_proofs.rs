@@ -645,15 +645,44 @@ fn check(measured: Count, committed: &str) -> Result<()> {
     Ok(())
 }
 
-/// `cargo xtask egress-proofs [--check]`.
-pub fn run(root: &Path, check_pin: bool) -> Result<()> {
+const BADGE: &str = "ci/badges/egress-proofs.json";
+
+fn badge_json(count: Count) -> String {
+    let Count {
+        proved,
+        decisions,
+        pct,
+    } = count;
+    let color = if proved == decisions && decisions > 0 {
+        "brightgreen"
+    } else {
+        "orange"
+    };
+    format!(
+        r#"{{"schemaVersion":1,"label":"egress proofs","message":"{proved}/{decisions} ({pct}%)","color":"{color}"}}"#
+    )
+}
+
+/// `cargo xtask egress-proofs [--check] [--badge]`.
+pub fn run(root: &Path, check_pin: bool, badge: bool) -> Result<()> {
     let count = measure(&Tree::read(root)?)?;
-    println!("{}", serde_json::to_string(&count)?);
+    let rendered = badge_json(count);
     if check_pin {
         let committed = std::fs::read_to_string(root.join(COMMITTED))
             .with_context(|| format!("reading {COMMITTED}"))?;
         check(count, &committed)?;
+        if std::fs::read_to_string(root.join(BADGE))?.trim() != rendered {
+            bail!("stale {BADGE}, regenerate with cargo xtask egress-proofs --badge");
+        }
     }
+    println!(
+        "{}",
+        if badge {
+            rendered
+        } else {
+            serde_json::to_string(&count)?
+        }
+    );
     Ok(())
 }
 

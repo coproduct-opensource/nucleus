@@ -201,20 +201,6 @@ enum Command {
         #[arg(long)]
         only: Option<String>,
     },
-    /// Compare executor gate definitions with the elaborated plan snapshot.
-    GateDefs {
-        /// An alternative elaborated gates JSON; defaults to the committed snapshot.
-        elaborated: Option<std::path::PathBuf>,
-    },
-    /// The two pins naming gatehouse must agree: `.gatehouse/pipeline.writ`'s import
-    /// digest must be the SHA-256 of `prelude/ci.writ` at `gatehouse-plan.yml`'s
-    /// `GATEHOUSE_REF`. Decided from declarations alone; reads no source tree.
-    GatehousePin {
-        /// A checkout of `coproduct-private/gatehouse`, which must be AT the pinned ref.
-        /// Without it only the two nucleus-side declarations can be read.
-        #[arg(long)]
-        gatehouse: Option<std::path::PathBuf>,
-    },
     /// Line-count ratchet, split by what decides the verdict.
     ///
     /// The declaration half is decided by `.line-ratchet.toml` alone and would give
@@ -244,11 +230,8 @@ enum Command {
         #[arg(long, default_value = ".gatehouse/plan-gates.json")]
         plan: std::path::PathBuf,
     },
-    /// The cheap tree-only gates, before a push: exemplar ratchet, cargo-audit, scorecard,
-    /// line ratchet, and the required gatehouse `fmt` gate (its command read from
-    /// `.gatehouse/gates/fmt.json`). Each gets Pass / Fail / CouldNotRun; anything but Pass
-    /// exits non-zero.
-    /// See crates/xtask/src/prepush.rs.
+    /// Run the CI specification, ratchets, audit, scorecard, Gatehouse formatting and affected
+    /// crate tests before pushing. Any failed or unavailable gate exits non-zero.
     Prepush,
     /// A SHA of this repo pinned by this repo must still match the working tree.
     SelfPin,
@@ -256,6 +239,9 @@ enum Command {
     /// checksum, the aeneas/charon pins, the first-party lean-toolchain files. Decided
     /// from committed declarations alone — no source tree, no toolchain.
     PinParity,
+    /// A pnpm lockfile keeps the overrides its project declares, and resolves each floored
+    /// package at or above its floor (`examples/openclaw-nucleus-plugin`: the MCP SDK, #3530).
+    PnpmLockFloors,
     /// A gate that is not running looks exactly like a gate that is passing.
     /// GitHub drops scheduled runs entirely under load -- not failed, not
     /// cancelled, never created -- and on 2026-09-09 `ci-assurance` lost about
@@ -277,6 +263,22 @@ enum Command {
     /// ADR 0007 wired were not enforced in `nucleus-tool-proxy`, which holds the HTTP
     /// and MCP effect boundary. Decided from committed files alone.
     ClippyConfig,
+    /// Every tracked `Cargo.lock` is the resolution of its manifests (`cargo metadata --locked`,
+    /// which builds nothing). nucleus #3574's ten gates all failed at input preparation on a lock
+    /// a dependency bump left behind; `--fix` regenerates each stale lock and asks again.
+    Lockfiles {
+        /// Regenerate stale locks (cargo's minimal update), then require them fresh.
+        #[arg(long)]
+        fix: bool,
+        /// The checkout to look at (default: the current directory). The Dependabot fixer runs
+        /// main's xtask against the pull request's checkout, so no PR code is built with a token.
+        #[arg(long)]
+        root: Option<std::path::PathBuf>,
+        /// After `--fix`, commit the regenerated locks and push them to this branch with
+        /// `LOCKFILES_TOKEN` (a token whose push triggers CI). Without it nothing is pushed.
+        #[arg(long, requires = "fix")]
+        push: Option<String>,
+    },
     /// The committed `POOLS` default in ci/fly-runner/manager.toml must be a
     /// configuration the manager accepts, checked with the manager's own validator.
     FlyPools,
@@ -288,9 +290,7 @@ enum Command {
     /// ci/coverage-floor.txt, so moving a coverage floor has to be written down. Decided
     /// from two committed files; measures no coverage.
     CoverageFloor,
-    /// A gate's own timeout must fire before the job running it is killed, or a gate
-    /// that overruns is reported as `cancelled` and carries no verdict. Decided from the
-    /// workflow and the action definition alone.
+    /// Require job timeouts across GitHub workflows and reject stale exceptions.
     GateBudget,
     /// A `run:` block that pipes without `pipefail` discards the exit status of every command
     /// but the last. Decided from workflow YAML alone; reads no source tree.
@@ -337,7 +337,11 @@ enum Command {
     /// that the merge queue merges past anyway enforces nothing — it is a red light beside an
     /// open gate. Ratcheted, not driven to zero: whether a given check should be required is a
     /// judgement about cost, and this only makes the gap visible and un-growable.
-    AssuranceRequired,
+    AssuranceRequired {
+        /// Validate the ledger's clauses, evidence, falsifiers, and population pins.
+        #[arg(long)]
+        ledger_only: bool,
+    },
     /// The scan-vs-allowlist family, decided once instead of by five copies of the same
     /// `#[cfg(test)]`-stripping awk program. Adds what the copies cannot say: a pattern that
     /// matches nothing has stopped watching, and an allowlist may only shrink.
@@ -475,6 +479,9 @@ enum Command {
     /// jobs with their longest steps, and setup-vs-work overhead. The number a
     /// CI-optimisation change has to move; run it before and after.
     CiTimings {
+        /// Isolate merge-group workflows on this SHA and include all attempts.
+        #[arg(long)]
+        merge_group: bool,
         /// Commit to report on (default: HEAD).
         #[arg(long)]
         sha: Option<String>,
@@ -540,6 +547,9 @@ enum Command {
     EgressProofs {
         #[arg(long)]
         check: bool,
+        /// Print the Shields endpoint JSON for the measured count.
+        #[arg(long)]
+        badge: bool,
     },
     /// What network egress do live-boot pods make today, and through which
     /// path? Reads downloaded `live-boot-evidence` bundles (one directory per
@@ -682,8 +692,6 @@ mod escape_lane;
 mod exemplar_scoreboard;
 mod fly_pools;
 mod gate_budget;
-mod gate_defs;
-mod gatehouse_pin;
 mod gates_can_fail;
 mod guest_kernel_mirror;
 mod guest_layer;
@@ -700,6 +708,7 @@ mod life;
 mod line_ratchet;
 mod live_boot_evidence;
 mod local_coverage;
+mod lockfiles;
 mod mediate;
 mod microvm_host_context;
 mod mutants_gate;
@@ -707,6 +716,7 @@ mod node_reference;
 mod pin_parity;
 mod pipefail;
 mod plan_measurements;
+mod pnpm_lock_floors;
 mod portability;
 mod prepush;
 mod proof_obligations;
@@ -830,7 +840,12 @@ fn main() -> Result<()> {
             changed_files,
         } => policy_gate(&base, &candidate, changed_files.as_deref()),
         Command::RerunPlan => rerun_plan_cmd(),
-        Command::CiTimings { sha, top, json } => ci_timings::ci_timings(sha, top, json),
+        Command::CiTimings {
+            sha,
+            top,
+            json,
+            merge_group,
+        } => ci_timings::ci_timings(sha, top, json, merge_group),
         Command::CiEjections { limit, json } => ci_ejections::ci_ejections(limit, json),
         Command::ClippyRatchetDown { actual } => clippy_ratchet_down::run(&repo_root()?, actual),
         Command::MutantsGate(args) => match mutants_gate::run(args)? {
@@ -848,6 +863,7 @@ fn main() -> Result<()> {
             self_pin::Outcome::Clean => Ok(()),
         },
         Command::PinParity => pin_parity::check(&std::env::current_dir()?),
+        Command::PnpmLockFloors => pnpm_lock_floors::check(&repo_root()?),
         Command::ScheduleLiveness {
             repo,
             workflow,
@@ -860,6 +876,28 @@ fn main() -> Result<()> {
             0 => Ok(()),
             code => std::process::exit(code),
         },
+        Command::Lockfiles { fix, root, push } => {
+            let root = match root {
+                Some(r) => r,
+                None => std::env::current_dir()?,
+            };
+            let code = lockfiles::run(&root, fix)?;
+            if code != 0 {
+                std::process::exit(code);
+            }
+            if let Some(branch) = push {
+                match lockfiles::push(&root, &branch)? {
+                    lockfiles::Pushed::Nothing => println!("every lockfile was already fresh"),
+                    lockfiles::Pushed::Sent => println!("pushed the regenerated locks to {branch}"),
+                    lockfiles::Pushed::Withheld => println!(
+                        "::notice::stale lockfiles regenerated but NOT pushed: no LOCKFILES_TOKEN \
+                         (a GITHUB_TOKEN push triggers no CI). Run `cargo xtask lockfiles --fix` \
+                         and commit the result."
+                    ),
+                }
+            }
+            Ok(())
+        }
         Command::AgentBuilder { action } => agent_builder::run(action),
         Command::FlyPools => fly_pools::check(&std::env::current_dir()?),
         Command::PushAuth => push_auth::check(&std::env::current_dir()?),
@@ -903,7 +941,14 @@ fn main() -> Result<()> {
             // exited from inside the check, so a unit test calling it survives.
             code => std::process::exit(code),
         },
-        Command::AssuranceRequired => assurance_required::check(&std::env::current_dir()?),
+        Command::AssuranceRequired { ledger_only } => {
+            let root = std::env::current_dir()?;
+            if ledger_only {
+                assurance_required::check_ledger(&root)
+            } else {
+                assurance_required::check(&root)
+            }
+        }
         Command::AllowlistGates { parity } => {
             let root = std::env::current_dir()?;
             if parity {
@@ -946,12 +991,6 @@ fn main() -> Result<()> {
             0 => Ok(()),
             code => std::process::exit(code),
         },
-        Command::GateDefs { elaborated } => {
-            gate_defs::check(&std::env::current_dir()?, elaborated.as_deref())
-        }
-        Command::GatehousePin { gatehouse } => {
-            gatehouse_pin::check(&std::env::current_dir()?, gatehouse)
-        }
         Command::LineRatchet { strict, entries } => {
             if entries {
                 line_ratchet::entries_json()
@@ -979,7 +1018,9 @@ fn main() -> Result<()> {
             0 => Ok(()),
             code => std::process::exit(code),
         },
-        Command::EgressProofs { check } => egress_proofs::run(&std::env::current_dir()?, check),
+        Command::EgressProofs { check, badge } => {
+            egress_proofs::run(&std::env::current_dir()?, check, badge)
+        }
         Command::ExemplarScoreboard { out } => exemplar_scoreboard::run(&out),
         Command::ScoreboardRatchet { current, baseline } => {
             scoreboard::scoreboard_ratchet(current.as_deref(), &baseline)
@@ -1078,15 +1119,23 @@ fn scripts() -> Result<()> {
     Ok(())
 }
 
-/// The workspace root = parent of this crate's manifest dir's parent
-/// (`crates/xtask` → `crates` → root).
+/// Prefer the workspace containing the invocation so a cached xtask binary
+/// can serve multiple checkouts. Keep the build checkout as a fallback for
+/// callers that invoke the binary from outside a workspace.
 fn repo_root() -> Result<std::path::PathBuf> {
-    let manifest = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
-    manifest
-        .ancestors()
-        .nth(2)
-        .map(|p| p.to_path_buf())
-        .ok_or_else(|| anyhow::anyhow!("could not locate workspace root from {manifest:?}"))
+    let current = std::env::current_dir()?;
+    workspace_root_from(&current)
+        .or_else(|| workspace_root_from(std::path::Path::new(env!("CARGO_MANIFEST_DIR"))))
+        .map(std::path::Path::to_path_buf)
+        .ok_or_else(|| anyhow::anyhow!("could not locate the Nucleus workspace from {current:?}"))
+}
+
+fn workspace_root_from(start: &std::path::Path) -> Option<&std::path::Path> {
+    start.ancestors().find(|dir| {
+        dir.join("Cargo.toml").is_file()
+            && dir.join("crates/xtask/Cargo.toml").is_file()
+            && dir.join("crates/nucleus/Cargo.toml").is_file()
+    })
 }
 
 fn collect_sh(root: &std::path::Path, dir: &std::path::Path, out: &mut Vec<String>) -> Result<()> {
@@ -1254,6 +1303,31 @@ fn rerun_plan_cmd() -> Result<()> {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn workspace_root_from_finds_the_checkout_containing_the_invocation() {
+        let temp = tempfile::tempdir().unwrap();
+        let first = temp.path().join("first");
+        let second = temp.path().join("second");
+        for root in [&first, &second] {
+            for manifest in [
+                "Cargo.toml",
+                "crates/xtask/Cargo.toml",
+                "crates/nucleus/Cargo.toml",
+            ] {
+                let path = root.join(manifest);
+                std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+                std::fs::write(path, "").unwrap();
+            }
+        }
+
+        assert_eq!(super::workspace_root_from(&first), Some(first.as_path()));
+        assert_eq!(
+            super::workspace_root_from(&second.join("crates/nucleus")),
+            Some(second.as_path())
+        );
+        assert_eq!(super::workspace_root_from(temp.path()), None);
+    }
+
     #[test]
     fn the_inventory_does_not_descend_into_another_checkout() {
         // A git worktree carries a `.git` FILE, so the dot-dir rule misses it and the

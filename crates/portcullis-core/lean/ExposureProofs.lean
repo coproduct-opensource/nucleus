@@ -1,4 +1,4 @@
--- No external dependencies — all proofs discharge via decide/simp/cases.
+import PortcullisCoreDecide.Funs
 
 /-!
 # Exposure Tracker Proofs
@@ -7,13 +7,9 @@ Proves safety properties of the 3-bit exposure accumulator that detects
 uninhabitable states (combinations of private data + untrusted content +
 exfiltration vector capabilities).
 
-## Model correspondence
-
-These types mirror the Rust source in `portcullis-core/src/lib.rs`.
-Correspondence is enforced by compile-time `include_str!` assertions in
-`portcullis/src/capability.rs`. Unlike the lattice types (which are
-Aeneas-generated), these are hand-written models — Aeneas does not yet
-translate `bool`-field structs or 13-variant enums.
+The hand-written accumulator models the three flags in nucleus-ifc-kernel.
+ExposureProjection below connects project_exposure to the scoped Aeneas
+translation. The remaining hand-model theorems retain their original scope.
 
 ## Properties proved (all kernel-checked, no proof holes)
 
@@ -201,3 +197,75 @@ theorem should_gate_non_exfil_never_gated (s : ExposureSet) :
   cases pd <;> cases uc <;> cases ev <;> decide
 
 end ExposureProofs
+
+/-! Projection of exposure bits over the scoped Aeneas extraction.
+The input trace describes operations already selected for recording.
+This does not model authorization, persistence, or session resets. -/
+
+namespace ExposureProjection
+
+open Aeneas.Std Result nucleus_ifc_kernel
+
+def toModel (s : exposure.ExposureSet) : ExposureProofs.ExposureSet :=
+  ⟨s.private_data, s.untrusted_content, s.exfil_vector⟩
+
+def toExtracted (s : ExposureProofs.ExposureSet) : exposure.ExposureSet :=
+  ⟨s.private_data, s.untrusted_content, s.exfil_vector⟩
+
+def operation : ifc_ops.Operation → ExposureProofs.Operation
+  | .ReadFiles => .ReadFiles
+  | .WriteFiles => .WriteFiles
+  | .EditFiles => .EditFiles
+  | .RunBash => .RunBash
+  | .GlobSearch => .GlobSearch
+  | .GrepSearch => .GrepSearch
+  | .WebSearch => .WebSearch
+  | .WebFetch => .WebFetch
+  | .GitCommit => .GitCommit
+  | .GitPush => .GitPush
+  | .CreatePr => .CreatePr
+  | .ManagePods => .ManagePods
+  | .SpawnAgent => .SpawnAgent
+
+/-- The extracted function succeeds and returns exactly the modeled bits. -/
+theorem project (s : exposure.ExposureSet) (op : ifc_ops.Operation) :
+    exposure.project_exposure s op =
+      ok (toExtracted (ExposureProofs.project_exposure (toModel s) (operation op))) := by
+  cases s with
+  | mk p u x => cases op <;>
+    simp [exposure.project_exposure, exposure.classify_operation, exposure.ExposureSet.set,
+      toExtracted, toModel, operation, ExposureProofs.project_exposure,
+      ExposureProofs.classify_operation, ExposureProofs.ExposureSet.union,
+      ExposureProofs.ExposureSet.singleton]
+
+/-- Repeated extracted projections agree with the model for every finite trace. -/
+theorem trace (ops : List ifc_ops.Operation) (s : exposure.ExposureSet) :
+    ops.foldlM exposure.project_exposure s =
+      ok (toExtracted (ops.foldl (fun a op =>
+        ExposureProofs.project_exposure a (operation op)) (toModel s))) := by
+  induction ops generalizing s with
+  | nil => rfl
+  | cons op ops ih =>
+    simp only [List.foldlM_cons, project, List.foldl_cons, bind_tc_ok]
+    exact ih _
+
+/-- No trace can reduce the number of exposure bits already set. -/
+theorem count_monotone (ops : List ifc_ops.Operation) (s : exposure.ExposureSet) :
+    ∃ t, ops.foldlM exposure.project_exposure s = ok t ∧
+      (toModel s).count ≤ (toModel t).count := by
+  refine ⟨_, trace ops s, ?_⟩
+  suffices ∀ a : ExposureProofs.ExposureSet, a.count ≤
+      (ops.foldl (fun b op => ExposureProofs.project_exposure b (operation op)) a).count from
+    this (toModel s)
+  induction ops with
+  | nil => exact fun _ => Nat.le_refl _
+  | cons op ops ih =>
+    intro a
+    rw [List.foldl_cons]
+    apply Nat.le_trans _ (ih _)
+    unfold ExposureProofs.project_exposure
+    split
+    · exact ExposureProofs.count_union_ge_left _ _
+    · exact Nat.le_refl _
+
+end ExposureProjection

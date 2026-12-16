@@ -8,26 +8,22 @@
 //! * `xtask scorecard`;
 //! * `xtask line-ratchet --strict`.
 //!
-//! Plus `fmt`, the one required gatehouse gate that needs nothing but the tree. On 2026-10-05
-//! two PRs (#3191, #3192) were pushed after a green prepush and both went red on Rustfmt and
-//! `gatehouse/required`, each costing a full five-gate cycle. Its command is not restated here:
-//! it is read from the gate definition the executor runs (`.gatehouse/gates/fmt.json`), so the
-//! two cannot drift (ADR 0007 G-1).
+//! The local and hosted Rustfmt gates both invoke the workspace Cargo alias `fmt-check`.
 //!
 //! Every gate gets a typed [`Verdict`]: `Pass`, `Fail(reason)` or `CouldNotRun(reason)`.
 //! `CouldNotRun` is never a pass (ADR 0007 A): a missing `cargo-audit` is a red with the install
 //! command in it, not a skip. The run exits non-zero on any verdict that is not `Pass`.
 //!
-//! Each gate is a child process whose exit status is read directly — never through a pipe, so the
-//! status is the gate's own and not `tail`'s. The gates are independent and read-only on the
-//! tree, so they run in parallel; the wall clock is the slowest gate, not the sum.
+//! Child-process gates use the command's exit status directly. The gates are independent and
+//! read-only on the tree, so they run in parallel.
 
 use std::path::Path;
 use std::process::{Command, Output};
 use std::time::{Duration, Instant};
 
 use anyhow::Result;
-use serde::Deserialize;
+
+mod verifier_sdk;
 
 /// The pinned cargo-audit, matching `.github/workflows/audit.yml` and the Fly runner image.
 const AUDIT_INSTALL: &str =
@@ -93,6 +89,19 @@ pub fn overall<'a>(verdicts: impl IntoIterator<Item = &'a Verdict>) -> Overall {
 fn last_lines(s: &str, n: usize) -> String {
     let lines: Vec<&str> = s.lines().collect();
     lines[lines.len().saturating_sub(n)..].join("\n")
+}
+
+/// Cargo can finish a failed parallel build with warnings from unrelated crates.
+fn first_cargo_error(stderr: &str) -> String {
+    let mut lines = stderr.lines();
+    let Some(message) = lines.find(|line| line.starts_with("error[") || line.starts_with("error:"))
+    else {
+        return String::new();
+    };
+    match lines.next().map(str::trim_start) {
+        Some(location) if location.starts_with("-->") => format!("{message}\n{location}"),
+        _ => message.to_owned(),
+    }
 }
 
 fn combined(out: &Output) -> String {
@@ -170,41 +179,6 @@ fn cargo_audit(root: &Path) -> Verdict {
     }
 }
 
-/// The required gatehouse `fmt` gate's definition — the file the executor runs. Its steps are
-/// the command; prepush does not keep a second copy of it (ADR 0007 G-1).
-const FMT_GATE_DEF: &str = ".gatehouse/gates/fmt.json";
-
-/// The part of a gate definition that says what to execute. Other fields (scope, capability,
-/// image) describe the sandbox, not the command, and are ignored here.
-#[derive(Debug, Deserialize)]
-struct GateCommand {
-    #[serde(default)]
-    cmd: Vec<serde_json::Value>,
-    #[serde(default)]
-    steps: Vec<GateStep>,
-}
-
-#[derive(Debug, Clone, PartialEq, Eq, Deserialize)]
-struct GateStep {
-    program: String,
-    args: Vec<String>,
-}
-
-/// The steps a gate definition runs. Only the `steps` shape is accepted: a definition that
-/// moved to `cmd`, or has neither, is a shape this reader does not know, and guessing would run
-/// something other than what the gate runs. That is a could-not-run, never a pass.
-fn gate_steps(def: &str) -> Result<Vec<GateStep>, String> {
-    let g: GateCommand =
-        serde_json::from_str(def).map_err(|e| format!("{FMT_GATE_DEF} does not parse: {e}"))?;
-    match (g.cmd.is_empty(), g.steps.is_empty()) {
-        (true, false) => Ok(g.steps),
-        (false, _) => Err(format!(
-            "{FMT_GATE_DEF} declares `cmd`; prepush reads only `steps` — teach it the new shape"
-        )),
-        (true, true) => Err(format!("{FMT_GATE_DEF} declares no steps")),
-    }
-}
-
 /// A formatting step's exit status: 0 is formatted, any other code is the gate's red (a diff, or
 /// a file rustfmt cannot parse — both red the required gate), and a signal never finished.
 fn classify_status(code: Option<i32>, output: &str) -> Verdict {
@@ -215,16 +189,7 @@ fn classify_status(code: Option<i32>, output: &str) -> Verdict {
     }
 }
 
-/// The required gatehouse `fmt` gate, run with the steps its definition declares.
 fn fmt_gate(root: &Path) -> Verdict {
-    let def = match std::fs::read_to_string(root.join(FMT_GATE_DEF)) {
-        Ok(d) => d,
-        Err(e) => return Verdict::CouldNotRun(format!("reading {FMT_GATE_DEF}: {e}")),
-    };
-    let steps = match gate_steps(&def) {
-        Ok(s) => s,
-        Err(e) => return Verdict::CouldNotRun(e),
-    };
     // A missing rustfmt component makes `cargo fmt` exit 1, the same code as a diff. Probe it
     // first so "not installed" is a could-not-run with the fix, not a formatting red.
     let mut probe = Command::new("cargo");
@@ -237,33 +202,38 @@ fn fmt_gate(root: &Path) -> Verdict {
             );
         }
     }
-    for step in &steps {
-        let shown = format!("{} {}", step.program, step.args.join(" "));
-        let mut cmd = Command::new(&step.program);
-        cmd.args(&step.args);
-        match run_child(cmd, root) {
-            Ok(out) => match classify_status(out.status.code(), &combined(&out)) {
-                Verdict::Pass => {}
-                Verdict::Fail(r) => return Verdict::Fail(format!("{shown}: {r}")),
-                Verdict::CouldNotRun(r) => return Verdict::CouldNotRun(format!("{shown}: {r}")),
-            },
-            Err(e) => return Verdict::CouldNotRun(format!("spawning {shown}: {e}")),
-        }
+    let mut cmd = Command::new("cargo");
+    cmd.arg("fmt-check");
+    match run_child(cmd, root) {
+        Ok(out) => classify_status(out.status.code(), &combined(&out)),
+        Err(e) => Verdict::CouldNotRun(format!("spawning cargo fmt-check: {e}")),
     }
-    Verdict::Pass
 }
 
 /// The gates, by name. A fn pointer per gate so the list is data and the runner is one loop.
 type Gate = (&'static str, fn(&Path) -> Verdict);
 
 const GATES: &[Gate] = &[
+    ("CI specification", |root| {
+        xtask_gate(root, &["ci-spec", "check"])
+    }),
+    (
+        "action-key census",
+        |root| match nucleus_action_key::census::check(root) {
+            Ok(_) => Verdict::Pass,
+            Err(error) => Verdict::Fail(format!("{error:#}")),
+        },
+    ),
     ("exemplar ratchet", exemplar_ratchet),
     ("cargo-audit (RUSTSEC)", cargo_audit),
     ("scorecard", |root| xtask_gate(root, &["scorecard"])),
     ("line ratchet --strict", |root| {
         xtask_gate(root, &["line-ratchet", "--strict"])
     }),
-    ("fmt (gatehouse gate)", fmt_gate),
+    ("workflow pipeline exit status", |root| {
+        xtask_gate(root, &["pipefail"])
+    }),
+    ("fmt (workspace Rustfmt)", fmt_gate),
     ("tests of affected crates", affected_tests),
 ];
 
@@ -290,33 +260,77 @@ fn affected_tests(root: &Path) -> Verdict {
         }
     };
     let names = String::from_utf8_lossy(&out.stdout).into_owned();
-    let mut cmd = Command::new("cargo");
-    cmd.args(["test", "--all-features", "--tests"]);
-    match out.status.code() {
+    let scope = match out.status.code() {
         Some(0) if names.trim().is_empty() => return Verdict::Pass,
-        Some(0) => {
-            for n in names.split_whitespace() {
-                cmd.args(["-p", n]);
-            }
-        }
-        Some(3) => {
-            cmd.arg("--workspace");
-        }
+        Some(0) => names
+            .split_whitespace()
+            .flat_map(|name| ["-p", name])
+            .collect(),
+        Some(3) => vec!["--workspace"],
         _ => {
             return Verdict::CouldNotRun(format!(
                 "scripts/affected-crates.sh {base} could not decide\n{}",
                 combined(&out)
             ));
         }
+    };
+    if scope.contains(&"--workspace") || scope.contains(&"nucleus-verifier-service") {
+        match verifier_sdk::reuse(root) {
+            Ok(true) => println!("prepush: reused pinned verifier SDK artifacts"),
+            Ok(false) => (),
+            Err(err) => eprintln!("prepush: could not reuse verifier SDK artifacts: {err}"),
+        }
     }
+    let mut probe = Command::new("cargo");
+    probe.args(["nextest", "--version"]);
+    let nextest_available = run_child(probe, root).is_ok_and(|output| output.status.success());
+    let mut cmd = Command::new("cargo");
+    let runner = if nextest_available {
+        let threads = std::env::var_os("RUST_TEST_THREADS").unwrap_or_else(|| {
+            std::thread::available_parallelism()
+                .map_or(1, |count| count.get().min(4))
+                .to_string()
+                .into()
+        });
+        cmd.args([
+            "nextest",
+            "run",
+            "--profile",
+            "default",
+            "--retries",
+            "0",
+            "--no-tests=pass",
+            "--ignore-default-filter",
+            "--status-level",
+            "fail",
+            "--final-status-level",
+            "fail",
+            "--failure-output",
+            "final",
+            "--test-threads",
+        ])
+        .arg(threads);
+        "cargo nextest run"
+    } else {
+        cmd.arg("test");
+        "cargo test"
+    };
+    cmd.args(["--all-features", "--tests"]).args(scope);
     match run_child(cmd, root) {
         Ok(o) if o.status.success() => Verdict::Pass,
-        Ok(o) => Verdict::Fail(format!(
-            "affected: {}\n{}",
-            names.split_whitespace().collect::<Vec<_>>().join(" "),
-            combined(&o)
-        )),
-        Err(e) => Verdict::CouldNotRun(format!("cannot run cargo test: {e}")),
+        Ok(o) => {
+            let failures = String::from_utf8_lossy(&o.stdout)
+                .lines()
+                .filter(|line| line.starts_with("test ") && line.ends_with(" ... FAILED"))
+                .collect::<Vec<_>>()
+                .join("\n");
+            let diagnostic = first_cargo_error(&String::from_utf8_lossy(&o.stderr));
+            Verdict::Fail(format!(
+                "affected: {names}\n{}\n{failures}\n{diagnostic}",
+                combined(&o)
+            ))
+        }
+        Err(e) => Verdict::CouldNotRun(format!("cannot run {runner}: {e}")),
     }
 }
 
@@ -473,6 +487,20 @@ mod tests {
     }
 
     #[test]
+    fn cargo_failure_keeps_the_first_error_and_source_location() {
+        let stderr = "warning: unused import\nerror[E0063]: missing field `parent`\n  --> src/tests.rs:335:9\nwarning: unused constant";
+        assert_eq!(
+            first_cargo_error(stderr),
+            "error[E0063]: missing field `parent`\n--> src/tests.rs:335:9"
+        );
+        assert_eq!(
+            first_cargo_error("error: linker failed"),
+            "error: linker failed"
+        );
+        assert_eq!(first_cargo_error("warning: unused constant"), "");
+    }
+
+    #[test]
     fn last_lines_keeps_the_tail_and_tolerates_short_input() {
         assert_eq!(last_lines("a\nb\nc\n", 2), "b\nc");
         assert_eq!(last_lines("a", 5), "a");
@@ -483,6 +511,7 @@ mod tests {
     fn the_owner_named_gates_and_fmt_are_all_listed() {
         let names: Vec<&str> = GATES.iter().map(|(n, _)| *n).collect();
         for want in [
+            "CI specification",
             "exemplar",
             "cargo-audit",
             "scorecard",
@@ -494,35 +523,6 @@ mod tests {
                 "{want} missing from {names:?}"
             );
         }
-    }
-
-    /// The command prepush runs is the one the committed gate definition declares, read from the
-    /// real file: a change to the gate is a change to prepush (ADR 0007 G-1).
-    #[test]
-    fn fmt_runs_the_committed_gate_definitions_steps() {
-        let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let def = std::fs::read_to_string(root.join(FMT_GATE_DEF)).expect("fmt gate definition");
-        let steps = gate_steps(&def).expect("fmt gate declares steps");
-        assert!(
-            steps
-                .iter()
-                .any(|s| s.program == "cargo" && s.args.first().map(String::as_str) == Some("fmt")),
-            "{steps:?}"
-        );
-    }
-
-    #[test]
-    fn an_unknown_gate_shape_could_not_run_rather_than_guess() {
-        assert!(gate_steps(r#"{"cmd":["cargo","fmt"],"steps":[]}"#).is_err());
-        assert!(gate_steps(r#"{"cmd":[],"steps":[]}"#).is_err());
-        assert!(gate_steps("not json").is_err());
-        assert_eq!(
-            gate_steps(r#"{"steps":[{"program":"p","args":["a"]}]}"#),
-            Ok(vec![GateStep {
-                program: "p".into(),
-                args: vec!["a".into()]
-            }])
-        );
     }
 
     #[test]

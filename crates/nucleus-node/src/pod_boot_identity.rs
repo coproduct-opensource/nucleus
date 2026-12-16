@@ -46,6 +46,12 @@ impl PreparedIdentity {
             id,
             state.authority.egress_record_signer(),
         );
+        if matches!(
+            nucleus_spec::isolation_profile::IsolationProfile::of(spec),
+            Ok(nucleus_spec::isolation_profile::IsolationProfile::EvalCell)
+        ) {
+            egress.sample_eval_refusals();
+        }
         let broker = broker_launch::start_broker_for_pod(broker_launch::BrokerInputs {
             state,
             spec,

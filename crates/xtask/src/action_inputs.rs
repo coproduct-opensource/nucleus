@@ -32,7 +32,7 @@
 //! `gatehouse-pin` makes about its third operand: a conjunct that could not be evaluated is not
 //! a conjunct that held.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -215,16 +215,7 @@ fn fetch_action_yml(uses: &str) -> Option<String> {
         if b64.is_empty() {
             continue;
         }
-        let dec = Command::new("base64")
-            .arg("-d")
-            .arg("-i")
-            .env("B64", &b64)
-            .output();
-        let decoded = match dec {
-            Ok(_) => base64_decode(&b64),
-            Err(_) => base64_decode(&b64),
-        };
-        if let Some(s) = decoded {
+        if let Some(s) = base64_decode(&b64) {
             return Some(s);
         }
     }
@@ -265,12 +256,40 @@ pub fn check(root: &Path, network: bool) -> Result<()> {
         );
     }
 
+    check_steps(root, &steps, network, fetch_action_yml)
+}
+
+fn check_steps(
+    root: &Path,
+    steps: &[Step],
+    network: bool,
+    mut fetch: impl FnMut(&str) -> Option<String>,
+) -> Result<()> {
+    // Cache declarations only within this invocation. The complete uses string
+    // distinguishes repositories and sub-actions sharing the same commit.
+    let mut pins = BTreeMap::<String, BTreeSet<String>>::new();
+    let mut reused = 0usize;
+    let mut remote = |uses: &str| {
+        if let Some(inputs) = pins.get(uses) {
+            reused += 1;
+            return Some(inputs.clone());
+        }
+        let inputs = declared_inputs(&fetch(uses)?);
+        if !inputs.is_empty()
+            && uses.split_once('@').is_some_and(|(_, rev)| {
+                rev.len() == 40 && rev.bytes().all(|b| b.is_ascii_hexdigit())
+            })
+        {
+            pins.insert(uses.to_owned(), inputs.clone());
+        }
+        Some(inputs)
+    };
     let mut failures = 0usize;
     let mut local_checked = 0usize;
     let mut remote_checked = 0usize;
     let mut unchecked: BTreeSet<String> = BTreeSet::new();
 
-    for s in &steps {
+    for s in steps {
         if s.with.is_empty() {
             continue;
         }
@@ -291,10 +310,10 @@ pub fn check(root: &Path, network: bool) -> Result<()> {
             local_checked += 1;
             declared_inputs(&src)
         } else if network {
-            match fetch_action_yml(&s.uses) {
-                Some(src) => {
+            match remote(&s.uses) {
+                Some(inputs) => {
                     remote_checked += 1;
-                    declared_inputs(&src)
+                    inputs
                 }
                 None => {
                     unchecked.insert(s.uses.clone());
@@ -331,6 +350,11 @@ pub fn check(root: &Path, network: bool) -> Result<()> {
          {remote_checked} against one fetched at its pinned ref",
         steps.len()
     );
+    if network {
+        println!(
+            "  reused pinned declarations for {reused} of {remote_checked} remote callers with metadata"
+        );
+    }
     if !unchecked.is_empty() {
         println!(
             "  not checked ({}): {}",
@@ -352,6 +376,65 @@ pub fn check(root: &Path, network: bool) -> Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn caller(action: &str, key: &str) -> Step {
+        Step {
+            file: "ci.yml".into(),
+            line: 1,
+            uses: action.into(),
+            with: vec![key.into()],
+        }
+    }
+    const FIRST: &str = "owner/repo/load@0123456789abcdef0123456789abcdef01234567";
+    const DECL: &str = "inputs:\n  path:\n    required: true\n";
+
+    #[test]
+    fn reuse_declarations_but_validate_every_call_and_isolate_subactions() {
+        let save = FIRST.replace("/load", "/save");
+        let next = FIRST.replace("@0", "@1");
+        let other = FIRST.replace("owner/", "other/");
+        let calls = [
+            caller(FIRST, "path"),
+            caller(&save, "path"),
+            caller(&next, "path"),
+            caller(&other, "path"),
+            caller(FIRST, "typo"),
+        ];
+        let mut reads = vec![];
+        let result = check_steps(Path::new("."), &calls, true, |name| {
+            reads.push(name.to_owned());
+            Some(DECL.into())
+        });
+        assert_eq!(reads, [FIRST, &save, &next, &other]);
+        assert_eq!(
+            result.unwrap_err().to_string(),
+            "1 `with:` key(s) no action declares"
+        );
+    }
+
+    #[test]
+    fn no_reuse_for_unresolved_metadata_or_moving_references() {
+        for action in [
+            FIRST,
+            "owner/repo@main",
+            "owner/repo@0123456",
+            "owner/repo@xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx",
+        ] {
+            let calls = std::array::from_fn::<_, 4, _>(|_| caller(action, "path"));
+            let mut count = 0;
+            check_steps(Path::new("."), &calls, true, |_| {
+                count += 1;
+                match count {
+                    1 => None,
+                    2 => Some("name: missing inputs".into()),
+                    _ => Some(DECL.into()),
+                }
+            })
+            .unwrap();
+            assert_eq!(count, if action == FIRST { 3 } else { 4 });
+            check_steps(Path::new("."), &calls, false, |_| panic!("offline fetch")).unwrap();
+        }
+    }
 
     #[test]
     fn inputs_are_read_from_an_action_yml() {
@@ -395,14 +478,14 @@ mod tests {
     #[test]
     fn the_local_action_callers_pass_only_declared_inputs() {
         let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-        let declared = declared_inputs(
-            &fs::read_to_string(root.join(".github/actions/gatehouse/action.yml")).unwrap(),
-        );
-        assert!(!declared.is_empty());
         for s in steps(&root).expect("parses") {
-            if !s.uses.starts_with("./.github/actions/gatehouse") {
+            let Some(path) = s.uses.strip_prefix("./.github/actions/") else {
                 continue;
-            }
+            };
+            let declared = declared_inputs(
+                &fs::read_to_string(root.join(".github/actions").join(path).join("action.yml"))
+                    .unwrap(),
+            );
             for k in &s.with {
                 assert!(
                     declared.contains(k) || UNIVERSAL.contains(&k.as_str()),
