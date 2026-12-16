@@ -8,6 +8,7 @@
 
 use nucleus_action_key::{closure, escapes};
 use std::path::Path;
+use std::{sync::Mutex, thread};
 
 #[test]
 fn every_crate_scans_and_the_escapes_are_the_known_set() {
@@ -23,15 +24,31 @@ fn every_crate_scans_and_the_escapes_are_the_known_set() {
     let mut untracked_targets: Vec<String> = Vec::new();
     let mut detail: Vec<String> = Vec::new();
 
+    // Re-lex each closure independently. Lock only to claim the next slot, so
+    // large closures can overlap without sharing a lexer or reordering results.
+    let mut comparisons: Vec<_> = ws.closures.keys().map(|name| (name, None)).collect();
+    let work = Mutex::new(comparisons.iter_mut());
+    let workers = thread::available_parallelism().map_or(1, |n| n.get().min(4));
+    thread::scope(|scope| {
+        for _ in 0..workers {
+            scope.spawn(|| {
+                for (name, result) in std::iter::from_fn(|| work.lock().unwrap().next()) {
+                    *result = Some(escapes::scan(&ws, root, &tracked, name));
+                }
+            });
+        }
+    });
+
     // One lexer for every crate, as `cargo xtask test-shards` holds one, and each answer held to
     // a fresh scan's: the cache is keyed by file, and this is the whole workspace's evidence that
     // nothing closure-dependent leaked into it.
     let mut lexer = escapes::Lexer::new(root);
-    for name in ws.closures.keys() {
+    for (name, fresh) in comparisons {
         let scan = lexer
             .scan(&ws, &tracked, name)
             .unwrap_or_else(|e| panic!("scanning {name}: {e:#}"));
-        let fresh = escapes::scan(&ws, root, &tracked, name)
+        let fresh = fresh
+            .expect("every closure must have an independent scan")
             .unwrap_or_else(|e| panic!("scanning {name} afresh: {e:#}"));
         assert_eq!(
             scan, fresh,
