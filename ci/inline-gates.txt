@@ -11,7 +11,16 @@
 # Regenerate with `cargo xtask ci-spec inline-gates > ci/inline-gates.txt`
 # (annotations are carried forward).
 #
-# UNCOVERED_CEILING = 89
+# UNCOVERED_CEILING = 73
+#
+# 83 → 73. Ten text reports reject incomplete producer and step evidence.
+# The verdict fixture checks each binding, draft condition and outcome pair.
+#
+# 87 → 83. Each live-path report rejects a skipped or missing outcome.
+# The hosted fixture checks all four reports against 36 producer and step pairs.
+#
+# 89 → 87. Tests now reports unit, SDK and doc results together. The hosted
+# verdict fixture falsifies each binding and rejects unplanned producer skips.
 #
 # 2026-10-14: 90 → 89. `The gate reads the machine report, not the console
 # (#2562)` (coverage-matrix.yml, `Mutation Testing`) is no longer an inline gate:
@@ -95,33 +104,32 @@ aeneas-oidc-spiffe.yml::aeneas-oidc-spiffe::Assert clean axiom set (no sorryAx /
 aeneas-oidc-spiffe.yml::aeneas-oidc-spiffe::Reject sorry (proof holes) | UNCOVERED: no falsifier yet
 aeneas.yml::aeneas-translate::Aeneas Lean 4 translation | UNCOVERED: no falsifier yet
 aeneas.yml::aeneas-translate::Verify generated Lean matches committed | UNCOVERED: no falsifier yet
-aeneas.yml::aeneas-translate::Reject sorry (proof holes) | UNCOVERED: no falsifier yet
+aeneas.yml::aeneas-translate::Reject sorry (proof holes) | crates/ci-spec/tests/lean_proof_inputs.rs executes the workflow step against failure and clean fixtures
 ci-assurance.yml::live-parity::Ledger == branch protection; queue pin == ruleset | falsified by crates/ci-spec/tests/live_parity.rs (CI-LP-MISSING/EXTRA/QUEUE/STRICT/VACUOUS fixtures); exit 2 is red in the step
 ci-assurance.yml::trace-check::Replay 24h of merge-queue events through CiSpec.Queue | falsified by crates/ci-spec/src/trace.rs fixtures (a violation, a vacuous window, a truncated window); exit 2 is red in the step
 ci-spec-lean.yml::ci-spec-lean::Ban sorry / admit / native_decide / sorryAx in the CI model | falsified by the "The sorry-ban REDs on a planted sorry" step in the same job, every run
 ci-spec-lean.yml::ci-spec-lean::The sorry-ban REDs on a planted sorry | self-falsifying: internal perturbation (plants a sorry, asserts the grep finds it)
-ci.yml::test::Report | UNCOVERED: relay of a consolidated step's outcome to this required context; the relayed step carries the falsifier
-ci.yml::doctests::Report | UNCOVERED: relay of a consolidated step's outcome to this required context; the relayed step carries the falsifier
+ci.yml::test::Report | ci/test-text-gate-verdict.mts falsifies unit, SDK, doc and producer results
 ci.yml::owasp-gauntlet::Report | UNCOVERED: relay of a consolidated step's outcome to this required context; the relayed step carries the falsifier
 ci.yml::policy-kernel-parity::Report | UNCOVERED: relay of a consolidated step's outcome to this required context; the relayed step carries the falsifier
-ci.yml::declassify-sink-scope-enforced::Report | UNCOVERED: relay of a consolidated step's outcome to this required context; the relayed step carries the falsifier
-ci.yml::cross-pod-lineage::Report | UNCOVERED: relay of a consolidated step's outcome to this required context; the relayed step carries the falsifier
-ci.yml::c1-inbound-fences-enforced::Report | UNCOVERED: relay of a consolidated step's outcome to this required context; the relayed step carries the falsifier
+ci.yml::declassify-sink-scope-enforced::Report | falsified by ci/test-text-gate-verdict.mts in text-gates
+ci.yml::cross-pod-lineage::Report | falsified by ci/test-text-gate-verdict.mts in text-gates
+ci.yml::c1-inbound-fences-enforced::Report | falsified by ci/test-text-gate-verdict.mts in text-gates
 ci.yml::clippy::Require the verified SDK producer | falsified by ci/verifier-sdk-gates.rb in verifier-sdk
 ci.yml::verifier-sdk::Verify both embedded SDK digests | falsified by ci/verifier-sdk-gates.rb in verifier-sdk
 ci.yml::workspace-tests::Require the verified SDK producer | falsified by ci/verifier-sdk-gates.rb in verifier-sdk
-ci.yml::gates-can-fail::Report | UNCOVERED: relay of a consolidated step's outcome to this required context; the relayed step carries the falsifier
-ci.yml::verify-strict::Report | UNCOVERED: no falsifier yet
+ci.yml::gates-can-fail::Report | falsified by ci/test-text-gate-verdict.mts in text-gates
+ci.yml::verify-strict::Report | ci/test-text-gate-verdict.mts checks the draft condition and all producer and step outcomes
 ci.yml::sandbox-trusted-base-gate::Report | UNCOVERED: no falsifier yet
-ci.yml::failclosed-verifier-gate::Report | UNCOVERED: no falsifier yet
-ci.yml::mediation-gate::Report | UNCOVERED: no falsifier yet
-ci.yml::north-star-ledger::Report | UNCOVERED: no falsifier yet
-ci.yml::extracted-callsites::Report | UNCOVERED: no falsifier yet
-ci.yml::task-compiler-offline::Report | UNCOVERED: no falsifier yet
-ci.yml::ingest-hash-gate::Report | UNCOVERED: no falsifier yet
-ci.yml::kani-divergence-gate::Report | UNCOVERED: no falsifier yet
-ci.yml::sealed-home-gate::Report | UNCOVERED: no falsifier yet
-ci.yml::declassify-governor-keys-sealed::Report | UNCOVERED: no falsifier yet
+ci.yml::failclosed-verifier-gate::Report | ci/test-text-gate-verdict.mts checks the draft condition and all producer and step outcomes
+ci.yml::mediation-gate::Report | ci/test-text-gate-verdict.mts checks the draft condition and all producer and step outcomes
+ci.yml::north-star-ledger::Report | ci/test-text-gate-verdict.mts checks the draft condition and all producer and step outcomes
+ci.yml::extracted-callsites::Report | ci/test-text-gate-verdict.mts checks the draft condition and all producer and step outcomes
+ci.yml::task-compiler-offline::Report | ci/test-text-gate-verdict.mts checks the draft condition and all producer and step outcomes
+ci.yml::ingest-hash-gate::Report | ci/test-text-gate-verdict.mts checks the draft condition and all producer and step outcomes
+ci.yml::kani-divergence-gate::Report | ci/test-text-gate-verdict.mts checks the draft condition and all producer and step outcomes
+ci.yml::sealed-home-gate::Report | ci/test-text-gate-verdict.mts checks the draft condition and all producer and step outcomes
+ci.yml::declassify-governor-keys-sealed::Report | ci/test-text-gate-verdict.mts checks the draft condition and all producer and step outcomes
 ck-policy-aeneas.yml::ck-policy-aeneas::Verify generated Lean matches committed (drift gate) | UNCOVERED: no falsifier yet
 ck-policy-aeneas.yml::ck-policy-aeneas::Ban sorry / admit / native_decide in our proof file | UNCOVERED: no falsifier yet
 ck-policy-lean.yml::ck-policy-lean::Ban sorry / admit / native_decide / sorryAx in ck-policy Lean | UNCOVERED: no falsifier yet
@@ -162,6 +170,6 @@ tpm-and-net-isolation.yml::tpm-credential-activation::Assert the TPM stack is pr
 tpm-and-net-isolation.yml::guest-net-isolation::Assert netns + iptables are available | UNCOVERED: no falsifier yet
 trust-registry.yml::enrollment-gate::Determine the single claimed domain | UNCOVERED: no falsifier yet
 trust-registry.yml::enrollment-gate::Request OIDC proof-of-control token | UNCOVERED: no falsifier yet
-uniform-primitive-lean.yml::uniform-primitive-lean::Reject sorry / admit (the spine must stay sorry-free) | UNCOVERED: no falsifier yet
-uniform-primitive-lean.yml::uniform-primitive-lean::Axiom ratchet (layer-bridge count = distance-to-done; may only drop) | UNCOVERED: no falsifier yet
+uniform-primitive-lean.yml::uniform-primitive-lean::Reject sorry / admit (the spine must stay sorry-free) | crates/ci-spec/tests/lean_proof_inputs.rs executes the workflow step against failure and clean fixtures
+uniform-primitive-lean.yml::uniform-primitive-lean::Axiom ratchet (layer-bridge count = distance-to-done; may only drop) | crates/ci-spec/tests/lean_proof_inputs.rs executes the workflow step against failure and clean fixtures
 ci.yml::text-gates::Outcomes | ci/test-text-gate-verdict.mts injects a missing or unsuccessful outcome for each gate

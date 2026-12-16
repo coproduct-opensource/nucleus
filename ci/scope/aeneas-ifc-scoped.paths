@@ -1,0 +1,9 @@
+.github/actions/hydrate-mathlib/MathlibImports.lean
+.github/actions/hydrate-mathlib/action.yml
+.github/actions/setup-aeneas/action.yml
+.github/workflows/aeneas-ifc-scoped-noop.yml
+.github/workflows/aeneas-ifc-scoped.yml
+ci/scope/aeneas-ifc-scoped.paths
+crates/ci-scope/**
+crates/nucleus-ifc-kernel/**
+crates/portcullis-core/lean/**
