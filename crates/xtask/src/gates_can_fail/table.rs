@@ -390,7 +390,7 @@ pub fn probes() -> Vec<Probe> {
             perturb: pert!(perturb_ingest_hashed),
         },
         Probe {
-            family: script("check-sandbox-trusted-base.sh", ""),
+            family: xtask("sandbox-trusted-base"),
             target: "sandbox-trusted-base.txt",
             desc: "a pinned_by naming a nonexistent test",
             perturb: pert!(perturb_trusted_base),

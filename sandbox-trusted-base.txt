@@ -10,7 +10,7 @@
 #
 # Each line is one component of the guest-to-host boundary, and each carries
 # either the test that pins it or an explicit UNPINNED with a reason.
-# `scripts/check-sandbox-trusted-base.sh` verifies that every named test ACTUALLY
+# `cargo xtask sandbox-trusted-base` verifies that every named test ACTUALLY
 # EXISTS in the tree — a manifest whose references are not checked is prose — and
 # ratchets the UNPINNED count so the unpinned set can only shrink.
 #

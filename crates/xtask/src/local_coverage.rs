@@ -360,6 +360,8 @@ mod tests {
     #[test]
     fn the_probe_table_names_its_gates_without_the_suffix() {
         let got = probed();
+        assert!(got.contains("xtask sandbox-trusted-base"));
+        assert!(!got.contains("check-sandbox-trusted-base"));
         assert!(got.contains("check-kani-divergence"), "{got:?}");
         assert!(got.contains("check-line-ratchet"), "{got:?}");
         assert!(!got.iter().any(|g| g.ends_with(".sh")), "{got:?}");

@@ -354,6 +354,8 @@ enum Command {
         #[arg(long)]
         ledger_only: bool,
     },
+    /// Check the sandbox manifest pins and exact unpinned ceiling.
+    SandboxTrustedBase,
     /// The scan-vs-allowlist family, decided once instead of by five copies of the same
     /// `#[cfg(test)]`-stripping awk program. Adds what the copies cannot say: a pattern that
     /// matches nothing has stopped watching, and an allowlist may only shrink.
@@ -724,6 +726,7 @@ mod proof_obligations;
 mod push_auth;
 mod release_reference;
 mod rerun_plan;
+mod sandbox_trusted_base;
 mod schedule_liveness;
 mod scoreboard;
 mod scorecard;
@@ -954,6 +957,7 @@ fn main() -> Result<()> {
                 assurance_required::check(&root)
             }
         }
+        Command::SandboxTrustedBase => sandbox_trusted_base::check(&repo_root()?),
         Command::AllowlistGates { parity } => {
             let root = std::env::current_dir()?;
             if parity {
