@@ -6,6 +6,7 @@ import CiSpec.SvidRegistry
    after a lost reply. The clock and overlap are process-local. This models
    anchor selection, not certificate parsing, thread scheduling or recovery
    of a root after restart. -/
+set_option genSizeOf false
 set_option autoImplicit false
 namespace CiSpec.SvidMigration.Registry.Rollover
 
@@ -16,7 +17,10 @@ structure State where
   expiry : Nat
   high : Nat
   prior : Option (Nat × Nat)
-  deriving DecidableEq
+
+local instance : DecidableEq State := by
+  intro a b
+  cases a <;> cases b <;> simp <;> infer_instance
 
 def accepts (s : State) (root now : Nat) : Prop :=
   s.high ≤ now ∧ s.start ≤ now ∧ now < s.expiry ∧
@@ -41,7 +45,7 @@ def valid (s : State) (c : Cutover) : Prop :=
   s.high ≤ c.now ∧ s.start ≤ c.now ∧ c.now < s.expiry ∧ clear s c.now = true ∧
   c.now ≤ c.stop ∧ c.stop ≤ s.expiry ∧ c.stop < c.expiry
 
-instance (s : State) (c : Cutover) : Decidable (valid s c) := by
+local instance (s : State) (c : Cutover) : Decidable (valid s c) := by
   unfold valid
   infer_instance
 

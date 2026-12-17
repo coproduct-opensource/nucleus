@@ -5,6 +5,7 @@ import CiSpec.SvidMigration
    if acknowledgement was lost. Storage rollback, cloned registries and
    forged acknowledgements are outside this assumption. The grant authorizes
    one issuance attempt. This model does not implement a persistent store. -/
+set_option genSizeOf false
 set_option autoImplicit false
 namespace CiSpec.SvidMigration.Registry
 
@@ -20,7 +21,10 @@ inductive Delivery where
   | interrupted
   | lost
   | acknowledged
-  deriving DecidableEq
+
+local instance : DecidableEq Delivery := by
+  intro a b
+  cases a <;> cases b <;> simp <;> infer_instance
 
 /-- The compare and freshness checks run against the durable state at commit.
     Only a successful acknowledgement permits signing. -/
