@@ -71,6 +71,7 @@ What must be true before Nucleus can be called enterprise-ready. This page conso
 | Item | Status | Detail |
 |------|--------|--------|
 | SPIFFE identity deployment | Implemented | Code exists for mTLS + cert management. No SPIRE deployment or integration testing. |
+| Established composite TLS sessions | Proposed policy, model only | The [Lean model](../ci/lean/CiSpec/SvidChannel.lean) checks current root eligibility, peer identity, certificate expiry and authorization at each delivery. Once a reader observes the retirement deadline, later traffic key updates and clock rollback cannot restore access under that root. The model assumes trusted time and a serialized decision and delivery. Runtime enforcement, concurrent delivery and cross-process revocation remain open. |
 | Firecracker in production | Tested | Real jailer invocation + iptables. Linux+KVM only. Not deployed to production infrastructure. |
 | Audit log S3 sink | Implemented | Ed25519-signed SHA-256 chain with optional S3 append-only sink. Not production-tested. |
 | Fleet lockdown (`nucleus lockdown`) | Tested | Drops agents to read-only via gRPC streaming (sub-second). Not deployed. |
