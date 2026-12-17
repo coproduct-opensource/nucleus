@@ -33,6 +33,7 @@ on:
       - "scripts/tpm-credential-activation-check.sh"
       - "scripts/net-guest-isolation-check.sh"
       - ".github/workflows/tpm-and-net-isolation.yml"
+      - ".github/actions/ubuntu-tools/**"
   pull_request:
     paths:
       - "crates/nucleus-identity/**"
@@ -40,6 +41,7 @@ on:
       - "scripts/tpm-credential-activation-check.sh"
       - "scripts/net-guest-isolation-check.sh"
       - ".github/workflows/tpm-and-net-isolation.yml"
+      - ".github/actions/ubuntu-tools/**"
   workflow_dispatch:
 
 permissions:
@@ -67,9 +69,9 @@ jobs:
           cache-on-failure: false
 
       - name: Install swtpm + tpm2-tools + xxd
-        # Also on the self-hosted pods (they have sudo): image 0.2.2 bakes
-        # swtpm/tpm2-tools but not xxd, which the check script uses.
-        run: command -v swtpm >/dev/null && command -v xxd >/dev/null || { sudo apt-get update && sudo apt-get install -y -qq swtpm tpm2-tools xxd; }
+        uses: ./.github/actions/ubuntu-tools
+        with:
+          profile: tpm
 
       # Assert the stack is actually present, so a broken install cannot make the
       # check skip to a false green (belt-and-braces with TPM_REQUIRE below).

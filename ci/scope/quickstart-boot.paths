@@ -14,6 +14,8 @@
 ci/scope/quickstart-boot.paths
 crates/ci-scope/**
 .github/actions/musl-compiler-cache/action.yml
+.github/actions/ubuntu-tools/action.yml
+.github/actions/ubuntu-tools/main.rs
 Cargo.lock
 rust-toolchain.toml
 

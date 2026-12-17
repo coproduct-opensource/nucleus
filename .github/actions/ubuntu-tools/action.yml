@@ -1,0 +1,15 @@
+name: Install Ubuntu tools
+description: Use only the hosted Ubuntu archive for a fixed CI package set
+inputs:
+  profile:
+    description: musl, podlist, boot or tpm
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        TOOL_PROFILE: ${{ inputs.profile }}
+      run: |
+        rustc --edition 2021 "$GITHUB_ACTION_PATH/main.rs" -o "$RUNNER_TEMP/ubuntu-tools"
+        "$RUNNER_TEMP/ubuntu-tools" "$TOOL_PROFILE"
