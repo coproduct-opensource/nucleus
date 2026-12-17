@@ -32,6 +32,22 @@ impl Generation {
             .as_ref()
             .and_then(|(old, end)| (now < *end).then_some((old.as_ref(), *end)))
     }
+
+    // Both export and comparison use the same exclusive retirement boundary.
+    fn bundle_tail(&self, now: i64) -> (&[u8], i64) {
+        match self.retiring(now) {
+            Some((old, until)) => (old.certificate(), until),
+            None => (&[], self.end),
+        }
+    }
+
+    fn matches_bundle(&self, copy: &Bundle, now: i64) -> bool {
+        let (tail, deadline) = self.bundle_tail(now);
+        copy.generation == self.number
+            && copy.refresh_by == deadline
+            && copy.trust_domain == self.current.domain
+            && copy.der.strip_prefix(self.current.certificate()) == Some(tail)
+    }
 }
 
 pub struct Publisher {
@@ -41,6 +57,7 @@ pub struct Publisher {
 
 #[derive(Clone)]
 pub struct Subscriber {
+    cache: Option<watch::Receiver<Bundle>>,
     rx: watch::Receiver<Arc<Generation>>,
 }
 
@@ -68,6 +85,7 @@ impl IssuingGeneration {
 
 /// Public material for the current instant. Consumers must observe the next
 /// generation or refresh at the deadline, whichever comes first.
+#[derive(PartialEq, Eq)]
 pub struct Bundle {
     pub generation: u64,
     pub trust_domain: String,
@@ -127,7 +145,18 @@ impl Publisher {
 
     pub fn subscribe(&self) -> Subscriber {
         Subscriber {
+            cache: None,
             rx: self.tx.subscribe(),
+        }
+    }
+
+    /// Require a live cache matching this publisher at every chain decision.
+    /// Refresh the cache from an ordinary subscriber. It can deny verification
+    /// but cannot supply authority or extend a retiring root's lifetime.
+    pub fn subscribe_with_cache(&self, cache: watch::Receiver<Bundle>) -> Subscriber {
+        Subscriber {
+            cache: Some(cache),
+            ..self.subscribe()
         }
     }
 
@@ -207,18 +236,36 @@ impl Subscriber {
 
     pub fn bundle(&self, now: i64) -> Result<Bundle, Error> {
         let g = self.latest(now)?;
-        let mut der = g.current.certificate().to_vec();
-        let mut refresh_by = g.end;
-        if let Some((old, end)) = g.retiring(now) {
-            der.extend_from_slice(old.certificate());
-            refresh_by = end;
-        }
+        let (tail, refresh_by) = g.bundle_tail(now);
         Ok(Bundle {
             generation: g.number,
             trust_domain: g.current.domain.clone(),
             refresh_by,
-            der,
+            der: [g.current.certificate(), tail].concat(),
         })
+    }
+
+    fn check_cache(&self, g: &Generation, now: i64) -> Result<(), Error> {
+        if let Some(rx) = &self.cache
+            && (!g.matches_bundle(&rx.borrow(), now) || rx.has_changed().is_err())
+        {
+            return Err(Error::Profile);
+        }
+        Ok(())
+    }
+
+    /// Require a caller's copy to match the complete live bundle. During
+    /// rotation the retiring root disappears without a generation change.
+    /// Only publisher keys verify the chain. The copy supplies no authority.
+    pub fn verify_with_bundle(
+        &self,
+        copy: &Bundle,
+        ca: &[u8],
+        leaf: &[u8],
+        expected: &Identity,
+        now: i64,
+    ) -> Result<Verified, Error> {
+        self.verify_at(Some(copy), ca, leaf, expected, now)
     }
 
     pub fn verify_chain(
@@ -228,7 +275,22 @@ impl Subscriber {
         expected: &Identity,
         now: i64,
     ) -> Result<Verified, Error> {
+        self.verify_at(None, ca, leaf, expected, now)
+    }
+
+    fn verify_at(
+        &self,
+        copy: Option<&Bundle>,
+        ca: &[u8],
+        leaf: &[u8],
+        expected: &Identity,
+        now: i64,
+    ) -> Result<Verified, Error> {
         let g = self.latest(now)?;
+        if copy.is_some_and(|b| !g.matches_bundle(b, now)) {
+            return Err(Error::Profile);
+        }
+        self.check_cache(&g, now)?;
         let (by, key) = match g.current.verify_chain(ca, leaf, expected, now) {
             Ok(key) => (VerifiedBy::Current, key),
             Err(err) => {
@@ -239,15 +301,22 @@ impl Subscriber {
                 )
             }
         };
-        // Reject a verification that raced with publication.
-        if !Arc::ptr_eq(&g, &self.latest(now)?) {
-            return Err(Error::Profile);
-        }
+        // No cache lock spans signature verification. Recheck before the
+        // final generation fence so a closed or stale cache cannot pass here.
+        self.confirm(&g, now)?;
         Ok(Verified {
             generation: g.number,
             by,
             key,
         })
+    }
+
+    fn confirm(&self, g: &Arc<Generation>, now: i64) -> Result<(), Error> {
+        self.check_cache(g, now)?;
+        if !Arc::ptr_eq(g, &self.latest(now)?) {
+            return Err(Error::Profile);
+        }
+        Ok(())
     }
 }
 
@@ -255,6 +324,33 @@ impl Subscriber {
 mod tests {
     use super::*;
     use crate::composite::SigningKey;
+
+    #[test]
+    fn confirm_requires_the_exact_live_cache_with_or_without_overlap() -> Result<(), Error> {
+        let mut roots = Publisher::new("example.org", Validity::new(10, 1000)?)?;
+        roots.rotate(100, 200, 1200)?;
+        let source = roots.subscribe();
+        for now in [199, 200] {
+            let (tx, rx) = watch::channel(source.bundle(now)?);
+            let reader = roots.subscribe_with_cache(rx);
+            let g = reader.latest(now)?;
+            reader.check_cache(&g, now)?;
+            // Change the cache between the initial check and confirmation.
+            let mut short = source.bundle(now)?;
+            short.der.pop();
+            tx.send_replace(short);
+            assert!(matches!(reader.confirm(&g, now), Err(Error::Profile)));
+            let mut long = source.bundle(now)?;
+            long.der.push(0);
+            tx.send_replace(long);
+            assert!(matches!(reader.confirm(&g, now), Err(Error::Profile)));
+            tx.send_replace(source.bundle(now)?);
+            reader.confirm(&g, now)?;
+            drop(tx);
+            assert!(matches!(reader.confirm(&g, now), Err(Error::Profile)));
+        }
+        Ok(())
+    }
 
     #[test]
     fn read_and_cutover_have_a_single_order() -> Result<(), Error> {

@@ -4,6 +4,7 @@
 //!   * per runner label: job count, run-time and queue-wait distributions;
 //!   * the wall clock (first job created → last job completed) and the
 //!     last completed job, including its runner wait;
+//!   * the longest observed creation-to-start waits for assigned jobs;
 //!   * the longest jobs with their two longest steps;
 //!   * setup overhead (checkout / toolchain / cache steps) vs. real work.
 //!
@@ -22,11 +23,15 @@ const REPO: &str = "coproduct-opensource/nucleus";
 
 #[derive(Deserialize)]
 struct RunList {
+    total_count: usize,
     workflow_runs: Vec<Run>,
 }
 
 #[derive(Deserialize, Clone)]
 struct Run {
+    run_attempt: u64,
+    head_sha: String,
+    status: String,
     id: u64,
     head_branch: Option<String>,
     created_at: String,
@@ -36,11 +41,13 @@ struct Run {
 
 #[derive(Deserialize)]
 struct JobList {
+    total_count: usize,
     jobs: Vec<Job>,
 }
 
 #[derive(Deserialize, Clone)]
 struct Job {
+    head_sha: String,
     id: u64,
     run_id: u64,
     run_attempt: u64,
@@ -220,6 +227,25 @@ fn active_seconds(job: &Job) -> Option<i64> {
     (end >= start).then_some(end - start)
 }
 
+// GitHub's job creation timestamp can follow prerequisite completion.
+// This interval excludes earlier workflow time and can include scheduling
+// delays besides runner contention. Never sum parallel waits as wall time.
+fn wait_seconds(job: &Job) -> Option<i64> {
+    job.runner_id.filter(|id| *id > 0)?;
+    let created = epoch(&job.created_at)?;
+    let started = epoch(job.started_at.as_deref()?)?;
+    (started >= created).then_some(started - created)
+}
+
+fn longest_waits(jobs: &[Job]) -> Vec<(i64, &Job)> {
+    let mut waits: Vec<_> = jobs
+        .iter()
+        .filter_map(|j| Some((wait_seconds(j)?, j)))
+        .collect();
+    waits.sort_unstable_by_key(|(secs, job)| (std::cmp::Reverse(*secs), job.id));
+    waits
+}
+
 fn print_attempt_costs(jobs: &[Job]) {
     let mut total = 0;
     let mut retries = 0;
@@ -243,6 +269,90 @@ fn print_attempt_costs(jobs: &[Job]) {
     );
 }
 
+fn inventory<T>(
+    pages: impl IntoIterator<Item = (usize, Vec<T>)>,
+    id: impl Fn(&T) -> u64,
+) -> Result<Vec<T>> {
+    let mut total = None;
+    let mut rows = Vec::new();
+    let mut seen = std::collections::BTreeSet::new();
+    for (count, page) in pages {
+        if total.replace(count).is_some_and(|prior| prior != count) {
+            bail!("inventory changed during pagination");
+        }
+        for row in page {
+            if !seen.insert(id(&row)) {
+                bail!("duplicate inventory entry");
+            }
+            rows.push(row);
+        }
+    }
+    if total != Some(rows.len()) {
+        bail!(
+            "incomplete inventory: expected {total:?}, received {}",
+            rows.len()
+        );
+    }
+    Ok(rows)
+}
+
+fn jobs_for(run: &Run, filter: &str) -> Result<Vec<Job>> {
+    let pages: Vec<JobList> = serde_json::from_str(&gh_api(&format!(
+        "repos/{REPO}/actions/runs/{}/jobs?per_page=100&filter={filter}",
+        run.id
+    ))?)?;
+    validate_jobs(run, filter, pages)
+}
+
+fn validate_jobs(run: &Run, filter: &str, pages: Vec<JobList>) -> Result<Vec<Job>> {
+    let mut jobs = inventory(pages.into_iter().map(|p| (p.total_count, p.jobs)), |j| j.id)?;
+    for j in &mut jobs {
+        if j.run_id != run.id
+            || j.head_sha != run.head_sha
+            || j.run_attempt == 0
+            || j.run_attempt > run.run_attempt
+        {
+            bail!("inconsistent job identity or attempt for job {}", j.id);
+        }
+        if j.workflow_name.is_empty() {
+            j.workflow_name = run.name.clone().unwrap_or_default();
+        }
+    }
+    if filter == "all" && run.status == "completed" {
+        let attempts: std::collections::BTreeSet<_> = jobs.iter().map(|j| j.run_attempt).collect();
+        if attempts.is_empty() || u64::try_from(attempts.len())? != run.run_attempt {
+            bail!("missing completed workflow attempt");
+        }
+    }
+    Ok(jobs)
+}
+
+// Keep the API fan-out bounded and preserve workflow ordering even if a later
+// request completes first. A failed batch never yields a partial report.
+fn collect_jobs(runs: &[Run], fetch: impl Fn(&Run) -> Result<Vec<Job>> + Sync) -> Result<Vec<Job>> {
+    let mut jobs = Vec::new();
+    let mut ids = std::collections::BTreeSet::new();
+    for batch in runs.chunks(4) {
+        std::thread::scope(|scope| -> Result<()> {
+            let handles: Vec<_> = batch.iter().map(|run| scope.spawn(|| fetch(run))).collect();
+            for (run, handle) in batch.iter().zip(handles) {
+                let rows = handle
+                    .join()
+                    .map_err(|_| anyhow!("job collector panicked"))?
+                    .with_context(|| format!("jobs for workflow {}", run.id))?;
+                for job in rows {
+                    if !ids.insert(job.id) {
+                        bail!("job {} appears in multiple workflows", job.id);
+                    }
+                    jobs.push(job);
+                }
+            }
+            Ok(())
+        })?;
+    }
+    Ok(jobs)
+}
+
 pub fn ci_timings(sha: Option<String>, top: usize, json: bool, merge_group: bool) -> Result<()> {
     let sha = match sha {
         Some(s) => s,
@@ -257,33 +367,27 @@ pub fn ci_timings(sha: Option<String>, top: usize, json: bool, merge_group: bool
         "repos/{REPO}/actions/runs?head_sha={sha}&per_page=100{event}"
     ))?)
     .context("parse run list")?;
-    let runs: Vec<Run> = pages
-        .into_iter()
-        .flat_map(|page| page.workflow_runs)
-        .collect();
-    if runs.is_empty() {
-        bail!("no workflow runs for {sha}");
+    let runs = inventory(
+        pages.into_iter().map(|p| (p.total_count, p.workflow_runs)),
+        |r| r.id,
+    )?;
+    let first = runs
+        .first()
+        .with_context(|| format!("no workflow runs for {sha}"))?;
+    if merge_group
+        && runs.iter().any(|r| {
+            r.event != "merge_group" || r.head_sha != sha || r.head_branch != first.head_branch
+        })
+    {
+        bail!("mixed merge-group identities");
     }
     let admission = if merge_group {
         admission_wait(&runs)?
     } else {
         None
     };
-    let mut jobs: Vec<Job> = Vec::new();
     let filter = if merge_group { "all" } else { "latest" };
-    for run in &runs {
-        let pages: Vec<JobList> = serde_json::from_str(&gh_api(&format!(
-            "repos/{REPO}/actions/runs/{}/jobs?per_page=100&filter={filter}",
-            run.id
-        ))?)
-        .with_context(|| format!("parse jobs of run {}", run.id))?;
-        for mut j in pages.into_iter().flat_map(|page| page.jobs) {
-            if j.workflow_name.is_empty() {
-                j.workflow_name = run.name.clone().unwrap_or_default();
-            }
-            jobs.push(j);
-        }
-    }
+    let jobs = collect_jobs(&runs, |r| jobs_for(r, filter))?;
     if json {
         // Raw-ish dump for further analysis: one object per job.
         let v: Vec<serde_json::Value> = jobs
@@ -291,7 +395,7 @@ pub fn ci_timings(sha: Option<String>, top: usize, json: bool, merge_group: bool
             .map(|j| {
                 serde_json::json!({
                     "id": j.id, "run_id": j.run_id, "attempt": j.run_attempt, "runner_id": j.runner_id,
-                    "active_seconds": active_seconds(j),
+                    "active_seconds": active_seconds(j), "wait_seconds": wait_seconds(j),
                     "group_admission_seconds": admission,
                     "workflow": j.workflow_name, "job": j.name, "labels": j.labels,
                     "status": j.status, "conclusion": j.conclusion,
@@ -375,53 +479,63 @@ pub fn ci_timings(sha: Option<String>, top: usize, json: bool, merge_group: bool
             last.name,
             last.labels.join(","),
             mins(c - t0),
-            mins(s - c),
+            wait_seconds(last)
+                .map(mins)
+                .unwrap_or_else(|| "unknown".into()),
             mins(e - s)
         );
     }
 
-    println!("\n## per runner label (successful jobs)");
+    let waits = longest_waits(&jobs);
     println!(
-        "| label | jobs | run median | run p90 | run max | run sum | queue median | queue p90 | queue max |"
+        "\n## longest {top} creation-to-start waits ({} assigned with valid times out of {} jobs)",
+        waits.len(),
+        jobs.len()
     );
-    println!("|---|---|---|---|---|---|---|---|---|");
-    let mut labels: Vec<String> = jobs.iter().map(|j| j.labels.join(",")).collect();
-    labels.sort();
-    labels.dedup();
-    for lab in labels {
-        let rs: Vec<&&Job> = done
-            .iter()
-            .filter(|j| j.labels.join(",") == lab && j.conclusion.as_deref() == Some("success"))
-            .collect();
-        if rs.is_empty() {
-            continue;
+    for (secs, j) in waits.into_iter().take(top) {
+        println!(
+            "- {} [{}] {} / {} (job {}, attempt {}, run {})",
+            mins(secs),
+            j.labels.join(","),
+            j.workflow_name,
+            j.name,
+            j.id,
+            j.run_attempt,
+            active_seconds(j)
+                .map(mins)
+                .unwrap_or_else(|| "unknown".into())
+        );
+    }
+
+    println!("\n## per runner label (successful jobs with valid runner and wait times)");
+    println!(
+        "| label | jobs | run median | run p90 | run max | run sum | wait median | wait p90 | wait p95 | wait max |"
+    );
+    println!("|---|---|---|---|---|---|---|---|---|---|");
+    let mut labels: BTreeMap<String, (Vec<i64>, Vec<i64>)> = BTreeMap::new();
+    for j in &done {
+        if j.conclusion.as_deref() == Some("success")
+            && let (Some(active), Some(wait)) = (active_seconds(j), wait_seconds(j))
+        {
+            let (d, q) = labels.entry(j.labels.join(",")).or_default();
+            d.push(active);
+            q.push(wait);
         }
-        let mut d: Vec<i64> = rs
-            .iter()
-            .map(|j| {
-                epoch(j.completed_at.as_deref().unwrap()).unwrap_or(0)
-                    - epoch(j.started_at.as_deref().unwrap()).unwrap_or(0)
-            })
-            .collect();
-        let mut q: Vec<i64> = rs
-            .iter()
-            .map(|j| {
-                epoch(j.started_at.as_deref().unwrap()).unwrap_or(0)
-                    - epoch(&j.created_at).unwrap_or(0)
-            })
-            .collect();
+    }
+    for (lab, (mut d, mut q)) in labels {
         d.sort_unstable();
         q.sort_unstable();
         println!(
-            "| {lab} | {} | {} | {} | {} | {} | {} | {} | {} |",
-            rs.len(),
+            "| {lab} | {} | {} | {} | {} | {} | {} | {} | {} | {} |",
+            d.len(),
             mins(median(&d)),
             mins(percentile(&d, 90)),
-            mins(*d.last().unwrap()),
+            mins(percentile(&d, 100)),
             mins(d.iter().sum()),
             mins(median(&q)),
             mins(percentile(&q, 90)),
-            mins(*q.last().unwrap())
+            mins(percentile(&q, 95)),
+            mins(percentile(&q, 100))
         );
     }
 
@@ -502,6 +616,138 @@ mod tests {
     use super::*;
 
     #[test]
+    fn inventory_checks_each_page_and_the_combined_ids() {
+        let check = |pages: Vec<(usize, Vec<u64>)>| inventory(pages, |row| *row);
+        assert_eq!(check(vec![(2, vec![7]), (2, vec![3])]).unwrap(), [7, 3]);
+        assert!(check(vec![]).is_err());
+        assert!(check(vec![(2, vec![7])]).is_err());
+        assert!(check(vec![(2, vec![7]), (2, vec![7])]).is_err());
+        assert!(check(vec![(1, vec![7]), (2, vec![3])]).is_err());
+    }
+
+    #[test]
+    fn measured_wait_needs_a_runner_and_ordered_timestamps_but_not_completion() {
+        let mut sdk = job(5);
+        sdk.status = "in_progress".into();
+        sdk.conclusion = None;
+        sdk.created_at = "2026-12-16T02:27:16Z".into();
+        sdk.started_at = Some("2026-12-16T02:51:25Z".into());
+        assert_eq!(wait_seconds(&sdk), None);
+        sdk.runner_id = Some(0);
+        assert_eq!(wait_seconds(&sdk), None);
+        sdk.runner_id = Some(42);
+        assert_eq!(wait_seconds(&sdk), Some(1449));
+        assert_eq!(active_seconds(&sdk), None);
+        let mut fast = sdk.clone();
+        fast.id = 1;
+        fast.created_at = "2026-12-16T02:51:25Z".into();
+        let mut tied = sdk.clone();
+        tied.id = 2;
+        let jobs = [job(4), fast, sdk.clone(), tied];
+        assert_eq!(
+            longest_waits(&jobs)
+                .iter()
+                .map(|(s, j)| (*s, j.id))
+                .collect::<Vec<_>>(),
+            [(1449, 2), (1449, 5), (0, 1)]
+        );
+        for invalid in ["2026-12-16T02:51:26Z", "invalid"] {
+            sdk.created_at = invalid.into();
+            assert_eq!(wait_seconds(&sdk), None);
+        }
+    }
+
+    fn run(id: u64) -> Run {
+        Run {
+            id,
+            run_attempt: 1,
+            head_sha: "sha".into(),
+            status: "completed".into(),
+            head_branch: None,
+            created_at: String::new(),
+            name: None,
+            event: "merge_group".into(),
+        }
+    }
+    fn job(id: u64) -> Job {
+        Job {
+            id,
+            run_id: id,
+            run_attempt: 1,
+            head_sha: "sha".into(),
+            runner_id: None,
+            name: String::new(),
+            status: "completed".into(),
+            conclusion: Some("skipped".into()),
+            labels: vec![],
+            created_at: String::new(),
+            started_at: None,
+            completed_at: None,
+            steps: vec![],
+            workflow_name: String::new(),
+        }
+    }
+
+    #[test]
+    fn attempts_belong_to_one_revision_and_run() {
+        let mut r = run(1);
+        r.run_attempt = 2;
+        let check = |jobs: Vec<Job>| {
+            validate_jobs(
+                &r,
+                "all",
+                vec![JobList {
+                    total_count: jobs.len(),
+                    jobs,
+                }],
+            )
+        };
+        let second = Job {
+            id: 2,
+            run_attempt: 2,
+            ..job(1)
+        };
+        assert!(check(vec![job(1), second.clone()]).is_ok());
+        assert!(check(vec![second.clone()]).is_err());
+        for wrong in [
+            Job {
+                run_id: 3,
+                ..job(1)
+            },
+            Job {
+                head_sha: "other".into(),
+                ..job(1)
+            },
+            Job {
+                run_attempt: 0,
+                ..job(1)
+            },
+            Job {
+                run_attempt: 3,
+                ..job(1)
+            },
+        ] {
+            assert!(check(vec![wrong, second.clone()]).is_err());
+        }
+    }
+
+    #[test]
+    fn batches_preserve_order_and_propagate_failures() {
+        let runs: Vec<_> = (1..=9).map(run).collect();
+        let rows = collect_jobs(&runs, |r| Ok(vec![job(r.id)])).unwrap();
+        assert!(rows.iter().map(|j| j.id).eq(1..=9));
+        assert!(collect_jobs(&runs, |_| Ok(vec![job(1)])).is_err());
+        assert!(
+            collect_jobs(&runs, |r| if r.id == 6 {
+                bail!("page unavailable")
+            } else {
+                Ok(vec![job(r.id)])
+            })
+            .is_err()
+        );
+    }
+
+    #[test]
     fn historical_group_uses_its_own_queue_episode() {
         let events = [
             serde_json::json!({"__typename":"AddedToMergeQueueEvent","createdAt":"2026-12-12T01:00:00Z"}),
@@ -518,7 +764,7 @@ mod tests {
     #[test]
     fn cancelled_attempt_charges_only_time_on_an_assigned_runner() {
         let mut job: Job = serde_json::from_value(serde_json::json!({
-            "id": 7, "run_id": 8, "run_attempt": 2, "name": "Tests",
+            "head_sha":"test", "id": 7, "run_id": 8, "run_attempt": 2, "name": "Tests",
             "labels": ["ubuntu-24.04"], "steps": [],
             "status": "completed", "conclusion": "cancelled",
             "created_at": "2026-12-12T21:00:00Z",

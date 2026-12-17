@@ -122,37 +122,42 @@ jobs:
           build-args: >-
             UniformPrimitive
 
-      # Only reached when the build above succeeded, so a failed build never
-      # becomes the next run's starting point.
-      - name: Save Lake build output
-        if: ${{ steps.scope.outputs.relevant == 'true' && github.ref == 'refs/heads/main' && steps.lake-cache.outputs.cache-hit != 'true' }}
-        continue-on-error: true
-        timeout-minutes: 10
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: |
-            crates/nucleus-uniform-primitive/lean/.lake
-          key: ${{ steps.lake-cache.outputs.cache-primary-key }}
-
       - name: Reject sorry / admit (the spine must stay sorry-free)
         if: steps.scope.outputs.relevant == 'true'
         working-directory: crates/nucleus-uniform-primitive/lean
+        shell: bash
         run: |
-          if grep -rnE '^[[:space:]]*(sorry|admit)' --include='*.lean' --exclude-dir=.lake .; then
-            echo "::error::uniform-primitive spine contains sorry/admit — the composition spine must be proof-complete"
+          if [[ ! -f UniformPrimitive.lean || ! -s UniformPrimitive.lean ]]; then
+            echo "::error::missing or empty UniformPrimitive.lean"
             exit 1
           fi
-          echo "No sorry/admit — spine is proof-complete."
+          status=0
+          grep -rnE '^[[:space:]]*(sorry|admit)' --include='*.lean' --exclude-dir=.lake . || status=$?
+          case "$status" in
+            0) echo "::error::uniform-primitive spine contains sorry/admit"; exit 1 ;;
+            1) echo "No sorry/admit found in the spine." ;;
+            *) echo "::error::the uniform-primitive proof scan failed"; exit 1 ;;
+          esac
 
       - name: Axiom ratchet (layer-bridge count = distance-to-done; may only drop)
         if: steps.scope.outputs.relevant == 'true'
         working-directory: crates/nucleus-uniform-primitive/lean
+        shell: bash
         run: |
           # Anchor at column 0: a Lean top-level `axiom` declaration is never
           # indented, whereas an "axiom" mentioned inside a wrapped doc-comment line
           # always is — so `^axiom ` counts real axioms and ignores comment prose.
-          count=$(grep -rhcE '^axiom ' --include='*.lean' --exclude-dir=.lake . 2>/dev/null \
-                    | awk '{s+=$1} END{print s+0}')
+          status=0
+          axioms=$(grep -rnE '^axiom ' --include='*.lean' --exclude-dir=.lake .) || status=$?
+          if [[ "$status" -gt 1 ]]; then
+            echo "::error::the uniform-primitive axiom scan failed"
+            exit 1
+          fi
+          count=0
+          if [[ -n "$axioms" ]]; then
+            printf '%s\n' "$axioms"
+            count=$(printf '%s\n' "$axioms" | wc -l)
+          fi
           # Establish the operand before comparing on it. `[ "$count" -gt "" ]` does not
           # evaluate false -- it ERRORS with "integer expression expected", and an `if`
           # condition is exempt from `set -e`, so the error is swallowed and the gate
@@ -164,7 +169,6 @@ jobs:
             exit 1
           fi
           echo "uniform-primitive layer-bridge axioms: $count (baseline $baseline)"
-          grep -rnE '^axiom ' --include='*.lean' --exclude-dir=.lake . || true
           if [ "$count" -gt "$baseline" ]; then
             echo "::error::layer-bridge axiom count increased ($count > baseline $baseline) — a new gap was introduced"
             exit 1
@@ -172,3 +176,14 @@ jobs:
           if [ "$count" -lt "$baseline" ]; then
             echo "::notice::axiom count dropped to $count (< $baseline) — a layer bridge was PROVEN; ratchet the baseline down"
           fi
+
+      # Publish only after both proof checks pass.
+      - name: Save Lake build output
+        if: ${{ steps.scope.outputs.relevant == 'true' && github.ref == 'refs/heads/main' && steps.lake-cache.outputs.cache-hit != 'true' }}
+        continue-on-error: true
+        timeout-minutes: 10
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: |
+            crates/nucleus-uniform-primitive/lean/.lake
+          key: ${{ steps.lake-cache.outputs.cache-primary-key }}

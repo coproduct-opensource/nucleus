@@ -333,6 +333,68 @@ fn a_renamed_function_fails() {
 }
 
 #[test]
+fn ignored_tests_cannot_discharge_either_test_kind() {
+    let dir = fixture();
+    for (attr, ignored) in [
+        ("#[ignore]", true),
+        (r#"#[ignore = "requires hardware"]"#, true),
+        (r#"#[cfg_attr(target_os = "linux", ignore)]"#, true),
+        ("#[cfg_attr(test, inline, cfg_attr(unix, ignore))]", true),
+        (r#"#[cfg_attr(test, doc = "ignore")]"#, false),
+        ("#[cfg_attr(ignore, allow(dead_code))]", false),
+        ("", false),
+    ] {
+        write(
+            dir.path(),
+            "crates/demo/src/lib.rs",
+            &lib().replace(
+                "fn parity_admit()",
+                &format!("{attr}\n    fn parity_admit()"),
+            ),
+        );
+        for kind in ["parity", "typestate-fault-injection"] {
+            let row = format!(
+                r#"[[obligation]]
+function = "demo::admit"
+kind = "{kind}"
+artifact = "crates/demo/src/lib.rs::parity_admit"
+status = "proved"
+"#
+            );
+            let (_, _, errors) = violations(dir.path(), &row).unwrap();
+            assert_eq!(
+                errors.len(),
+                usize::from(ignored),
+                "{attr} {kind}: {errors:?}"
+            );
+            if ignored {
+                assert!(errors[0].contains("ignored"), "{errors:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn test_artifact_must_identify_one_test_in_its_file() {
+    let dir = fixture();
+    let second = "mod duplicate { #[test] fn parity_admit() { assert!(super::admit(2)); } }";
+    write(
+        dir.path(),
+        "crates/demo/src/lib.rs",
+        &format!("{}\n{second}", lib()),
+    );
+    let row = r#"[[obligation]]
+function = "demo::admit"
+kind = "parity"
+artifact = "crates/demo/src/lib.rs::parity_admit"
+status = "proved"
+"#;
+    let (_, _, errors) = violations(dir.path(), row).unwrap();
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    assert!(errors[0].contains("ambiguous test artifact"), "{errors:?}");
+}
+
+#[test]
 fn a_missing_row_must_be_allowlisted_and_not_stale() {
     red_for(
         "[[obligation]]\nfunction = \"demo::Gate::open\"\nkind = \"missing\"\nstatus = \"proved\"\n",
@@ -575,17 +637,21 @@ fn the_ceiling_must_be_read_not_assumed() {
     assert!(missing_ceiling(fixture().path()).is_err());
 }
 
-/// The committed registry holds on this tree: every seeded row passes, and the missing ratchet
-/// sits exactly at its ceiling.
+/// Every tracked function now has evidence. Reopening a discharged row preserves the
+/// tracked population, so the ceiling check alone would miss that regression.
 #[test]
 fn the_committed_registry_holds() {
-    let (total, _, gaps, errors) = check(&repo()).unwrap();
+    let root = repo();
+    let (total, _, gaps, errors) = check(&root).unwrap();
     assert!(total > 0);
-    assert!(
-        gaps.missing > 0,
-        "the ratchet counted no missing row: {gaps:?}"
-    );
     assert_eq!(errors, Vec::<String>::new());
+    assert_eq!(
+        gaps,
+        Gaps {
+            missing: 0,
+            discharged: missing_ceiling(&root).unwrap(),
+        }
+    );
 }
 
 #[test]

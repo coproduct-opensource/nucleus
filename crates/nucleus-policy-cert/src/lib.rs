@@ -36,6 +36,19 @@
 //! party's trust root (the signer key). [`ResidualTrust`] records this
 //! explicitly, mirroring `nucleus-workflow-snark`'s residual manifest.
 
+#![cfg_attr(
+    not(test),
+    deny(
+        clippy::unwrap_used,
+        clippy::expect_used,
+        clippy::indexing_slicing,
+        clippy::arithmetic_side_effects,
+        clippy::panic,
+        clippy::unreachable,
+        clippy::todo
+    )
+)]
+
 use nucleus_policy_kernel::{Decision, Policy, Request, decide, governance_monotone};
 use serde::{Deserialize, Serialize};
 
@@ -117,7 +130,7 @@ pub const CERT_DOMAIN: &[u8] = b"nucleus/pca/cert/v1\0";
 /// commitment — so two byte-identical policies commit identically and a
 /// reordering changes the commitment.
 pub fn canonical_policy_bytes(policy: &Policy) -> Vec<u8> {
-    let mut out = Vec::with_capacity(POLICY_DOMAIN.len() + 8 + policy.rules.len() * 16);
+    let mut out = Vec::new();
     out.extend_from_slice(POLICY_DOMAIN);
     put_u64(&mut out, policy.rules.len() as u64);
     for rule in &policy.rules {
@@ -137,7 +150,7 @@ pub fn commit_policy(policy: &Policy) -> [u8; 32] {
 /// Canonical bytes of a request: `DOMAIN ‖ str(principal) ‖ str(action) ‖
 /// str(resource)`.
 pub fn canonical_request_bytes(request: &Request) -> Vec<u8> {
-    let mut out = Vec::with_capacity(REQUEST_DOMAIN.len() + 32);
+    let mut out = Vec::with_capacity(const { REQUEST_DOMAIN.len() + 32 });
     out.extend_from_slice(REQUEST_DOMAIN);
     put_str(&mut out, &request.principal);
     put_str(&mut out, &request.action);
@@ -466,8 +479,8 @@ pub const MAX_GOVERNANCE_DOMAIN: u128 = 1 << 20;
 
 /// The size of the representative-request domain `governance_monotone` would
 /// enumerate for `old → new`: `(|principal exacts|+1) · (|action exacts|+1) ·
-/// (|resource exacts|+1)`, computed in `u128` so it cannot overflow. Mirrors
-/// the kernel's `representative_requests` shape (one fresh value per field).
+/// (|resource exacts|+1)`. Saturation in `u128` places any overflow above the
+/// verification cap. Each field includes one fresh value, as in the kernel.
 fn governance_domain_size(old: &Policy, new: &Policy) -> u128 {
     use nucleus_policy_kernel::Matcher;
     use std::collections::BTreeSet;
@@ -484,7 +497,10 @@ fn governance_domain_size(old: &Policy, new: &Policy) -> u128 {
             resources.insert(s.as_str());
         }
     }
-    (principals.len() as u128 + 1) * (actions.len() as u128 + 1) * (resources.len() as u128 + 1)
+    [principals.len(), actions.len(), resources.len()]
+        .into_iter()
+        .map(|count| (count as u128).saturating_add(1))
+        .fold(1, u128::saturating_mul)
 }
 
 // ═══════════════════════════════════════════════════════════════════════════
@@ -930,12 +946,12 @@ pub mod dlc_bridge {
     #[cfg(all(test, feature = "crypto"))]
     mod tests {
         use super::*;
+        use crate::tests::{fixture_bytes, signer};
         use crate::{Binding, Ed25519Signer, ResidualTrust, Signer, issue_decision_cert};
         use nucleus_policy_kernel::Effect::Permit;
         use nucleus_policy_kernel::{Matcher, Policy, Request, Rule};
-        use ring::rand::{SecureRandom, SystemRandom};
 
-        fn cert() -> Certificate {
+        fn cert(issuer: &Ed25519Signer) -> Certificate {
             let policy = Policy {
                 rules: vec![Rule {
                     effect: Permit,
@@ -949,29 +965,25 @@ pub mod dlc_bridge {
                 action: "read".into(),
                 resource: "doc".into(),
             };
-            let mut nonce = [0u8; 32];
-            SystemRandom::new()
-                .fill(&mut nonce)
-                .expect("generate test certificate nonce");
             issue_decision_cert(
                 &policy,
                 request,
-                Binding::new(nonce, 1_000, None),
+                Binding::new(fixture_bytes(), 1_000, None),
                 ResidualTrust::recompute(),
-                &Ed25519Signer::from_seed(&[5u8; 32]),
+                issuer,
             )
         }
 
         #[test]
         fn cert_projects_to_a_says_affirmation() {
-            let c = cert();
+            let issuer = signer();
+            let c = cert(&issuer);
             let aff = to_dlc_affirmation(&c);
 
             // Issuer principal id is SHA-256 of the pubkey, and the key record
             // binds that principal to the Ed25519 key.
-            let signer = Ed25519Signer::from_seed(&[5u8; 32]);
             assert_eq!(aff.key_record.alg, ALG_ED25519);
-            assert_eq!(aff.key_record.public_key, signer.public_key().to_vec());
+            assert_eq!(aff.key_record.public_key, issuer.public_key().to_vec());
             match &aff.principal {
                 Principal::Atom(id) => assert_eq!(id.0, crate::codec::sha256(&c.signer_pubkey)),
                 _ => panic!("issuer must be an atomic principal"),
@@ -989,7 +1001,7 @@ pub mod dlc_bridge {
 
         #[test]
         fn claim_atom_is_stable_and_subject_sensitive() {
-            let c = cert();
+            let c = cert(&signer());
             // Deterministic for the same subject.
             assert_eq!(claim_atom_id(&c.subject), claim_atom_id(&c.subject));
             // A governance subject yields a different atom than a decision one.
@@ -1134,8 +1146,14 @@ mod tests {
     use super::*;
     use nucleus_policy_kernel::{Effect, Matcher, Rule};
 
-    fn signer() -> Ed25519Signer {
-        Ed25519Signer::from_seed(&[7u8; 32])
+    pub(super) fn fixture_bytes() -> [u8; 32] {
+        ring::rand::generate(&ring::rand::SystemRandom::new())
+            .expect("generate fresh certificate fixture bytes")
+            .expose()
+    }
+
+    pub(super) fn signer() -> Ed25519Signer {
+        Ed25519Signer::from_seed(&fixture_bytes())
     }
 
     fn permit(p: Matcher, a: Matcher, r: Matcher) -> Rule {
@@ -1165,7 +1183,7 @@ mod tests {
         }
     }
     fn binding() -> Binding {
-        Binding::new([1u8; 32], 1_000, None)
+        Binding::new(fixture_bytes(), 1_000, None)
     }
     fn ctx() -> VerifyCtx {
         VerifyCtx {
@@ -1276,18 +1294,19 @@ mod tests {
         let policy = Policy {
             rules: vec![permit(ex("alice"), ex("read"), Matcher::Any)],
         };
+        let issuer = signer();
         let mut cert = issue_decision_cert(
             &policy,
             req("alice", "read", "doc"),
             binding(),
             ResidualTrust::recompute(),
-            &signer(),
+            &issuer,
         );
         if let AuthoritySubject::Decision { decision, .. } = &mut cert.subject {
             *decision = Decision::Deny;
         }
         // Re-sign the tampered cert so the signature passes.
-        cert.signature = signer().sign(&signing_message(&cert)).to_vec();
+        cert.signature = issuer.sign(&signing_message(&cert)).to_vec();
         assert_eq!(
             verify(&cert, &ctx()),
             Err(CertError::DecisionMismatch {
@@ -1302,12 +1321,13 @@ mod tests {
         let policy = Policy {
             rules: vec![permit(ex("alice"), ex("read"), Matcher::Any)],
         };
+        let issuer = signer();
         let mut cert = issue_decision_cert(
             &policy,
             req("alice", "read", "doc"),
             binding(),
             ResidualTrust::recompute(),
-            &signer(),
+            &issuer,
         );
         if let AuthoritySubject::Decision {
             policy_commitment, ..
@@ -1315,7 +1335,7 @@ mod tests {
         {
             policy_commitment[0] ^= 0xff;
         }
-        cert.signature = signer().sign(&signing_message(&cert)).to_vec();
+        cert.signature = issuer.sign(&signing_message(&cert)).to_vec();
         // Commitment no longer matches the witness policy.
         assert_eq!(verify(&cert, &ctx()), Err(CertError::CommitmentMismatch));
     }
@@ -1329,12 +1349,13 @@ mod tests {
         let policy = Policy {
             rules: vec![permit(ex("alice"), ex("read"), Matcher::Any)],
         };
+        let issuer = signer();
         let mut cert = issue_decision_cert(
             &policy,
             req("alice", "read", "doc"),
             binding(),
             ResidualTrust::recompute(),
-            &signer(),
+            &issuer,
         );
         let permissive = Policy {
             rules: vec![permit(Matcher::Any, Matcher::Any, Matcher::Any)],
@@ -1343,7 +1364,7 @@ mod tests {
             witness: Witness::Decision { policy: permissive },
         });
         assert_eq!(verify(&cert, &ctx()), Err(CertError::BadSignature));
-        cert.signature = signer().sign(&signing_message(&cert)).to_vec();
+        cert.signature = issuer.sign(&signing_message(&cert)).to_vec();
         assert_eq!(verify(&cert, &ctx()), Err(CertError::CommitmentMismatch));
     }
 
@@ -1355,7 +1376,7 @@ mod tests {
         let cert = issue_decision_cert(
             &policy,
             req("alice", "read", "doc"),
-            Binding::new([1u8; 32], 100, None),
+            Binding::new(fixture_bytes(), 100, None),
             ResidualTrust::recompute(),
             &signer(),
         );
@@ -1382,7 +1403,7 @@ mod tests {
         let cert = issue_decision_cert(
             &policy,
             request,
-            Binding::new([1u8; 32], 1_000, Some(bound)),
+            Binding::new(fixture_bytes(), 1_000, Some(bound)),
             ResidualTrust::recompute(),
             &signer(),
         );
@@ -1429,7 +1450,7 @@ mod tests {
             &signer(),
         );
         // Replace the embedded pubkey with an attacker's — signature won't match.
-        let attacker = Ed25519Signer::from_seed(&[9u8; 32]);
+        let attacker = signer();
         cert.signer_pubkey = attacker.public_key().to_vec();
         assert_eq!(verify(&cert, &ctx()), Err(CertError::BadSignature));
     }

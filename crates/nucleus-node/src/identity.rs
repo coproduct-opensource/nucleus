@@ -425,14 +425,11 @@ impl IdentityManager {
         registry.remove(connection_id).is_some()
     }
 
-    /// Release everything this pod held in the identity subsystem.
-    ///
-    /// Takes the key registration actually USED rather than re-deriving one, and
-    /// keeps the "did anything get removed?" check beside the registry it
-    /// concerns. Both call sites of that check now live in this module, so a
-    /// future key change has one place to be wrong instead of two.
-    pub async fn release_pod(&self, registry_key: Option<&str>, identity: &Identity) {
-        if let Some(key) = registry_key
+    /// Keep the key available for retry if teardown times out waiting for the
+    /// registry lock. Once removal returns, consume the key before any further
+    /// await so a repeated teardown cannot remove a later registration.
+    pub async fn release_registration(&self, registry_key: &mut Option<String>) -> Option<String> {
+        if let Some(key) = registry_key.as_deref()
             && !self.unregister_pod(key).await
         {
             // Reachable only if the key drifted again. Worth a warning
@@ -445,7 +442,7 @@ impl IdentityManager {
                  registration and removal keys have drifted apart"
             );
         }
-        self.forget_certificate(identity).await;
+        registry_key.take()
     }
 
     // `start_workload_api_server` was removed here, not merely left uncalled.
@@ -1575,6 +1572,29 @@ mod registry_key_tests {
     fn manager() -> IdentityManager {
         IdentityManager::new("example.org", std::time::Duration::from_secs(3600))
             .expect("identity manager should construct")
+    }
+
+    #[tokio::test]
+    async fn interrupted_release_retries_once_and_leaves_a_reused_key_alone() {
+        let m = manager();
+        let id = uuid::Uuid::new_v4();
+        let identity = m.identity_for_pod(id, "default", "agent");
+        let mut key = Some(id.to_string());
+        m.register_pod(id.to_string(), identity.clone()).await;
+
+        let held = m.vm_registry.read().await;
+        tokio::select! {
+            biased;
+            _ = m.release_registration(&mut key) => panic!("registry is locked"),
+            _ = std::future::ready(()) => {}
+        }
+        drop(held);
+        assert_eq!(m.release_registration(&mut key).await, Some(id.to_string()));
+        assert!(m.vm_registry.read().await.is_empty());
+
+        m.register_pod(id.to_string(), identity).await;
+        assert_eq!(m.release_registration(&mut key).await, None);
+        assert!(m.unregister_pod(&id.to_string()).await);
     }
 
     /// The regression. A pod registered under its UUID is NOT removed by its

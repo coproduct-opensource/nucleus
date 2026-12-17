@@ -47,6 +47,8 @@ use std::fmt;
 /// One entry of a scope list, in the subset of GitHub path-filter syntax this repository uses.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pattern {
+    /// Cargo manifests at any depth, including the workspace root.
+    CargoManifest,
     /// `dir/**`: every path under `dir/`. Stored with the trailing `/`.
     Under(String),
     /// One file, named exactly.
@@ -58,6 +60,7 @@ impl Pattern {
     #[must_use]
     pub fn covers(&self, path: &str) -> bool {
         match self {
+            Self::CargoManifest => path == "Cargo.toml" || path.ends_with("/Cargo.toml"),
             Self::Under(prefix) => path.starts_with(prefix.as_str()),
             Self::Exact(file) => path == file,
         }
@@ -67,6 +70,7 @@ impl Pattern {
 impl fmt::Display for Pattern {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
+            Self::CargoManifest => f.write_str("**/Cargo.toml"),
             Self::Under(prefix) => write!(f, "{prefix}**"),
             Self::Exact(file) => f.write_str(file),
         }
@@ -90,7 +94,7 @@ impl fmt::Display for ParseError {
             Self::Empty => f.write_str("the scope list declares no pattern"),
             Self::Unsupported { line, text } => write!(
                 f,
-                "line {line}: `{text}` is neither `dir/**` nor an exact repo-relative path"
+                "line {line}: `{text}` is unsupported (use `dir/**`, `**/Cargo.toml` or an exact path)"
             ),
             Self::Duplicate { line, text } => write!(f, "line {line}: `{text}` is declared twice"),
         }
@@ -135,6 +139,7 @@ impl ScopeList {
             let pattern = match entry.strip_suffix("**") {
                 Some(dir) if dir.ends_with('/') && plain_path(dir) => Pattern::Under(dir.into()),
                 Some(_) => return Err(unsupported(line, entry)),
+                None if entry == "**/Cargo.toml" => Pattern::CargoManifest,
                 None if plain_path(entry) && !entry.ends_with('/') => Pattern::Exact(entry.into()),
                 None => return Err(unsupported(line, entry)),
             };
@@ -507,5 +512,41 @@ scripts/check-egress-probe.sh
     fn nul_separated_output_splits_without_empty_entries() {
         assert_eq!(split_nul(b"a\0b c\0\0"), vec!["a", "b c"]);
         assert!(split_nul(b"").is_empty());
+    }
+}
+
+#[test]
+fn dependency_scope_matches_manifests_at_any_depth() {
+    let manifest = Pattern::CargoManifest;
+    // This library is shared by the workspace and the nested offline manifest.
+    let package = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .ancestors()
+        .find(|dir| dir.ends_with("crates/ci-scope"))
+        .expect("ci-scope package directory");
+    let list = std::fs::read_to_string(package.join("../../ci/scope/dep-hygiene.paths")).unwrap();
+    let scope = ScopeList::parse(&list).unwrap();
+    for input in [
+        "sdks/verifier-js/Cargo.lock",
+        "ci/dependency-ceilings.toml",
+        "ci/wasm-closure.toml",
+        "scripts/check-dep-ceiling.sh",
+        "scripts/check-wasm-closure.sh",
+        "crates/nucleus-yaml/src/lib.rs",
+        "crates/ci-spec/src/lib.rs",
+        "Cargo.lock",
+    ] {
+        assert!(scope.covers(input));
+    }
+    assert!(!scope.covers("docs/notes.md"));
+    assert!(ScopeList::parse(&manifest.to_string()).is_ok());
+    for path in [
+        "Cargo.toml",
+        "tools/a/Cargo.toml",
+        "sdks/verifier-js/Cargo.toml",
+    ] {
+        assert!(manifest.covers(path) && scope.covers(path));
+    }
+    for path in ["FakeCargo.toml", "a/Cargo.toml.bak", "docs/x.md"] {
+        assert!(!manifest.covers(path));
     }
 }

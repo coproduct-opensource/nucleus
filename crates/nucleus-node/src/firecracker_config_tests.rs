@@ -316,11 +316,11 @@ fn dlc_provisioning_never_rides_the_cmdline() {
     provisioned.metadata.labels = dlc.labels();
     let args = line(&provisioned);
     assert_eq!(args, line(&base_spec()), "labels changed the cmdline");
-    assert!(!args.contains(ENV_PREFIX), "{args}");
+    assert!(!args.contains(ENV_PREFIX));
     for (_, value) in dlc.env() {
         assert!(
             !args.contains(value),
-            "a provisioning value is on the cmdline: {args}"
+            "a provisioning value is on the cmdline"
         );
     }
 }
@@ -338,7 +338,7 @@ fn no_pod_carries_a_sandbox_token_on_the_cmdline() {
         let args = boot_args_with_identity(identity);
         assert!(
             !args.contains("nucleus.sandbox_token"),
-            "identity={identity}: the retired Tier-3 token must not be emitted: {args}"
+            "identity={identity}: the retired Tier-3 token must not be emitted"
         );
     }
 }
@@ -354,10 +354,10 @@ fn no_pod_carries_a_task_token_on_the_cmdline() {
         let args = boot_args_with_identity(identity);
         assert!(
             !args.contains("nucleus.task_token_hex"),
-            "identity={identity}: the task-token cmdline copy must be gone: {args}"
+            "identity={identity}: the task-token cmdline copy must be gone"
         );
-        assert!(!args.contains("nucleus.task_token_nonce"), "{args}");
-        assert!(!args.contains("nucleus.task_token_issuer"), "{args}");
+        assert!(!args.contains("nucleus.task_token_nonce"));
+        assert!(!args.contains("nucleus.task_token_issuer"));
     }
 }
 
@@ -386,8 +386,7 @@ fn no_pod_cmdline_carries_any_per_pod_secret() {
         assert!(
             leaked.is_empty(),
             "identity={identity}: /proc/cmdline carries per-pod secret material \
-                 {leaked:?} — the C1 exposure. Deliver it over the workload API instead. \
-                 Full args: {args}"
+                 {leaked:?} — the C1 exposure. Deliver it over the workload API instead."
         );
     }
 }
@@ -453,13 +452,13 @@ fn the_spec_audit_sink_is_never_rendered_unresolved() {
         None,
     );
     let args = config.boot_source.boot_args.unwrap_or_default();
-    assert!(!args.contains("nucleus.audit_s3_"), "{args}");
+    assert!(!args.contains("nucleus.audit_s3_"));
     assert_eq!(
         args.split_whitespace()
             .filter(|t| t.starts_with("init="))
             .count(),
         1,
-        "only the node's init=: {args}"
+        "only the node's init="
     );
 }
 
@@ -489,8 +488,7 @@ fn every_emitted_cmdline_key_is_classified() {
     assert!(
         emitted.len() >= 5,
         "the maximal spec emitted only {} nucleus.* keys — it has stopped \
-             exercising the emitter, so this completeness check proves nothing. \
-             Args: {args}",
+             exercising the emitter, so this completeness check proves nothing.",
         emitted.len()
     );
     for k in &emitted {
@@ -566,12 +564,12 @@ fn no_identity_outcome_reintroduces_a_cmdline_token() {
         assert!(
             !args.contains("nucleus.sandbox_token="),
             "identity_enabled={enabled} granted={granted}: the retired Tier-3 token \
-                 must never reappear: {args}"
+                 must never reappear"
         );
         assert!(
             !args.contains("nucleus.task_token_hex="),
             "identity_enabled={enabled} granted={granted}: the retired task-token copy \
-                 must never reappear: {args}"
+                 must never reappear"
         );
     }
 }
@@ -973,11 +971,12 @@ impl JailFixture {
         let p = PathBuf::from("/etc/passwd");
         let m = std::fs::metadata(&p).expect("/etc/passwd must exist for an unprivileged run");
         assert!(
-            m.uid() != self.who.uid && m.mode() & 0o006 == 0o004,
-            "an unprivileged run needs a world-readable file it does not own and cannot write; \
-             /etc/passwd is {:o} owned by {}",
-            m.mode(),
-            m.uid()
+            m.uid() != self.who.uid,
+            "the unprivileged jail fixture must be owned by another user"
+        );
+        assert!(
+            m.mode() & 0o006 == 0o004,
+            "the unprivileged jail fixture must be world-readable and not world-writable"
         );
         p
     }
@@ -1049,7 +1048,7 @@ fn an_unlinkable_writable_resource_refuses_rather_than_copying() {
         .expect_err("an unlinkable WRITABLE resource must fail the launch");
     assert!(
         err.contains("WRITABLE") && err.contains("discard"),
-        "the error must explain why a copy is not an acceptable fallback: {err}"
+        "the error must explain why a copy is not an acceptable fallback"
     );
     assert!(
         !dest.exists(),
@@ -1065,7 +1064,7 @@ fn an_unlinkable_writable_resource_refuses_rather_than_copying() {
     let err = place(&readable, &dest, fx.who).expect_err("nowhere to place it");
     assert!(
         err.contains("hard link failed") && err.contains("copy failed"),
-        "a failed fallback must report both attempts: {err}"
+        "a failed fallback must report both attempts"
     );
 }
 
@@ -1275,7 +1274,7 @@ fn an_artifact_the_jail_user_cannot_read_is_refused_by_name() {
     .expect_err("a kernel the jail user cannot read must be refused, not chowned");
     assert!(
         err.contains("image.kernel_path") && err.contains("vmlinux") && err.contains("cannot read"),
-        "the refusal must name the field and the file: {err}"
+        "the refusal must name the field and the file"
     );
     let m = std::fs::metadata(src.join("vmlinux")).expect("meta");
     assert_eq!((m.uid(), m.mode() & 0o7777), (me.uid, 0o600));
@@ -1364,7 +1363,7 @@ async fn waiting_for_seccomp_still_fails_closed() {
     );
     assert!(
         err.contains("waited"),
-        "the error should say it gave the filter time to appear: {err}"
+        "the error should say it gave the filter time to appear"
     );
 }
 
@@ -2061,16 +2060,16 @@ fn the_node_writes_init_pci_and_ipv6_exactly_once() {
     let toks: Vec<&str> = args.split_whitespace().collect();
     let count = |want: &str| toks.iter().filter(|t| **t == want).count();
     let keyed = |key: &str| toks.iter().filter(|t| t.starts_with(key)).count();
-    assert_eq!(count(&format!("init={INIT}")), 1, "{args}");
-    assert_eq!(keyed("init="), 1, "{args}");
-    assert_eq!(count("pci=off"), 1, "{args}");
-    assert_eq!(keyed("pci="), 1, "{args}");
-    assert_eq!(count("ipv6.disable=1"), 1, "{args}");
-    assert_eq!(keyed("ipv6."), 1, "{args}");
-    assert_eq!(count(&plan.kernel_arg()), 1, "{args}");
-    assert_eq!(keyed("nucleus.net="), 1, "{args}");
+    assert_eq!(count(&format!("init={INIT}")), 1);
+    assert_eq!(keyed("init="), 1);
+    assert_eq!(count("pci=off"), 1);
+    assert_eq!(keyed("pci="), 1);
+    assert_eq!(count("ipv6.disable=1"), 1);
+    assert_eq!(keyed("ipv6."), 1);
+    assert_eq!(count(&plan.kernel_arg()), 1);
+    assert_eq!(keyed("nucleus.net="), 1);
     for spec_tok in ["quiet", "loglevel=3", "twosafety.canary=abc-123"] {
-        assert_eq!(count(spec_tok), 1, "{spec_tok} missing: {args}");
+        assert_eq!(count(spec_tok), 1, "{spec_tok} missing");
     }
 }
 

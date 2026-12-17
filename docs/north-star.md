@@ -154,7 +154,7 @@ event, not an edit.
 
 | # | Clause (verbatim from the sentence) | Status | Evidence | Falsified by |
 | --- | --- | --- | --- | --- |
-| C1 | "learn the secrets Nucleus holds on its behalf" | PROVED | `crates/portcullis-core/lean/IdentityMaterialNoninterferenceExtracted.lean#identity_material_never_reaches_the_workload`, `crates/portcullis-core/lean/ChannelAdmissionExtracted.lean#no_channel_delivers_secret_to_the_workload`, `crates/nucleus-tool-proxy/src/workload.rs#DEFAULT_WORKLOAD_UID`, `crates/nucleus-tool-proxy/src/workload.rs#PUBLIC_RESERVED` | `scripts/check-c1-inbound-fences.sh` |
+| C1 | "learn the secrets Nucleus holds on its behalf" | PROVED | `crates/portcullis-core/lean/IdentityMaterialNoninterferenceExtracted.lean#identity_material_never_reaches_the_workload`, `crates/portcullis-core/lean/ChannelAdmissionExtracted.lean#no_channel_delivers_secret_to_the_workload`, `crates/nucleus-tool-proxy/src/workload.rs#DEFAULT_WORKLOAD_UID`, `crates/nucleus-tool-proxy/src/workload.rs#PUBLIC_RESERVED` | `crates/xtask/src/c1_inbound_fences.rs` |
 | C2 | "nor those of any other pod" | NOT-YET | `crates/portcullis-core/lean/PodCrossView.lean#cross_pod_noninterference`, `crates/nucleus-node/src/pod_api.rs#caller_may_manage_matches_the_podview_lineage_filter`, `crates/nucleus-node/src/pod_api.rs#pod_b_cannot_observe_pod_a_across_the_auth_and_filter_path`, `scripts/cross-pod-lineage-check.sh`, `scripts/cross-pod-scoped-check.sh`, `docs/cross-pod-view.md` | `.github/workflows/portcullis-core-proven-lean.yml` |
 | C3 | "nor influence which of them get released" | PROVED | `crates/portcullis-core/lean/PodMachineSpike.lean#noninterference` | `.github/workflows/portcullis-core-proven-lean.yml` |
 | C4 | "a governor deliberately released with a single-use token" | TESTED | `crates/portcullis-core/lean/DeclassifySinkScopeExtracted.lean#no_second_apply`, `crates/portcullis/src/kernel/declassify_authority.rs#apply_declassification_token_on`, `crates/portcullis/tests/declassify_rehome_egress.rs#c4_flip_back_on_one_graph`, `crates/portcullis/tests/kernel_token.rs` | `scripts/check-declassify-value-bound.sh` |
@@ -217,8 +217,10 @@ What each status means, and what it deliberately does not:
   - **`/proc/<pid>/environ` (gap B — now closed).** The runtime holds every
     per-pod secret in its own environment, and a same-uid workload reads it via
     `/proc`. The uid fence was wired only under credentialed egress, so a
-    no-egress, no-uid pod ran the workload as the runtime's uid and was exposed.
-    Every workload now runs as a distinct unprivileged uid, never the runtime's
+    Guest workloads must run under a distinct unprivileged uid or admission
+    fails (`workload.rs`, `DEFAULT_WORKLOAD_UID`). On an explicitly unsandboxed
+    bare host, a non-root runtime can share its uid with the workload when no
+    uid is requested. The receipt reports `SharedUnsandboxed` in that case.
     (`workload.rs`, `DEFAULT_WORKLOAD_UID`).
   - **The `_ => OrdinaryData` classifier fallthrough (gap D — now closed).** An
     unrecognised `NUCLEUS_*` name fell through to Public and was delivered, and
@@ -228,7 +230,7 @@ What each status means, and what it deliberately does not:
 
   C1's **relation leg** is the Lean noninterference; its **conformance leg** —
   that the shipping runtime actually withholds — is TESTED and gated by
-  `scripts/check-c1-inbound-fences.sh` (reverting fence B or D reds it). That
+  `crates/xtask/src/c1_inbound_fences.rs` (reverting fence B or D reds it). That
   conformance leg is bounded by C7 ("a theorem about the code that ships"),
   itself TESTED, so the row records the proven relation with the runtime
   conformance gated beside it — the same shape as C4.
@@ -646,7 +648,7 @@ What each status means, and what it deliberately does not:
   match arm (#2241). (b) *The effect boundary is enforced, not advisory:* the
   `mediated` dylint pass runs enforcing-at-zero over the sealed effect home
   `portcullis-effects` — counted by report count, not exit status, with a
-  reds-on-revert self-test (`scripts/check-mediation-dylint.sh`, #2244). (c)
+  reds-on-revert self-test (`cargo xtask dylint-gate mediation`, #2244). (c)
   *The transport/egress surface now has a unified, gated inventory:*
   `docs/architecture/mediated-set.md` enumerates every outbound channel against
   the closed `EgressChannel` enum, and `documented_inventory_equals_the_enum`

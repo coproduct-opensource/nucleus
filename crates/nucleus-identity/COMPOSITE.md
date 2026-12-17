@@ -93,6 +93,16 @@ start at generation 1.
 The subscriber reports which generation and which anchor accepted a chain.
 The public bundle contains concatenated DER roots. An exported copy cannot
 enforce its own expiry. The verifier must use current state on each decision.
+The mutual TLS fixture checks a cached snapshot on one side at a time,
+both during chain validation and when verifying the handshake signature.
+After rotation the cache must refresh even if the old chain is still valid
+during overlap. The subscriber compares the cached DER bytes with the
+publisher's current root and the exact retiring suffix without allocating
+a second bundle. It checks the cache before chain verification and again
+before the final publisher check. A stale or closed cache at either check
+rejects the decision. An identical refresh is accepted. These observations
+do not record intervening updates or revoke an earlier decision.
+Each TLS attempt makes a new connection with resumption disabled.
 
 Remote distribution, durable rollback protection, revocation, production
 authorization and production TLS negotiation are outside this experiment. No on-wire
@@ -104,10 +114,11 @@ Run from the workspace root.
 
 ```text
 cargo test --locked -p nucleus-identity --features experimental-composite-svid --lib composite::
+cargo test --locked -p nucleus-identity --features experimental-composite-svid --test composite_bundle
 cargo run --locked -p nucleus-identity --features experimental-composite-svid --example check_composite_components
 ```
 
-The second command needs OpenSSL with ML-DSA support. On 2026-12-13 UTC,
+The example needs OpenSSL with ML-DSA support. On 2026-12-13 UTC,
 OpenSSL 3.6.3 verified each of the six component signatures on a generated
 chain and rejected each altered signature.
 
@@ -225,10 +236,10 @@ appends a byte. Each handshake must reach signature verification and return
 `BadSignature`. A failure during key exchange or certificate path validation
 would fail the test. The positive control completes mutual authentication.
 
-The signature scheme 0xFE54 is a local private-use value. It has no
+The signature scheme 0xFE54 is a local private-use value. It has no standardized
 interoperability claim. The test uses the empty composite context from
 [draft-ietf-tls-composite-mldsa-00](https://datatracker.ietf.org/doc/html/draft-ietf-tls-composite-mldsa-00#section-3).
-No listener or production provider changes are included. Independent TLS
+No listener or production provider changes are included. Standardized TLS
 interoperability and cryptographic review remain mandatory before activation.
 
 Run the optional timing diagnostic from the workspace root.
@@ -244,6 +255,37 @@ both peers complete and confirm the negotiated profile. It includes chain
 validation twice per peer and excludes issuance, initial client key-share
 generation, network latency. Other
 local tests were running concurrently.
+
+### Release connection cost
+
+On 2026-12-14 UTC, macOS arm64, rustc 1.96.1, both peers ran in one
+process. Every sample created fresh connections including the initial
+hybrid key share, completed mutual authentication, checked the profile
+above and dropped the connections. Sessions and tickets were disabled.
+R shared the two rustls configurations and existing credentials. F also
+created a fresh publisher, root, intermediate, two workload credentials
+and both configurations in every sample. F is a setup stress case.
+
+| Case | p50 (ms) | p95 (ms) | Connections/s | Peak process RSS (bytes) |
+| --- | ---: | ---: | ---: | ---: |
+| R | 6.964 | 7.984 | 141.411 | 11,911,168 |
+| F | 12.522 | 14.316 | 79.432 | 12,107,776 |
+
+Run the release test executable printed by Cargo as `$TEST`. Use a new
+process each time in order R, F, F, R, R, F.
+
+```text
+cargo test --locked --release -p nucleus-identity --features experimental-composite-svid --lib --no-run
+/usr/bin/time -l "$TEST" --exact composite::tests::handshake::measure_reused_credentials --ignored --nocapture
+/usr/bin/time -l "$TEST" --exact composite::tests::handshake::measure_fresh_credentials --ignored --nocapture
+```
+
+Each process discarded five warmups and timed 250 serial connections.
+The table gives medians of three process results per column, using
+nearest-rank percentiles within each process. Peak RSS includes the
+test harness and warmups. These figures exclude network delay and
+concurrency. They cannot establish per-connection memory, production
+latency or a speedup over the differently timed debug experiment.
 
 ## Independent CertificateVerify signatures
 
@@ -270,8 +312,29 @@ to replay the two BC signatures, public CSRs and signed messages from
 reflection, transcript modification and corruption of either component.
 It requires no Java installation. The external signer was temporary.
 Replay does not repeat the live BC verification of Rust signatures.
-Independent TLS negotiation, transcript computation by another TLS stack
-and cryptographic review remain open.
+
+Run `cargo test --locked -p nucleus-identity --features experimental-composite-svid --lib reconstruct_mutual_certificate_verify`
+to check a fresh mutual handshake with 1 KiB record limits. A test observer
+collects the plaintext hellos and authenticated handshake fragments in memory.
+The test reconstructs the [RFC 8446 transcript](https://www.rfc-editor.org/rfc/rfc8446#section-4.4.1)
+with SHA-384 and verifies both composite signatures without using rustls's
+transcript calculation. It also checks rejection of a swapped role and a
+changed hash. Both peers use rustls and the experimental private scheme.
+The test covers full handshakes with and without HelloRetryRequest. In the
+retry case only, the client sends an initial X25519 share to a hybrid-only
+server. Both peers must negotiate SecP384r1MLKEM1024. The observer replaces
+ClientHello1 with the synthetic message_hash and checks that neither
+signature verifies over the unmodified message sequence. Resumption is
+disabled.
+
+In a separate [offline replay](../../docs/composite-transcript-replay.md),
+Bouncy Castle TLS computed both peers' CertificateVerify inputs from
+the captured handshake messages. All four signatures verified and
+34 negative controls failed as expected. A separate
+[live BC client](../../docs/composite-transcript-replay.md#live-bouncy-castle-client)
+completed direct and retry handshakes against rustls with a private
+scheme adapter. The [reverse trial](../../docs/composite-transcript-replay.md#live-bouncy-castle-server)
+also passed. Standardized negotiation and independent review remain open.
 
 ## Independent hybrid key exchange
 
@@ -288,7 +351,7 @@ protocol to TLS 1.3, the group to SecP384r1MLKEM1024 and the suite to
 TLS_AES_256_GCM_SHA384. The test checks group selection and encrypted
 application data on ephemeral IPv4 loopback ports. It uses a fresh
 classical server certificate pinned by the client solely to isolate key
-exchange. Composite CertificateVerify interoperability remains open.
+exchange. This OpenSSL trial did not exercise composite authentication.
 
 ## Atomic root reservation comparison
 

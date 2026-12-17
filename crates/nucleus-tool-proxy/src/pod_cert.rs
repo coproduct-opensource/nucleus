@@ -163,6 +163,22 @@ pub(crate) struct CertifiedPermissions {
     pub(crate) effective: PermissionLattice,
 }
 
+/// Both inputs must come from the same pod. Keep the fields private so
+/// callers cannot supply a request-selected anchor or a different market.
+pub(crate) struct RequestAuthority<'a> {
+    anchor: Option<&'a [u8]>,
+    market: &'a std::sync::Mutex<nucleus_permission_market::PermissionMarket>,
+}
+
+impl<'a> From<&'a AppState> for RequestAuthority<'a> {
+    fn from(state: &'a AppState) -> Self {
+        Self {
+            anchor: state.cert_root_pubkey.as_deref().map(Vec::as_slice),
+            market: &state.permission_market,
+        }
+    }
+}
+
 /// Evaluate a request-borne delegation certificate, fail-closed.
 ///
 /// `Ok(None)`: no certificate presented — the caller proceeds under its
@@ -173,7 +189,7 @@ pub(crate) struct CertifiedPermissions {
 /// with no anchor configured. Never a silent downgrade.
 pub(crate) fn evaluate_request_cert(
     headers: &HeaderMap,
-    state: &AppState,
+    authority: RequestAuthority<'_>,
     method: &AuthMethod,
     authenticated_spiffe_id: Option<&str>,
     client_cert_der: Option<&[u8]>,
@@ -203,7 +219,7 @@ pub(crate) fn evaluate_request_cert(
             "bound tier without an authenticated identity".into(),
         ));
     };
-    let Some(root_pubkey) = state.cert_root_pubkey.as_ref() else {
+    let Some(root_pubkey) = authority.anchor else {
         return Err(ApiError::DelegationCert(
             "no root delegation authority is configured on this pod".into(),
         ));
@@ -239,7 +255,7 @@ pub(crate) fn evaluate_request_cert(
         client_cert_der.and_then(|der| identity_fusion::extract_fused_identity(der, spiffe_id));
 
     let bid = nucleus_permission_market::PermissionBid::from_verified(&verified);
-    let market = state.permission_market.lock().unwrap();
+    let market = authority.market.lock().unwrap();
     let grant = market.evaluate_bid(&bid);
     // Identity binding is evidence, not a second pricing authority (ADR G-1).
     if let Some(ref mut fi) = fused {
@@ -279,6 +295,115 @@ mod tests {
         let rng = ring::rand::SystemRandom::new();
         let doc = Ed25519KeyPair::generate_pkcs8(&rng).unwrap();
         Ed25519KeyPair::from_pkcs8(doc.as_ref()).unwrap()
+    }
+
+    #[test]
+    fn request_certificate_matches_binding_and_anchor_model() {
+        const LEAF: &str = "spiffe://test/ns/pods/sa/p1";
+        const ISSUER: &str = "spiffe://test/ns/pods/sa/p2";
+        let root = key();
+        let other = key();
+        let signed = |expires| {
+            let (cert, _) = LatticeCertificate::mint(
+                PermissionLattice::restrictive(),
+                LEAF.into(),
+                expires,
+                &root,
+                &ring::rand::SystemRandom::new(),
+            );
+            base64::engine::general_purpose::STANDARD.encode(serde_json::to_vec(&cert).unwrap())
+        };
+        let valid = signed(Utc::now() + Duration::hours(1));
+        let expired = signed(Utc::now() - Duration::hours(1));
+        // Distinct issuer and holder expose a root/leaf mix-up that a
+        // single-block certificate alone cannot detect.
+        let rng = ring::rand::SystemRandom::new();
+        let (parent, holder) = LatticeCertificate::mint(
+            PermissionLattice::permissive(),
+            ISSUER.into(),
+            Utc::now() + Duration::hours(2),
+            &root,
+            &rng,
+        );
+        let (child, _) = parent
+            .delegate(
+                parent.effective_permissions(),
+                LEAF.into(),
+                Utc::now() + Duration::hours(1),
+                &holder,
+                &rng,
+            )
+            .unwrap();
+        let delegated =
+            base64::engine::general_purpose::STANDARD.encode(serde_json::to_vec(&child).unwrap());
+        let pinned = root.public_key().as_ref();
+        let mut counts = [0; 3];
+        for method in [
+            AuthMethod::SpiffeMtls,
+            AuthMethod::HostVsock,
+            AuthMethod::PodPeer,
+            AuthMethod::Ed25519Drand,
+            AuthMethod::WorkloadDoor,
+        ] {
+            for caller in [None, Some(LEAF), Some(ISSUER)] {
+                for anchor in [None, Some(pinned), Some(other.public_key().as_ref())] {
+                    for wire in [
+                        None,
+                        Some(valid.as_str()),
+                        Some(delegated.as_str()),
+                        Some(expired.as_str()),
+                        Some("!"),
+                        Some("e30="),
+                    ] {
+                        let mut headers = HeaderMap::new();
+                        if let Some(value) = wire {
+                            headers.insert(HEADER_DELEGATION_CERT, value.parse().unwrap());
+                        }
+                        let market = std::sync::Mutex::new(
+                            nucleus_permission_market::PermissionMarket::new(),
+                        );
+                        let result = evaluate_request_cert(
+                            &headers,
+                            RequestAuthority {
+                                anchor,
+                                market: &market,
+                            },
+                            &method,
+                            caller,
+                            None,
+                        );
+                        if wire.is_none() {
+                            assert!(matches!(result, Ok(None)));
+                            counts[0] += 1;
+                        } else if matches!(method, AuthMethod::SpiffeMtls)
+                            && caller == Some(LEAF)
+                            && anchor == Some(pinned)
+                            && (wire == Some(valid.as_str()) || wire == Some(delegated.as_str()))
+                        {
+                            let (_, certified, fused) =
+                                result.unwrap().expect("bound and verified");
+                            assert_eq!(certified.verified.leaf_identity(), LEAF);
+                            assert_eq!(
+                                certified.verified.chain_depth(),
+                                usize::from(wire == Some(delegated.as_str()))
+                            );
+                            assert!(certified.effective.leq(certified.verified.effective()));
+                            assert!(fused.is_none());
+                            counts[1] += 1;
+                        } else {
+                            assert!(
+                                matches!(result, Err(ApiError::DelegationCert(_))),
+                                "unexpected delegation outcome for {method:?}, caller={caller:?}, pinned={}, valid={}",
+                                anchor == Some(pinned),
+                                wire == Some(valid.as_str())
+                            );
+                            counts[2] += 1;
+                        }
+                    }
+                }
+            }
+        }
+        assert_eq!(counts, [45, 2, 223]);
     }
 
     fn issued() -> (String, String, Ed25519KeyPair) {

@@ -452,7 +452,6 @@ pub fn canonical_bond_bytes(b: &Bond) -> Vec<u8> {
 }
 
 /// Mint an `Active` bond signed by the bonder.
-#[allow(clippy::too_many_arguments)]
 pub fn mint_bond(
     sk: &SigningKey,
     agent_id: impl Into<String>,

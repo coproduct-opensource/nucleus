@@ -115,7 +115,7 @@ fn both_roles() -> ResultOf<()> {
     assert_eq!(&reply, b"tneilc\n");
     assert_eq!(
         stream.conn.negotiated_key_exchange_group().unwrap().name(),
-        rustls::NamedGroup::Unknown(0x11ed)
+        rustls::NamedGroup::from(0x11ed_u16)
     );
     drop(stream);
     drop(peer);
@@ -152,7 +152,7 @@ fn both_roles() -> ResultOf<()> {
     assert_eq!(&request, b"server\n");
     assert_eq!(
         tls.conn.negotiated_key_exchange_group().unwrap().name(),
-        rustls::NamedGroup::Unknown(0x11ed)
+        rustls::NamedGroup::from(0x11ed_u16)
     );
     Ok(())
 }

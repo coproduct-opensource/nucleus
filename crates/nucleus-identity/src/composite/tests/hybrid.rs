@@ -1,94 +1,6 @@
-//! Experimental RFC 10024 group for isolated TLS tests only.
-use ml_kem::{
-    kem::{Decapsulate, Generate, KeyExport, TryKeyInit},
-    ml_kem_1024::{DecapsulationKey, EncapsulationKey},
-};
-use rustls::{
-    Error, NamedGroup, PeerMisbehaved, ProtocolVersion,
-    crypto::{
-        ActiveKeyExchange, CompletedKeyExchange, SharedSecret, SupportedKxGroup,
-        ring::kx_group::SECP384R1,
-    },
-};
-use zeroize::Zeroize;
-
-const GROUP: NamedGroup = NamedGroup::Unknown(0x11ed);
-const POINT: usize = 97;
-const SHARE: usize = POINT + 1568;
-const INVALID: Error = Error::PeerMisbehaved(PeerMisbehaved::InvalidKeyShare);
-
-#[derive(Debug)]
-pub(super) struct Hybrid;
-struct Client {
-    ec: Box<dyn ActiveKeyExchange>,
-    kem: DecapsulationKey,
-    share: Vec<u8>,
-}
-
-fn split(share: &[u8]) -> Result<(&[u8], &[u8]), Error> {
-    if share.len() != SHARE || share[0] != 4 {
-        return Err(INVALID);
-    }
-    Ok(share.split_at(POINT))
-}
-
-fn combine(ec: SharedSecret, kem: &mut ml_kem::SharedKey) -> SharedSecret {
-    let mut secret = Vec::with_capacity(80);
-    secret.extend_from_slice(ec.secret_bytes());
-    secret.extend_from_slice(kem);
-    kem.as_mut_slice().zeroize();
-    secret.into()
-}
-
-impl SupportedKxGroup for Hybrid {
-    fn name(&self) -> NamedGroup {
-        GROUP
-    }
-    fn usable_for_version(&self, version: ProtocolVersion) -> bool {
-        version == ProtocolVersion::TLSv1_3
-    }
-    fn start(&self) -> Result<Box<dyn ActiveKeyExchange>, Error> {
-        let ec = SECP384R1.start()?;
-        let kem = DecapsulationKey::try_generate().map_err(|_| Error::FailedToGetRandomBytes)?;
-        let mut share = Vec::with_capacity(SHARE);
-        share.extend_from_slice(ec.pub_key());
-        share.extend_from_slice(&kem.encapsulation_key().to_bytes());
-        Ok(Box::new(Client { ec, kem, share }))
-    }
-    fn start_and_complete(&self, peer: &[u8]) -> Result<CompletedKeyExchange, Error> {
-        let (point, key) = split(peer)?;
-        let ek = EncapsulationKey::new_from_slice(key).map_err(|_| INVALID)?;
-        let ec = SECP384R1.start_and_complete(point)?;
-        let mut coins = ml_kem::B32::try_generate().map_err(|_| Error::FailedToGetRandomBytes)?;
-        let (ciphertext, mut ss) = ek.encapsulate_deterministic(&coins);
-        coins.as_mut_slice().zeroize();
-        let mut pub_key = ec.pub_key;
-        pub_key.extend_from_slice(&ciphertext);
-        Ok(CompletedKeyExchange {
-            group: GROUP,
-            pub_key,
-            secret: combine(ec.secret, &mut ss),
-        })
-    }
-}
-
-impl ActiveKeyExchange for Client {
-    fn group(&self) -> NamedGroup {
-        GROUP
-    }
-    fn pub_key(&self) -> &[u8] {
-        &self.share
-    }
-    fn complete(self: Box<Self>, peer: &[u8]) -> Result<SharedSecret, Error> {
-        let (point, ciphertext) = split(peer)?;
-        let ec = self.ec.complete(point)?;
-        let mut ss = self
-            .kem
-            .decapsulate_slice(ciphertext)
-            .map_err(|_| INVALID)?;
-        Ok(combine(ec, &mut ss))
-    }
-}
+pub(super) use crate::composite::hybrid::Hybrid;
+use crate::composite::hybrid::POINT;
+use rustls::{Error, ProtocolVersion, crypto::SupportedKxGroup};
 
 #[test]
 fn hybrid_only() -> Result<(), Error> {
@@ -132,5 +44,30 @@ fn modified_ciphertext_cannot_preserve_session_secret() -> Result<(), Error> {
     let key = client.complete(&server.pub_key)?;
     assert!(key.secret_bytes()[..48] == server.secret.secret_bytes()[..48]);
     assert!(key.secret_bytes()[48..] != server.secret.secret_bytes()[48..]);
+    Ok(())
+}
+
+#[test]
+fn fresh_components_even_when_the_client_share_repeats() -> Result<(), Error> {
+    let client = Hybrid.start()?;
+    let other = Hybrid.start()?;
+    let (point, key) = client.pub_key().split_at(POINT);
+    let (other_point, other_key) = other.pub_key().split_at(POINT);
+    assert_ne!(point, other_point);
+    assert_ne!(key, other_key);
+
+    // Hold the recipient fixed so a change of recipient cannot mask reused
+    // encapsulation randomness. A fresh ECDH point alone is insufficient.
+    let first = Hybrid.start_and_complete(client.pub_key())?;
+    let second = Hybrid.start_and_complete(client.pub_key())?;
+    let (first_point, first_ct) = first.pub_key.split_at(POINT);
+    let (second_point, second_ct) = second.pub_key.split_at(POINT);
+    assert_ne!(first_point, second_point);
+    assert_ne!(first_ct, second_ct);
+    let (ec, kem) = first.secret.secret_bytes().split_at(48);
+    let (next_ec, next_kem) = second.secret.secret_bytes().split_at(48);
+    assert!(ec != next_ec);
+    assert!(kem != next_kem);
+    assert!(client.complete(&second.pub_key)?.secret_bytes() == second.secret.secret_bytes());
     Ok(())
 }
