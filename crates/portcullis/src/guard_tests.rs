@@ -211,6 +211,9 @@ fn a_toctou_recheck_does_deny_when_approval_is_required() {
         .check(&Act::untargeted(Operation::RunBash))
         .expect("a clean session allows it");
 
+    let diagnostic = format!("{proof:?}");
+    assert!(diagnostic.contains(&format!("{:?}", proof.act())));
+    assert!(!diagnostic.contains("exposure_snapshot"));
     let out = guard.execute_and_record(proof, || {
         grow_two_legs(&guard);
         Ok::<_, String>(())
@@ -222,6 +225,8 @@ fn a_toctou_recheck_does_deny_when_approval_is_required() {
          must deny it: {out:?}",
         out = out.as_ref().map(|_| ())
     );
+    let denial = out.unwrap_err().to_string();
+    assert!(denial.contains("RunBash") && denial.contains("exposure"));
 }
 
 /// The deprecated guard carries its own copy of the re-check, and its own
@@ -861,6 +866,7 @@ fn test_graded_exposure_guard_schema_pinning() {
             .map(|b| format!("{b:02x}"))
             .collect::<String>()
     };
+    assert_eq!(guard.schema_hash(), same_hash);
     assert!(guard.verify_schema(&same_hash).is_ok());
 
     // Mutated schema: rug-pull detected
@@ -874,6 +880,11 @@ fn test_graded_exposure_guard_schema_pinning() {
     };
     let result = guard.verify_schema(&evil_hash);
     assert!(result.is_err());
+    let denial = result.as_ref().unwrap_err().to_string();
+    assert!(denial.contains(&same_hash) && denial.contains(&evil_hash));
+    // Rejecting a new schema must not change the pin seen by subsequent callers.
+    assert_eq!(guard.schema_hash(), same_hash);
+    assert!(guard.verify_schema(guard.schema_hash()).is_ok());
     if let Err(GuardError::Denied { reason }) = result {
         assert!(
             reason.contains("rug-pull"),

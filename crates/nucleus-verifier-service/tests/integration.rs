@@ -1090,6 +1090,39 @@ fn bond_state(path: &std::path::Path) -> AppState {
     }
 }
 
+#[tokio::test]
+async fn credit_writes_enforce_size_and_signature_before_reporting_malformed_json() {
+    use nucleus_verifier_service::auth::{PUBKEY_HEADER, SIGNATURE_HEADER};
+
+    let dir = tempfile::tempdir().unwrap();
+    let app = build_app(bond_state(&dir.path().join("credit.redb")));
+    let sk = ed25519_dalek::SigningKey::from_bytes(&rand::random());
+    let id = key_id(&sk);
+    let (pk, valid) = sign_bytes(&sk, b"{");
+    let (_, unrelated) = sign_bytes(&sk, b"{}");
+    const LIMIT: usize = 2 * 1024 * 1024;
+
+    for path in [format!("/v1/bond/{id}"), format!("/v1/credit/{id}/accrue")] {
+        // Same malformed JSON, different signature. Also pin the inclusive
+        // body limit without relying on a caller-supplied Content-Length.
+        for (size, signature, expected) in [
+            (1, &unrelated, StatusCode::UNAUTHORIZED),
+            (1, &valid, StatusCode::BAD_REQUEST),
+            (LIMIT, &unrelated, StatusCode::UNAUTHORIZED),
+            (LIMIT + 1, &unrelated, StatusCode::PAYLOAD_TOO_LARGE),
+        ] {
+            let request = Request::post(&path)
+                .header(header::CONTENT_TYPE, "application/json")
+                .header(PUBKEY_HEADER, &pk)
+                .header(SIGNATURE_HEADER, signature)
+                .body(Body::from(vec![b'{'; size]))
+                .unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), expected, "body length {size}");
+        }
+    }
+}
+
 /// An escrow attestation signed by `sk` for its own derived identity.
 fn escrow_json(
     sk: &ed25519_dalek::SigningKey,

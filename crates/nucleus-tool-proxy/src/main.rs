@@ -2420,7 +2420,7 @@ async fn auth_middleware(
     let (permission_grant, certified_perms) = if let Some((grant, certified, fused)) =
         pod_cert::evaluate_request_cert(
             &parts.headers,
-            &state,
+            pod_cert::RequestAuthority::from(&state),
             &context.auth_method,
             context.spiffe_id.as_deref(),
             client_cert_der.as_deref(),

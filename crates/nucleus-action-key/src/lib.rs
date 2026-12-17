@@ -27,7 +27,7 @@
 //!
 //! Every part is absorbed tag-separated and length-prefixed, so no two
 //! distinct inputs share a preimage by concatenation, and none of it goes
-//! through `Debug` — `scripts/check-preimage-dylint.sh` is the standing gate
+//! through `Debug` — `cargo xtask dylint-gate preimage` is the standing gate
 //! on that.
 //!
 //! # Where the read-set comes from

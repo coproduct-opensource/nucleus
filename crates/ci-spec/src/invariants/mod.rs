@@ -4,6 +4,7 @@
 //! on the repaired shape.
 
 pub mod concurrency;
+pub mod darwin;
 pub mod gates;
 pub mod hosted_runners;
 pub mod merge_group;

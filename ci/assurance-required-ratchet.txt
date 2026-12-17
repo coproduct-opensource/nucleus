@@ -35,5 +35,7 @@
 # gap visible and un-growable is a smaller claim than closing it, and it is the one that can be
 # made honestly today. Lower this in the change that requires a context; a seventh is a red.
 # The hosted CI-1 context now gates CI-1, CI-2 and CI-3. The remaining
-# claims counted here are CI-4, CI-5 and CI-8.
-UNREQUIRED_FALSIFIERS=3
+# claims were CI-4, CI-5 and CI-8.
+# The live-path job now publishes the required CI-4 context directly.
+# CI-5 and CI-8 still have advisory workflow contexts.
+UNREQUIRED_FALSIFIERS=2

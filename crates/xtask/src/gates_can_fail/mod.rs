@@ -61,7 +61,7 @@ mod inputs;
 mod lifecycle_tests;
 mod main_red;
 mod perturb;
-mod restore;
+pub(crate) mod restore;
 mod selftest;
 use restore::Restore;
 pub mod table;
@@ -117,7 +117,7 @@ struct Opts {
     mode: Mode,
     scope: ScopeKind,
     base: String,
-    changed_files: Option<String>,
+    changed_files: Option<Vec<String>>,
     plan: bool,
 }
 
@@ -175,7 +175,20 @@ fn parse(args: &[String]) -> Result<Request, String> {
                 let Some(f) = arg(i + 1).filter(|f| !f.is_empty()) else {
                     return Err("ERROR: --changed-files needs a file".into());
                 };
-                changed_files = Some(f);
+                // Read once. A missing list is not evidence of an empty diff.
+                let text = fs::read_to_string(&f)
+                    .map_err(|e| format!("ERROR: cannot read --changed-files {f}: {e}"))?;
+                if text.contains('\0') || text.lines().any(|line| line.starts_with('"')) {
+                    return Err(
+                        "ERROR: --changed-files expects unquoted UTF-8 paths, one per line".into(),
+                    );
+                }
+                changed_files = Some(
+                    text.lines()
+                        .filter(|l| !l.is_empty())
+                        .map(str::to_owned)
+                        .collect(),
+                );
                 i += 1;
             }
             "--plan" => plan = true,
@@ -241,9 +254,8 @@ fn git_ok(root: &Path, args: &[&str]) -> Option<String> {
         .stderr(std::process::Stdio::null())
         .output()
         .ok()?;
-    o.status
-        .success()
-        .then(|| String::from_utf8_lossy(&o.stdout).into_owned())
+    o.status.success().then_some(())?;
+    String::from_utf8(o.stdout).ok()
 }
 
 /// The scope, and the lines it prints.
@@ -258,13 +270,8 @@ fn scope_for(root: &Path, opts: &Opts) -> (Scope, Vec<String>) {
     if opts.scope == ScopeKind::Full {
         return (s, Vec::new());
     }
-    if let Some(f) = &opts.changed_files {
-        s.changed = fs::read_to_string(f)
-            .unwrap_or_default()
-            .lines()
-            .filter(|l| !l.is_empty())
-            .map(str::to_string)
-            .collect();
+    if let Some(paths) = &opts.changed_files {
+        s.changed.clone_from(paths);
     } else if opts.base.is_empty() {
         s.base_label = "(no base)".into();
         s.all = Some("no base revision was given, so the diff cannot be read".into());
@@ -299,7 +306,15 @@ fn scope_for(root: &Path, opts: &Opts) -> (Scope, Vec<String>) {
             Some(sha) => {
                 match git_ok(
                     root,
-                    &["diff", "--name-only", "--no-renames", &opts.base, "HEAD"],
+                    &[
+                        "diff",
+                        "--name-only",
+                        "-z",
+                        "--no-renames",
+                        &sha,
+                        "HEAD",
+                        "--",
+                    ],
                 ) {
                     None => {
                         s.all = Some(format!(
@@ -308,7 +323,14 @@ fn scope_for(root: &Path, opts: &Opts) -> (Scope, Vec<String>) {
                         ));
                     }
                     Some(out) => {
-                        s.changed = out.lines().map(str::to_string).collect();
+                        // Git quotes unusual names in line mode. Use its raw
+                        // records and fall back to every probe for paths the
+                        // line-based scope report cannot represent.
+                        if out.contains(['\r', '\n']) {
+                            s.all = Some("a changed path contains a line break".into());
+                        } else {
+                            s.changed = out.split_terminator('\0').map(str::to_owned).collect();
+                        }
                         let short = sha.get(..9).unwrap_or(&sha).to_string();
                         s.base_label = format!("{} ({short})", opts.base);
                     }
@@ -1362,6 +1384,33 @@ mod tests {
         };
         assert_eq!(o.scope, ScopeKind::Full);
         assert!(parse(&args(&["--for-event", "merge_group"])).is_err());
+    }
+
+    #[test]
+    fn explicit_scope_requires_a_readable_utf8_path_list() {
+        let dir = tempfile::tempdir().unwrap();
+        let file = dir.path().join("diff");
+        let path = file.to_str().unwrap();
+        let argv = args(&["--plan", "--changed-files", path]);
+        assert!(parse(&argv).is_err());
+        for bad in [&[0xff][..], b"ci/a\0ci/b", b"\"ci/x\\ny\""] {
+            fs::write(&file, bad).unwrap();
+            assert!(parse(&argv).is_err());
+        }
+        fs::write(&file, "").unwrap();
+        let Ok(Request::Run(empty)) = parse(&argv) else {
+            panic!("empty diff")
+        };
+        assert_eq!(empty.changed_files, Some(vec![]));
+
+        fs::write(&file, "crates/xtask/src/gates_can_fail/mod.rs\r\n").unwrap();
+        let Ok(Request::Run(opts)) = parse(&argv) else {
+            panic!("valid diff")
+        };
+        fs::remove_file(&file).unwrap();
+        let (scope, _) = scope_for(dir.path(), &opts);
+        assert!(scope.all.is_some());
+        assert_eq!(scope.changed, ["crates/xtask/src/gates_can_fail/mod.rs"]);
     }
 
     #[test]

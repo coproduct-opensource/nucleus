@@ -71,7 +71,7 @@ pub struct Index {
 impl Index {
     pub fn new(root: &Path) -> Result<Self> {
         let out = Command::new("git")
-            .arg("ls-files")
+            .args(["ls-files", "-z"])
             .current_dir(root)
             .output()
             .context("could not run git ls-files")?;
@@ -81,8 +81,9 @@ impl Index {
                 String::from_utf8_lossy(&out.stderr)
             );
         }
-        let listing = String::from_utf8_lossy(&out.stdout);
-        let files: BTreeSet<String> = listing.lines().map(str::to_string).collect();
+        // Match the raw names from git diff -z, regardless of core.quotePath.
+        let listing = String::from_utf8(out.stdout).context("non-UTF-8 path in git ls-files")?;
+        let files: BTreeSet<String> = listing.split_terminator('\0').map(str::to_owned).collect();
         let mut dirs = BTreeSet::new();
         let mut by_base: BTreeMap<String, Vec<String>> = BTreeMap::new();
         for f in &files {
@@ -279,7 +280,7 @@ impl Index {
                     out.extend(self.pkgs.iter().map(|(_, d)| format!("{d}/")));
                 }
             }
-            for cap in regex!(r"xtask -- ([a-z][a-z-]*)").captures_iter(line) {
+            for cap in super::wiring::XTASK_COMMAND.captures_iter(line) {
                 out.extend(self.xtask_inputs(&cap[1]));
             }
         }
@@ -301,6 +302,10 @@ impl Index {
         let mut out: BTreeSet<String> = CARGO_COMMON.iter().map(|s| (*s).to_string()).collect();
         out.extend(self.pkg_dirs("xtask").into_iter().map(|d| format!("{d}/")));
         let src = "crates/xtask/src";
+        // Cargo resolves the excluded browser workspace against a separate lockfile.
+        if sub == "check-wasm-closure" {
+            out.insert("sdks/verifier-js/Cargo.lock".into());
+        }
         let mut name = sub.replace('-', "_");
         let mut module = None;
         while !name.is_empty() {
@@ -340,6 +345,15 @@ impl Index {
             };
             let lits = self.rust_literals(&m, &text);
             out.extend(self.resolve(lits.iter().map(String::as_str)));
+            // Rust gates can invoke Cargo with a literal package selected in a
+            // different function from the -p argument. Include its path closure.
+            if lits.contains("cargo") && (lits.contains("-p") || lits.contains("--package")) {
+                for (name, _) in &self.pkgs {
+                    if lits.contains(name) {
+                        out.extend(self.pkg_dirs(name).into_iter().map(|d| format!("{d}/")));
+                    }
+                }
+            }
             let mods: BTreeSet<String> = regex!(r"(crate|super)::([a-z_]+)")
                 .captures_iter(&text)
                 .map(|c| c[2].to_string())
@@ -580,6 +594,22 @@ pub fn first_hit(inputs: &BTreeSet<String>, changed: &[String]) -> Option<(Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn c1_tracks_all_three_test_targets_and_their_dependencies() -> Result<()> {
+        let index = Index::new(&crate::repo_root()?)?;
+        assert!(
+            super::super::wiring::xtask_domain(&crate::repo_root()?).contains("c1-inbound-fences")
+        );
+        let inputs = index.xtask_inputs("c1-inbound-fences");
+        for pkg in ["nucleus-tool-proxy", "nucleus-node", "nucleus-ifc-kernel"] {
+            assert!(inputs.contains(&format!("crates/{pkg}/")));
+            for dir in index.pkg_dirs(pkg) {
+                assert!(inputs.contains(&format!("{dir}/")), "{dir}");
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn norm_collapses_dot_and_dotdot() {

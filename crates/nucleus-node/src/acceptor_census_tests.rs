@@ -48,6 +48,8 @@ enum Gate {
     /// The acceptor is built through `TlsServerConfig`, so the handshake runs
     /// `LaunchCheckingClientVerifier`.
     Handshake,
+    /// The opt-in composite handshake checks both peers and permits only NoLaunch.
+    CompositeHandshake,
     /// The verifier itself, or the builder every `Handshake` site goes through.
     TheVerifier,
     /// Client certificates are verified by the transport (tonic), and the
@@ -76,6 +78,27 @@ struct Site {
 }
 
 const SITES: &[Site] = &[
+    Site {
+        file: "crates/nucleus-identity/src/composite/session.rs",
+        needle: "ServerConfig::builder",
+        count: 1,
+        gate: Gate::CompositeHandshake,
+        why: "the experimental server installs the pinned composite Peer verifier",
+    },
+    Site {
+        file: "crates/nucleus-identity/src/composite/session.rs",
+        needle: "with_client_cert_verifier",
+        count: 1,
+        gate: Gate::CompositeHandshake,
+        why: "Peer checks the launch decision and Session repeats it on each release",
+    },
+    Site {
+        file: "crates/nucleus-identity/src/composite/mutual.rs",
+        needle: "ClientCertVerifier for",
+        count: 1,
+        gate: Gate::CompositeHandshake,
+        why: "Peer runs admit_composite_peer_launch after pinning the intermediate",
+    },
     Site {
         file: "crates/nucleus-identity/src/tls.rs",
         needle: "ServerConfig::builder",
@@ -352,6 +375,15 @@ fn each_listed_gate_holds_in_its_file() {
             }
             Gate::TheVerifier if site.needle == "ServerConfig::builder" => {
                 ("LaunchCheckingClientVerifier::new", site.count)
+            }
+            Gate::CompositeHandshake => {
+                assert!(prod.contains("admit_composite_peer_launch("));
+                if site.needle == "ClientCertVerifier for" {
+                    ("self.validate(leaf, chain, now)?", 2)
+                } else {
+                    assert!(prod.contains("let verifier = Arc::new(Peer {"));
+                    ("with_client_cert_verifier(verifier)", site.count)
+                }
             }
             Gate::PerRequest => ("admit_peer_launch", 0),
             Gate::CallerChecks => ("admit_peer_launch", 1),

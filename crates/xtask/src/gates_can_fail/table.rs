@@ -318,14 +318,14 @@ pub fn probes() -> Vec<Probe> {
             perturb: pert!(perturb_line_ratchet),
         },
         Probe {
-            family: script("check-dep-ceiling.sh", ""),
-            target: "scripts/check-dep-ceiling.sh",
+            family: xtask("check-dep-ceiling"),
+            target: "ci/dependency-ceilings.toml",
             desc: "a ceiling above the count it caps",
             perturb: pert!(perturb_dep_ceiling_raise),
         },
         Probe {
-            family: script("check-wasm-closure.sh", ""),
-            target: "scripts/check-wasm-closure.sh",
+            family: xtask("check-wasm-closure"),
+            target: "ci/wasm-closure.toml",
             desc: "a crate forbidden that is in the closure",
             perturb: pert!(perturb_wasm_closure_forbid_present),
         },
@@ -445,7 +445,7 @@ pub fn probes() -> Vec<Probe> {
             perturb: pert!(perturb_ledger_restore_false_row),
         },
         Probe {
-            family: script("check-c1-inbound-fences.sh", ""),
+            family: xtask("c1-inbound-fences"),
             target: "crates/nucleus-tool-proxy/src/workload.rs",
             desc: "the reserved-namespace fence D neutered",
             perturb: pert!(perturb_c1_inbound_fence),
@@ -531,10 +531,7 @@ pub const SELF_FALSIFIED: &[&str] = &[
     // Needs a built Lean tier and its toolchain. The self-test compiles a sorry / native_decide /
     // axiom fixture under the tier's toolchain and requires each flagged (#3302).
     "xtask lean-axiom-audit      --self-test <tier> beside the `lean-axiom-audit --workflow` step, in that Lean proof job",
-    "check-mediation-dylint.sh    --self-test in the 'Dylint passes (one pod)' job (dylint-separation.yml)",
-    "check-observed-dylint.sh    --self-test in the 'Dylint passes (one pod)' job (dylint-separation.yml)",
-    "check-rest-pattern-dylint.sh    --self-test in the 'Dylint passes (one pod)' job (dylint-separation.yml)",
-    "check-preimage-dylint.sh    --self-test in the 'Dylint passes (one pod)' job (dylint-separation.yml)",
+    "xtask dylint-gate           --self-test for mediation, observed, rest-pattern and preimage in dylint-separation.yml",
     "check-egress-probe.sh        States 2+3 in the 'egress-probe-falsifier' job (quickstart-boot.yml)",
     "check-adversary-probe.sh     BREACH+INCONCLUSIVE states in the 'adversary-probe-falsifier' job (adversary-probe.yml)",
     "check-clippy-ratchet.sh     ceiling-below-actual in the 'ratchet-falsifier' job (clippy-ratchet.yml)",
