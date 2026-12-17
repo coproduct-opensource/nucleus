@@ -71,6 +71,7 @@ What must be true before Nucleus can be called enterprise-ready. This page conso
 | Item | Status | Detail |
 |------|--------|--------|
 | SPIFFE identity deployment | Implemented | Code exists for mTLS + cert management. No SPIRE deployment or integration testing. |
+| Composite signing history after process exit | Experimental, single host | The [registry tests](../crates/nucleus-identity/src/composite/chain/registry.rs) exercise a publisher that verifies an issued chain during root overlap and exits without running destructors. At the same verification time, reopening the pinned registry creates a new generation that rejects the old chain and refuses reuse of either signing component. Fresh credentials verify. Restart ends overlap early for this publisher. Database rollback detection, power-loss recovery and revocation across independent processes remain unverified. |
 | Firecracker in production | Tested | Real jailer invocation + iptables. Linux+KVM only. Not deployed to production infrastructure. |
 | Audit log S3 sink | Implemented | Ed25519-signed SHA-256 chain with optional S3 append-only sink. Not production-tested. |
 | Fleet lockdown (`nucleus lockdown`) | Tested | Drops agents to read-only via gRPC streaming (sub-second). Not deployed. |
