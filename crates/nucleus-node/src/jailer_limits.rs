@@ -32,6 +32,7 @@
 //! `SIGXFSZ` the first time the guest wrote near the end of its disk. [`JailerLimits::admit`]
 //! refuses that launch before the jailer runs, and names the flag to raise.
 
+#[cfg(any(target_os = "linux", test))]
 use crate::ApiError;
 
 /// `--jailer-max-file-bytes` when the operator does not say. See the module docs.
@@ -99,6 +100,7 @@ impl JailerLimits {
 
     /// Refuse a launch whose VMM must write at an offset the file-size limit forbids. `extent` is
     /// the furthest it must reach: its largest writable drive, or its memory (a snapshot's file).
+    #[cfg(any(target_os = "linux", test))]
     pub(crate) fn admit(&self, extent: u64) -> Result<(), ApiError> {
         if extent <= self.max_file_bytes {
             return Ok(());

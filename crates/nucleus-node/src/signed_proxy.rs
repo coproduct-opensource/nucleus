@@ -92,6 +92,13 @@ struct SignedProxyState {
 }
 
 pub struct SignedProxy {
+    #[cfg_attr(
+        not(any(target_os = "linux", test)),
+        expect(
+            dead_code,
+            reason = "Keep the health credential owned by the proxy on every host. Only Linux launch and tests probe it."
+        )
+    )]
     health: ProxyHealth,
     observation: ProxyObservation,
     listen_addr: SocketAddr,
@@ -360,6 +367,7 @@ impl SignedProxy {
         self.listen_addr
     }
 
+    #[cfg(any(target_os = "linux", test))]
     pub(crate) fn health_endpoint(&self) -> ProxyHealth {
         self.health.clone()
     }
