@@ -6,6 +6,7 @@ import CiSpec.SvidMigration
    allowed within this trace. The database remains exclusively held through
    handoff. This models the caller contract, not an implementation of that
    store, SHA-512 collision resistance or Rust equivalence. -/
+set_option genSizeOf false
 set_option autoImplicit false
 namespace CiSpec.SvidMigration.Handoff
 
@@ -14,13 +15,19 @@ structure Snapshot where
   registry : Id
   generation : Nat
   signing : List Id
-  deriving DecidableEq
+
+local instance : DecidableEq Snapshot := by
+  intro a b
+  cases a <;> cases b <;> simp <;> infer_instance
 
 inductive Outcome where
   | interrupted  -- no durable change
   | lost         -- committed, no acknowledgement
   | confirmed
-  deriving DecidableEq
+
+local instance : DecidableEq Outcome := by
+  intro a b
+  cases a <;> cases b <;> simp <;> infer_instance
 
 structure Attempt where
   observed : Snapshot
