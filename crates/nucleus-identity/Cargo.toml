@@ -35,10 +35,10 @@ resolver = ["dep:reqwest"]
 redb = { workspace = true, optional = true }
 
 [dependencies]
-ml-dsa = { version = "=0.1.2", optional = true, features = ["zeroize"] }
-ml-kem = { version = "=0.3.4", optional = true, features = ["zeroize", "getrandom"] }
+ml-dsa = { version = "=0.1.3", optional = true, features = ["zeroize"] }
+ml-kem = { version = "=0.3.7", optional = true, features = ["zeroize", "getrandom"] }
 zeroize = { version = "1.9", optional = true }
-yasna = { version = "0.6", features = ["time"], optional = true }
+yasna = { version = "0.7", features = ["time"], optional = true }
 p521 = { version = "=0.14.1", optional = true, features = ["getrandom"] }
 nucleus-proto = { path = "../nucleus-proto" }
 tonic = { workspace = true }
@@ -99,7 +99,7 @@ tracing = { workspace = true }
 reqwest = { workspace = true, features = ["rustls-no-provider", "json"], optional = true }
 
 # SPIRE integration (optional)
-spiffe = { version = "0.19", optional = true, features = ["workload-api-x509"] }
+spiffe = { version = "0.20", optional = true, features = ["workload-api-x509"] }
 futures-util = { version = "0.3", optional = true }
 
 [dev-dependencies]
